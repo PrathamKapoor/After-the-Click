@@ -7,7 +7,7 @@ Reference inspected on 2026-12-28 at 1440×900 and 390×844:
 
 Type One's observed desktop composition uses near-black midnight, symmetric clipped fine cobalt orbital arcs, an atmospheric bottom-centre glow, isolated sparse specks, a small left brand mark and discreet right menu, and a central geometric headline (about 96px in the original desktop capture). The mobile screenshot retains the large cropped arc above the centered headline rather than simply scaling down a desktop layout. The next section transitions via a horizon arc, a larger editorial heading at the left and a narrow atmospheric glow. None of the reference assets/fonts/scripts are copied; these are observations about composition.
 
-## Initial implementation (historical; superseded below)
+## Chosen implementation
 
 After the Click retains its original orange signal mark and neutral dark product surfaces, adds an original symmetric 2D canvas orbit above the fold, and shows the real product's distinctive evidence contrast within the hero rather than hiding it underneath a full-viewport introduction. The proof matrix is explicitly labeled as an illustrative seeded scenario (no status or numeric claim is presented as a current live run). The primary action calls the actual compare callback; the workbench renders authoritative returned evidence separately. The original mark is inlined from this repository's own `public/mark.svg` to remain visible even with static asset failure. Typography is Inter (licensed Open Font License assets from the original repository, when loaded by the frontend) with native system fallback, not the reference's proprietary font.
 
@@ -22,7 +22,7 @@ The circular Type One scroll action is translated to a compact outlined Explore 
 | Navigation and buttons | Original native React/CSS, visual principles from [Staggered Menu](https://reactbits.dev/components/staggered-menu) and [Specular Button](https://reactbits.dev/components/specular-button) | Minimal visual transition; clear focus states and labels, no duplicate component dependencies or inaccessible bespoke input. |
 | Hero evidence matrix | Original HTML table semantics | No animated count-up, independent result remains the source of truth. Compact row labels and side-by-side evidence on touch screens. |
 
-In the initial pass (superseded by the screenshot-directed revision below), the reference's 100vh marketing splash was intentionally **not** copied; on desktop the proof and real comparison CTA fit within the initial viewport, and the mobile layout compresses the introduction so the core proof is immediately discoverable. Retain no more than one moving background and one secondary pointer motion. Avoid cursor replacements and animation inside dense evidence tables. Accessibility and functionality take precedence over literal effects.
+The reference's 100vh marketing splash was intentionally **not** copied; on desktop the proof and real comparison CTA fit within the initial viewport, and the mobile layout compresses the introduction so the core proof is immediately discoverable. Retain no more than one moving background and one secondary pointer motion. Avoid cursor replacements and animation inside dense evidence tables. Accessibility and functionality take precedence over literal effects.
 
 ## Second reference pass: two exact user-supplied frames
 
@@ -35,3 +35,7 @@ No reference imagery, proprietary fonts, creative copy, or downloaded source cod
 ## Final identity and motion polish
 
 The original cobalt identity mark encodes the core promise directly: one incoming action splits into two evidence paths, with a single observed effect on the upper path and two effects on the lower path. This is an original vector, used for the circular header mark and both local and hosted favicons; no third-party logo assets. The core identity uses saturated cobalt (#315EFF) and pale cobalt (#91B6FF) accents while the contrast row retains its semantic regression color. The scroll effect now expands the arc radii outward and progressively fades the orbit as the atmosphere rises and cools, matching the broad pacing observed on the actual walkthrough. Normal native scrolling remains untouched.
+
+## Final graphite/jade identity (supersedes earlier cobalt concept)
+
+At the owner's request, the existing first-scroll orbital animation, expansion/fade timing, atmospheric limb reveal, and native scroll mechanics are retained exactly; only their color treatment changes to graphite (#0b1212) and jade (#55e0bb). White/green content, consistently jade evidence hairlines, warm semantic warnings, and the original evidence-fork brand icon align the product and decorative layers. Archivo display, Inter body, and Geist Mono technical labels use the existing local, licensed fonts. The proof chapter now explicitly introduces the evidence narrative. Authentic regression reds and warning ambers remain distinct from jade identity. Reduced-motion behavior and the direct demo call to action are unchanged.

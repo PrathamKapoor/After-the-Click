@@ -13,10 +13,10 @@ function IconArrow({ diagonal = false }: { diagonal?: boolean }) {
 function Mark() {
   // Original evidence mark: one shared action forks into one versus two durable effects.
   return <svg className="atc-landing__mark" aria-hidden="true" viewBox="0 0 64 64" fill="none">
-    <rect x="1" y="1" width="62" height="62" rx="31" fill="#315EFF"/>
-    <path d="M14 32h10m0 0 9-13h14M24 32l9 13h7" stroke="#fff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/>
-    <circle cx="13" cy="32" r="4" fill="#fff"/><circle cx="49" cy="19" r="4.5" fill="#fff"/>
-    <circle cx="43" cy="45" r="4" fill="#fff"/><circle cx="53" cy="45" r="4" fill="#fff"/>
+    <rect x="1" y="1" width="62" height="62" rx="31" fill="#55E0BB"/>
+    <path d="M14 32h10m0 0 9-13h14M24 32l9 13h7" stroke="#0b1212" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/>
+    <circle cx="13" cy="32" r="4" fill="#0b1212"/><circle cx="49" cy="19" r="4.5" fill="#0b1212"/>
+    <circle cx="43" cy="45" r="4" fill="#0b1212"/><circle cx="53" cy="45" r="4" fill="#0b1212"/>
   </svg>;
 }
 
@@ -46,10 +46,10 @@ function OrbitalScene() {
       const ry = (phone ? height * .56 : width * .438) + expansion * .6;
       const t = reduced() ? 0 : time * .00025;
       const fade = ctx.createLinearGradient(0, 0, 0, height * .87);
-      fade.addColorStop(0, 'rgba(22,52,255,0.98)');
-      fade.addColorStop(.44, 'rgba(23,59,255,0.85)');
-      fade.addColorStop(.74, 'rgba(26,46,173,0.22)');
-      fade.addColorStop(1, 'rgba(15,24,60,0)');
+      fade.addColorStop(0, 'rgba(67,220,174,0.95)');
+      fade.addColorStop(.44, 'rgba(51,179,144,0.8)');
+      fade.addColorStop(.74, 'rgba(41,111,94,0.27)');
+      fade.addColorStop(1, 'rgba(11,18,18,0)');
       ctx.lineWidth = 1.05;
       ctx.strokeStyle = fade;
       ctx.globalAlpha = reduced() ? 1 : Math.max(.06, 1 - Math.pow(scroll / Math.max(height, 1), 1.6) * 1.2);
@@ -65,7 +65,7 @@ function OrbitalScene() {
         const s = stars[i];
         if (phone && i > 30) break;
         const pulse = reduced() ? 1 : (.8 + .2 * Math.sin(t * 1.5 + s.p));
-        ctx.fillStyle = 'rgba(194,214,244,' + (s.a * pulse) + ')';
+        ctx.fillStyle = 'rgba(181,224,207,' + (s.a * pulse) + ')';
         ctx.beginPath(); ctx.arc(s.x * width, s.y * height, s.r, 0, Math.PI * 2); ctx.fill();
       }
     };
@@ -99,7 +99,7 @@ function OrbitalScene() {
   }, []);
   return <div className="atc-landing__orbital" aria-hidden="true">
     <svg className="atc-landing__fallback" viewBox="0 0 1440 700" preserveAspectRatio="xMidYMid slice">
-      <defs><linearGradient id="atcArcFade" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#5576f8" stopOpacity=".24"/><stop offset="1" stopColor="#1b2b67" stopOpacity="0"/></linearGradient></defs>
+      <defs><linearGradient id="atcArcFade" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#55e0bb" stopOpacity=".24"/><stop offset="1" stopColor="#1b3d33" stopOpacity="0"/></linearGradient></defs>
       {Array.from({length: 7}, (_, i) => <ellipse key={i} cx="720" cy="320" rx={620 + i * 5} ry={465 + i * 5} fill="none" stroke="url(#atcArcFade)" strokeWidth=".7"/>)}
     </svg>
     <canvas ref={ref}/>
@@ -168,9 +168,9 @@ export default function Landing({onRun, onExplore, busy}: LandingProps) {
     <section className="atc-landing__chapter" ref={chapter} aria-labelledby="atc-landing-chapter-heading">
       <div className="atc-landing__planet" aria-hidden="true"><div className="atc-landing__planet-rim"/></div>
       <div className="atc-landing__chapter-inner">
-        <h2 id="atc-landing-chapter-heading">The screen is not<br/>the evidence.</h2>
+        <div className="atc-landing__chapter-title"><span>00 / THE EVIDENCE</span><h2 id="atc-landing-chapter-heading">The screen is not<br/>the evidence.</h2></div>
         <div className="atc-landing__chapter-details">
-          <p>Two releases can tell a user the same thing and leave two very different worlds behind. After the Click checks the records that remain.</p>
+          <p>Same request. Same response. Two independently observed outcomes. After the Click compares the durable records that remain.</p>
       <div className="atc-landing__proof" aria-label="Illustrative seeded comparison">
         <div className="atc-landing__proof-title"><span><i/> SAME-PROMISE CHECK</span><span className="atc-landing__illustrative">ILLUSTRATIVE SEEDED SCENARIO</span></div>
         <table>

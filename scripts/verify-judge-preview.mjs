@@ -123,6 +123,7 @@ try {
     const output=await runCurrent(page,'Regression');
     const table=page.getByRole('table',{name:'Observed results of reference and candidate releases'});
     assert.equal(await table.isVisible(),true);
+    assert.equal(await table.locator('.record-glyphs i').count(),5,'glyphs must represent actual reference/candidate ledger counts');
     const jobs=output.getByRole('button',{name:/Confirmation jobs/});
     await jobs.first().click();
     const dialog=page.getByRole('dialog'); await dialog.waitFor();
@@ -134,6 +135,7 @@ try {
     await page.getByRole('combobox',{name:'Candidate release'}).selectOption('B');
     await page.getByRole('switch',{name:/Withhold trusted readback/}).check();
     await runCurrent(page,'Unresolved comparison');
+    assert.equal(await table.locator('.record-glyphs i').count(),0,'withheld evidence must never display guessed record glyphs');
     if(viewport.width===1440) {
       // Execute a real request, hold its response, supersede it, then release the old response.
       let releaseOld, markOld, winningReceipt;

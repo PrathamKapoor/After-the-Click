@@ -69,3 +69,8 @@ Screenshots in the README are actual branch-local browser captures, not the publ
 ### Follow-up race regressions
 
 The initial remote Windows and Linux runs exposed a queued dialog-close focus race and an assertion that could accidentally match a stale verdict while a replacement comparison was still executing. The dialog handler now preserves newer outside focus, and the independent hosted acceptance requires a new server-issued comparison receipt, current marker and enabled export. A further deterministic held-response test detected that a late wording approval could label a different comparison as approved; captured comparison/evidence, submitted wording and mounted-control checks now bind these asynchronous responses to their actual owner. These are regression gates, not timeout-only retries.
+
+
+### Graphite and jade design revision
+
+The existing first-scroll motion geometry, expansion/fade timing and atmospheric reveal were retained. Only their visual treatment changed, with coordinated local Archivo, Inter and Geist Mono font assets, a refreshed mark/favicon, and consistent controls, evidence cards and record glyphs. The hosted regression test additionally checks that the five rendered record markers correspond to the actual seeded A→B ledger counts and that no markers appear when trusted evidence is withheld. The local engineer workspace uses matching palette tokens without changing its persistence or review behavior.
