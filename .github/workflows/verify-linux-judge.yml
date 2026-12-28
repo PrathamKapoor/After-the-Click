@@ -1,0 +1,32 @@
+name: Verify Linux and public judge
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-and-judge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+      - run: node --test --test-concurrency=2 test/*.test.ts
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: node scripts/verify-browser.mjs --timeout=120000 --workers=1 --trace=off --reporter=line
+      - run: npm --prefix judge-web ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix judge-web run build
+      - run: node scripts/verify-judge-preview.mjs

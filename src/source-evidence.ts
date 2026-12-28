@@ -72,3 +72,10 @@ export function inspectSource(ref: SourceReference, reader = readSource) {
     return { ...ref,state:ref.classification,excerpt };
   } catch { return { ...ref,state:'UNAVAILABLE' as const,excerpt:null }; }
 }
+/** A mixed group never overstates confidence in the weakest referenced evidence. */
+export function aggregateSourceState(sources: readonly {state:'VERIFIED'|'INFERRED'|'CONTRADICTED'|'UNAVAILABLE'}[]) {
+  if (sources.some(source=>source.state==='CONTRADICTED')) return 'CONTRADICTED';
+  if (!sources.length || sources.some(source=>source.state==='UNAVAILABLE')) return 'UNAVAILABLE';
+  if (sources.some(source=>source.state==='INFERRED')) return 'INFERRED';
+  return 'VERIFIED';
+}

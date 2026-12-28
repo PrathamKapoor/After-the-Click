@@ -87,7 +87,7 @@ test('library runtime compares historical and current evaluators against indepen
         }
         assert.equal(ledgers.has(app.ledger), false);
         ledgers.add(app.ledger);
-        runs.push(evidence);
+        runs.push({...evidence,repetition:repeat+1});
         const aliases = new Map(evidence.records.map((record,index) => [record.id, 'record-' + (index + 1)]));
         observations.push({
           build: manifest.build, schedule, repeat: repeat+1, expected, actual: actualCounts,

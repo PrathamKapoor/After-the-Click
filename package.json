@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": "24.21.0"
+    "node": "24.x"
   },
   "scripts": {
     "start": "node src/main.ts",
@@ -14,7 +14,9 @@
     "browser": "playwright test",
     "verify": "npm test && npm run lint && npm run build && npm run browser",
     "lint": "node --check public/app.js && node --check public/replay.js && node --check public/alignment.js && tsc --noEmit",
-    "measure": "node --test test/coverage.test.ts test/http.test.ts"
+    "measure": "node --test test/coverage.test.ts test/http.test.ts",
+    "build:judge": "npm --prefix judge-web run build",
+    "dev:judge": "node scripts/serve-judge.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.57.0",

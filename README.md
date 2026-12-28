@@ -1,22 +1,53 @@
-# After the Click
+<div align="center">
+  <img src="public/mark.svg" width="72" alt="After the Click mark" />
+  <h1>After the Click</h1>
+  <p><strong>Same success. Different consequences.</strong></p>
+  <p>Verify what a retry actually did. Compare two releases against the promises made to users, using independently observed durable records.</p>
 
-**After the Click compares two releases and shows when identical success screens hide different outcomes.**
+  [Open the public judge demo](https://aftertheclick.vercel.app/) · [Run locally](#run-locally) · [Evidence](#what-the-evidence-supports) · [Architecture](docs/ARCHITECTURE.md) · [Verification](docs/VERIFICATION.md)
+</div>
 
-[Run locally](#run-locally) · [Try the Workshop demo](#try-the-workshop-demo) · [Cooked integration](docs/COOKED.md) · [Verify](#verify) · [Architecture](docs/ARCHITECTURE.md)
+## The screen is not the state
 
-![After the Click landing page with an interactive Workshop demo and a recorded Cooked example](docs/media/workshop-demo.png)
+Both Workshop releases can report `Request processed` after a timeout and retry. Both retain one booking. The reference creates one confirmation job; the deliberately defective candidate can create two. The discrepancy refutes the reviewed promise of **at most one confirmation job**, without implying that either job delivered email.
 
-## Try the Workshop demo
+![Original local engineer workbench showing the interactive Workshop demo and a recorded Cooked example](docs/media/workshop-demo.png)
 
-1. Choose **Run the demo**, then **Register**. The first request times out. Choose **Try Again**.
-2. Confirm the interpretation and choose **Run comparison**. Both releases show success and retain one booking.
-3. Open **at most one confirmation job**. The baseline has one job record and the candidate has two. The highlighted clause links to the persisted records. Actual notification delivery remains unknown.
+After the Click combines a reviewed user-facing promise, controlled release replay, independent persisted-state readback, clause-level findings and an explicit unresolved state. It complements test and observability tooling; [Playwright](https://playwright.dev/docs/api-testing) can already assert backend state, [Pact](https://docs.pact.io/) can test contracts, and [OpenTelemetry](https://opentelemetry.io/docs/concepts/signals/traces/) records spans and relationships. The contribution here is the scoped investigation workflow and visible evidence boundary, not a claim that existing tools cannot test durable effects.
 
-Workshop runs locally with synthetic data and its own SQLite store. **View Cooked pickup recording** opens a labelled record of an earlier isolated experiment. The optional **Cooked pickup** path runs a fresh experiment and requires a separately authorised Cooked checkout. [Cooked setup and evidence](docs/COOKED.md)
+## One comparison, three honest answers
+
+| Experiment | Observable outcome | Interpretation |
+| --- | --- | --- |
+| Same reference and candidate release | One booking and one job on each side in the tested case | No alert, bounded by the tested scope |
+| A→B after a saved response is lost | One booking on each side; one vs two queued jobs | Regression against the reviewed job-count clause |
+| Withhold trusted terminal evidence | HTTP response and retries remain observable | Unresolved comparison; insufficient evidence to decide |
+
+The A, B and C releases are synthetic seeded Workshop variants. This is a controlled execution, not a discovered production incident or a claim of universal correctness. Use the failure schedule control to explore different fault boundaries. The source, configuration, executed choices and observation state matter; a comparison cannot be relabelled after its input changes.
+
+## Choose the right workspace
+
+| Workspace | Live synthetic execution | Persistence | External Cooked |
+| --- | --- | --- | --- |
+| [Public judge demo](https://aftertheclick.vercel.app/) | Workshop comparisons over an isolated, disposable ledger | No persistent operator workspace | Clearly labelled recording only |
+| Branch-local judge preview | Reproducible stateless wrapper and product UI | No persistent operator workspace | Clearly labelled recording only |
+| Full local engineer workspace | Workshop and equipment scenarios, review history, source and investigation workflows | Local SQLite, subject to evidence integrity and retention | Optional authorised pinned installation with fresh experiments |
+
+The public alias may point to an earlier deployed candidate. Verify the exact deployment's version and source identity instead of assuming that a branch update changes production. The branch-local judge wrapper is kept distinct from the full operator application's storage and account namespace.
+
+## Beyond the fixture
+
+The recorded **Cooked pickup** case comes from an isolated installation at exact source revision `9016008fe72f8beda0ceb06d33056025e92b8fb4`. The authentic route returned HTTP 503 before persistence; the independent read-only inspection found no ticket or receipt. Retrying the identical request produced one ticket, one receipt and one held credit. A separate deliberately seeded lost-success scenario produced two tickets in the mutated version. It is **recorded** in the hosted judge view and can be **reproduced locally** only with the authorised pinned checkout and dependencies. No live production payments or notifications are claimed.
+
+[Cooked setup, provenance and evidence](docs/COOKED.md)
 
 ## Run locally
 
-Use Node **24.21.0** and npm **11.19.0**. From a fresh checkout in PowerShell:
+Use Node **24.21.0** and npm **11.19.0**. Install root dependencies from a fresh checkout, then build and launch either workspace.
+
+### Full local engineer workspace
+
+PowerShell:
 
 ```powershell
 npm.cmd ci --ignore-scripts --no-audit --no-fund
@@ -25,23 +56,43 @@ $env:DEMO_DIR = Join-Path $PWD '.local/publication-check'
 npm.cmd start
 ```
 
-Open <http://127.0.0.1:4275/>. The app initializes an empty data directory automatically. If the port is occupied, choose another free port and open the printed loopback URL. To start with a fresh ledger, stop this instance and set `DEMO_DIR` to a different empty directory. [Storage and judge mode](docs/ARCHITECTURE.md)
+Bash:
+
+```bash
+npm ci --ignore-scripts --no-audit --no-fund
+PORT=4275 DEMO_DIR="$PWD/.local/publication-check" npm start
+```
+
+Open <http://127.0.0.1:4275/>. The app initializes an empty data directory. Stop the server and choose another empty directory for a fresh ledger. Retain the whole existing data directory for a restart test. Never expose the synthetic local account selection as production authentication.
+
+### Stateless judge preview
+
+```bash
+npm ci --ignore-scripts --no-audit --no-fund
+npm --prefix judge-web ci --ignore-scripts --no-audit --no-fund
+npm --prefix judge-web run build
+node scripts/serve-judge.mjs
+```
+
+Open the loopback address printed by the server. This preview runs the same stateless wrapper contract as the branch's deployment configuration; the Workshop executes server-side. It does not require a Cooked installation or real customer data. Deployment is separate; never replace a verified public alias without checking the build and production smoke tests.
 
 ## Verify
 
-```powershell
-npm.cmd run typecheck
-npm.cmd run lint
-npm.cmd run build
+From the repository root:
+
+```bash
+npm run typecheck
+npm run lint
+npm run build
 node --test --test-concurrency=2 test/*.test.ts
-npx.cmd --no-install playwright install chromium
+npx --no-install playwright install chromium
 node scripts/verify-browser.mjs --timeout=120000 --workers=1 --trace=off --reporter=line
 ```
 
-The bundled default suites need no credentials or external application. Tests requiring prepared Cooked or deliberately retained readback are separate opt-ins. Browse [verification scope](docs/VERIFICATION.md) and the [GitHub Actions workflow](.github/workflows/verify.yml).
+See [verification scope](docs/VERIFICATION.md) for browser, local judge, sealed/retained evidence, live Cooked opt-ins and release provenance. The deliberately seeded cases are not representative samples of arbitrary production failures. Report exact test counts, revision, environment and skipped checks; keep historical audit metrics separate from the current revision's reruns.
 
 ## What the evidence supports
 
-Reviewed obligations connect guidance to actual records within a declared scenario. An interrupted collection stays incomplete. Missing authorised readback leaves the affected conclusion unresolved. An HTTP success establishes the response, while durable effects require separate observation. StudyPilot was evaluated separately in local experiments. No public HTTPS service, human validation or independent final review is claimed for this release candidate.
+An HTTP success establishes a response, not a durable effect. A reviewed obligation binds the claim to trace/readback records, scope and release. A finding applies only to its tested scenario and observed evidence. Incomplete collection or unavailable authorised readback is unresolved. The local store must distinguish a historical result from one whose raw evidence is still verifiable. The stateless public wrapper reports execution-time evidence and does not imply that a durable server-side archive remains available.
 
-Version **1.0.0-rc.2**. [Third-party asset notices](docs/NOTICES.md)
+Version **1.0.0-rc.2** · [Third-party asset notices](docs/NOTICES.md) · [Design references](docs/design-reference.md)

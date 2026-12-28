@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { Manifest, Schedule } from './contracts.ts';
-import { InputError } from './contracts.ts';
+import { InputError, digest } from './contracts.ts';
 import { eventSources, ledgerSource } from './source-evidence.ts';
 import type { SourceReference } from './source-evidence.ts';
 
@@ -118,7 +118,8 @@ export class RegistrationRun {
       const ledgerReads = readEffects.map(effect => ({ effect, count: counts[effect], authority: 'sqlite-ledger' as const,
         observedAt: cutoff, complete: true, revision: this.manifest.revision, configDigest: this.manifest.configDigest, source: ledgerSource() }));
       return { id: this.id, workflow: this.manifest.workflow, revision: this.manifest.revision,
-        configDigest: this.manifest.configDigest, schedule: this.schedule, terminal: this.attempts === 2 && this.original !== 'paused',
+        configDigest: this.manifest.configDigest, schedule: this.schedule, repetition:1,
+        inputKey:digest({workflow:this.manifest.workflow,action:this.manifest.action}), terminal: this.attempts === 2 && this.original !== 'paused',
         screen: this.attempts === 2 ? 'Request processed' : 'Request timed out', delivery: 'Unknown', counts, records,
         trace: [...this.trace], readEffects, cutoff, ledgerReads };
     } finally { db.close(); }

@@ -30,6 +30,7 @@ export function retention(dir: string, db: DatabaseSync, clock: () => number) {
 
   const expireComparisons = db.prepare('DELETE FROM comparisons WHERE expires<=?');
   const deleteOrphanReviews = db.prepare('DELETE FROM reviews WHERE NOT EXISTS (SELECT 1 FROM comparisons WHERE comparisons.id=reviews.comparison)');
+  const deleteOrphanIncidents = db.prepare('DELETE FROM comparison_integrity_incidents WHERE NOT EXISTS (SELECT 1 FROM comparisons WHERE comparisons.id=comparison_integrity_incidents.comparison)');
   const expireClaims = db.prepare('DELETE FROM claims WHERE expires<=?');
   const expiredLedgers = db.prepare('SELECT id FROM retained_ledgers WHERE expires<=?');
   const futureExpiry = db.prepare(`SELECT MIN(deadline) AS deadline FROM (
@@ -75,6 +76,7 @@ export function retention(dir: string, db: DatabaseSync, clock: () => number) {
     transaction(() => {
       expireComparisons.run(now);
       deleteOrphanReviews.run();
+      deleteOrphanIncidents.run();
       expireClaims.run(now);
     });
     removeFiles(now);
@@ -101,6 +103,7 @@ export function retention(dir: string, db: DatabaseSync, clock: () => number) {
       transaction(() => {
         resetComparisons.run(owner);
         deleteOrphanReviews.run();
+      deleteOrphanIncidents.run();
         resetClaims.run(owner);
         expireOwner.run(now, owner);
       });

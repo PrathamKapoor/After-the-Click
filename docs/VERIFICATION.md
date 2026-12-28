@@ -1,5 +1,47 @@
-# Verification scope
+# Verification and release evidence
 
-The default GitHub workflow uses Windows and the verified Node version. It runs a clean lockfile install, static checks, the Node suite, and the default Chromium suite. Tests that require a separately prepared Cooked installation or retained private readback are skipped in a clean environment. The public fixtures contain only synthetic data. The quiet browser runner starts a disposable server and storage workspace.
+A result without an exact tested source revision, executed parameters and evidence scope is not a release certification. Keep historical results, current branch results and deployed alias verification in separate records. Never convert a skipped or fixture-only test into a real integration claim.
 
-The release checks cover registration and retry, clause-level evidence, restart persistence for the operator ledger, visitor export isolation, and interrupted or withheld readback. The separately sealed frozen evaluators and raw experimental inputs remain preserved with their historical checksums. Their archives and private results are outside this public repository. Current runtime source and the intentional synthetic fixtures used by the public tests are included.
+## Release gates
+
+| Gate | Observable acceptance |
+| --- | --- |
+| Clean checkout | Pinned Node/npm, lockfile installation, typecheck, lint and build; run on Windows and Linux |
+| Evidence integrity | Managed raw-ledger mutation/deletion leaves historical findings visible only as historical; current export/approval fails closed when evidence is unverifiable |
+| Coverage | Repeated coordinates and run IDs cannot inflate coverage; absent/malformed evidence remains unresolved; valid contradictory evidence can still refute |
+| Local runtime | Synthetic Workshop/equipment schedules, terminal-count oracle, ownership, review, restart, expiry, cancelled collection and source scope |
+| Browser | Bundled Chromium workflows; actual interactions, keyboard, focus restoration, mobile, reduced motion, result state and responsive evidence table |
+| Stateless judge | Serve the built frontend from the stateless wrapper, run real A→B, A→A, withhold evidence, delayed/writelost/stop schedules and malformed input; verify actual response/evidence scope |
+| Stale state | Edit candidate/reference, schedule or evidence mode after submit; old result cannot masquerade as current. Abort/ignore superseded responses |
+| Live Cooked opt-in | Pinned, authorised isolated checkout; native prewrite 503, intentionally seeded lost success, cancellation, fresh/retained evidence. Do not run against production |
+| Public deployment | Verify alias, exact version/source, CSS/assets and real default/same-build/withheld results at desktop/mobile after whatever revision actually deployed |
+
+## Commands
+
+```bash
+npm ci --ignore-scripts --no-audit --no-fund
+npm run typecheck
+npm run lint
+npm run build
+node --test --test-concurrency=2 test/*.test.ts
+npx --no-install playwright install chromium
+node scripts/verify-browser.mjs --timeout=120000 --workers=1 --trace=off --reporter=line
+```
+
+For the bundled stateless judge frontend and wrapper:
+
+```bash
+npm --prefix judge-web ci --ignore-scripts --no-audit --no-fund
+npm --prefix judge-web run build
+node scripts/verify-judge-preview.mjs
+```
+
+The independent preview script starts the local built wrapper, verifies actual API outcomes and browser interaction, then terminates it. It intentionally rejects non-loopback targets; do not load-test a public/shared free deployment.
+
+The public fixtures are synthetic. The quiet Chromium runner starts disposable server/storage workspaces. Tests requiring separately prepared Cooked or deliberately retained readback have explicit opt-in requirements. Follow [COOKED.md](COOKED.md) for an authorised pinned installation; set `npm_config_bin_links=false` where Linux symlink handling requires it. Keep fresh and retained fixture outputs separate and identify reused run IDs explicitly. Use separate output paths for separate scenarios; preserve evidence-loss preconditions instead of modifying expectations to hide a failure.
+
+## Capture a truthful release ledger
+
+Record version, Git commit, dependency lock and Node/npm/OS/browser versions; command, exit status, passed/failed/skipped counts; build output and screenshot paths; exact API parameters and expected/observed result; a specific reason for each skipped opt-in. Browser screenshots must represent the live code being assessed and identify the actual viewport/emulation. Do not include private credentials, hidden metadata, raw customer records or user-specific state. Reference screenshots are visual design inputs, not product execution evidence.
+
+The separately sealed frozen evaluators and raw earlier experimental inputs remain preserved with historical checksums. Their archives and private results are outside this public repository. Current runtime source and deliberate synthetic fixtures used by the public tests are included. For a release or hackathon package, link the actual accepted run or reproducible logs rather than reporting historical counts as though they were rerun after the latest change.

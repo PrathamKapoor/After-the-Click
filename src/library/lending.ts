@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { InputError } from '../contracts.ts';
+import { InputError, digest } from '../contracts.ts';
 import type { Manifest, Schedule } from '../contracts.ts';
 import type { RunEvidence, Trace } from '../fixture.ts';
 import { enqueuePickup, initialiseLibrary, readLibraryEvidence, reserveCopy } from './storage.ts';
@@ -68,7 +68,8 @@ export class LibraryReservation {
     const { workflow, revision, configDigest } = this.manifest;
     const terminal = this.retried && (this.original === 'committed' || this.original === 'stopped');
     return {
-      id: this.id, workflow, revision, configDigest, schedule: this.schedule, terminal,
+      id: this.id, workflow, revision, configDigest, schedule: this.schedule, repetition:1,
+      inputKey:digest({workflow,action:this.manifest.action}), terminal,
       screen: this.retried ? 'Reservation processed' : 'Reservation receipt timed out', delivery: 'Unknown',
       counts, records, trace: [...this.trace], readEffects, cutoff,
       ledgerReads: readEffects.map(effect => ({

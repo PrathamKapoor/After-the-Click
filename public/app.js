@@ -139,8 +139,8 @@ function action(id, fn) {
     $('error').textContent = '';
     const button = $(id);
     button.disabled = true;
-    try { await fn(); } catch (error) { $('error').textContent = error.message; }
-    finally { button.disabled = false; }
+    try { await fn(); } catch (error) { if (button.isConnected) $('error').textContent = error.message; }
+    finally { button.disabled = id === 'run' ? !state.claim : false; }
   };
 }
 function render() {
@@ -206,10 +206,21 @@ function render() {
   }
   $('quote').textContent = guide.text;
   $('workflow').onchange = () => { stop(); state.workflow = $('workflow').value; state.claim = null; state.result = null; state.selection = null; state.selectedRun = null; render(); };
+  // Every result belongs to the exact controls and view that launched it.
+  // Increment before any new request, and before every change that can supersede a pending request.
+  const panel = $('result');
+  let compareGeneration = 0;
+  const current = generation => compareGeneration === generation && panel.isConnected && state.view === 'compare';
   const staleReview = () => {
-    if (!$('approve')) return;
-    $('approve').disabled = true;
-    $('review-state').textContent = 'Inputs changed. Run a new comparison before approving wording.';
+    ++compareGeneration;
+    stop();
+    state.resizeObserver?.disconnect();
+    state.result = null; state.selection = null; state.selectedRun = null;
+    $('rerun').hidden = true;
+    $('workspace').classList.remove('result-ready');
+    panel.classList.remove('finding');
+    panel.innerHTML = '<div class="empty-evidence"><span class="empty-mark" aria-hidden="true">⇄</span><div><h2>Inputs changed</h2><p class="muted">Run a new comparison before interpreting evidence or approving wording.</p></div></div>';
+    $('run-status').textContent = 'Inputs changed. Run a new comparison.';
   };
   const invalidate = () => {
     state.claim = null; $('run').disabled = true; $('confirmation').textContent = 'Interpretation changed. Confirm again.';
@@ -231,6 +242,7 @@ function render() {
       const imported = await request('/imports',data);
       $('baseline').value = imported.manifests[0].build;
       $('candidate').value = imported.manifests[1].build;
+      staleReview();
       $('import-status').textContent = 'Validated ' + imported.manifests.map(m => m.revision).join(' and ') + '.';
     } catch (error) { $('import-status').textContent = error.message; }
   });
@@ -264,18 +276,22 @@ function render() {
   action('confirm', async () => {
     const effects = [...$('workspace').querySelectorAll('input:checked')].map(input => input.value);
     const selected = $('coverage').value === 'all' ? Object.keys(scheduleLabels) : ['saved'];
-    state.claim = await request('/claims/confirm', { workflow: state.workflow, effects, text: guide.text, revision: guide.revision, schedules: selected });
+    const generation = compareGeneration;
+    const confirmed = await request('/claims/confirm', { workflow: state.workflow, effects, text: guide.text, revision: guide.revision, schedules: selected });
+    if (!current(generation)) return;
+    state.claim = confirmed;
     $('confirmation').textContent = 'Confirmed by ' + state.claim.reviewer;
     $('run-status').textContent = 'Ready to compare these revisions.';
     $('run').disabled = false;
     advanceDemo(2);
   });
-  const show = async (submitted, rerun = false) => {
+  const show = async (submitted, generation, selection, rerun = false) => {
     const epoch = state.epoch;
+    if (!current(generation)) return;
     let result;
     do {
       result = await request('/comparisons/' + submitted.id);
-      if (epoch !== state.epoch || !$('run-status')) return;
+      if (epoch !== state.epoch || !current(generation) || !$('run-status')) return;
       if (result.status === 'running') {
         $('run-status').textContent = 'Running · ' + result.progress.completed + '/' + result.progress.expected + ' executions';
         await new Promise(resolve => setTimeout(resolve, 150));
@@ -289,20 +305,31 @@ function render() {
       return;
     }
     $('run-status').textContent = rerun ? 'Fresh storage used for rerun' : 'Comparison complete';
-    state.selection = {baseline:$('baseline').value,candidate:$('candidate').value,coverage:$('coverage').value};
+    state.selection = selection;
     showResult(guide);
     window.scrollTo(0,0);
     advanceDemo(3);
   };
+  const controls = () => ({baseline:$('baseline').value,candidate:$('candidate').value,coverage:$('coverage').value});
   action('run', async () => {
+    staleReview();
+    const generation = compareGeneration, selection = controls();
     $('run-status').textContent = 'Running comparison…';
-    const all = $('coverage').value === 'all';
+    const all = selection.coverage === 'all';
     try {
-      await show(await request('/comparisons', { key: uuid(), claim: state.claim.id, baseline: $('baseline').value, candidate: $('candidate').value,
-        schedules: all ? Object.keys(scheduleLabels) : ['saved'], repeats: all ? 3 : 1 }));
-    } catch (error) { $('run-status').textContent = 'Comparison could not finish.'; throw error; }
+      const submitted = await request('/comparisons', { key: uuid(), claim: state.claim.id, baseline: selection.baseline, candidate: selection.candidate,
+        schedules: all ? Object.keys(scheduleLabels) : ['saved'], repeats: all ? 3 : 1 });
+      await show(submitted, generation, selection);
+    } catch (error) { if (current(generation)) { $('run-status').textContent = 'Comparison could not finish.'; throw error; } }
   });
-  action('rerun', async () => show(await request('/comparisons/' + state.result.id + '/rerun', { key: uuid() }), true));
+  action('rerun', async () => {
+    const id = state.result?.id, selection = state.selection;
+    if (!id || !selection) return;
+    staleReview();
+    const generation = compareGeneration;
+    $('run-status').textContent = 'Running comparison…';
+    await show(await request('/comparisons/' + id + '/rerun', { key: uuid() }), generation, selection, true);
+  });
   if (previous && state.result?.status === 'complete') {
     $('rerun').hidden = false;
     $('run-status').textContent = 'Comparison complete';
@@ -313,7 +340,14 @@ function stop() { clearInterval(state.timer); state.timer = null; }
 function showResult(guide, selectedRun) {
   stop();
   state.resizeObserver?.disconnect();
-  const { baseline, candidate, finding, id } = state.result;
+  const { baseline, candidate, finding, id, evidenceIntegrity, historicalFinding } = state.result;
+  if (evidenceIntegrity?.currentVerifiable === false) {
+    const result = $('result');
+    $('workspace').classList.add('result-ready');
+    result.classList.remove('finding');
+    result.innerHTML = '<section class="panel integrity-warning" role="status"><p class="eyebrow">Evidence integrity</p><h2>Historical comparison · not currently verifiable</h2><p>'+escape(evidenceIntegrity.reason ?? 'Required original evidence is unavailable or changed.')+'</p><p>Recorded finding: '+escape(historicalFinding ?? 'Unknown')+' · Current finding: Unresolved comparison</p><p class="muted">New wording approval is unavailable. Run a clean comparison to collect fresh evidence.</p><a class="button" href="/comparisons/'+escape(id)+'/export?historical=1" download="historical-comparison.json">Export historical snapshot</a></section>';
+    return;
+  }
   const failed = candidate.clauses.filter(clause=>clause.status==='Refuted');
   const matches = matchRuns(baseline.runs,candidate.runs);
   const witnessIds = new Set(failed.flatMap(clause=>clause.witnesses));

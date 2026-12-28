@@ -11,7 +11,8 @@ import { digest, guidance, InputError, manifests, schedules, stringField } from 
 import type { Claim, Schedule } from './contracts.ts';
 import { RegistrationRun } from './fixture.ts';
 import type { RunEvidence } from './fixture.ts';
-import { inspectSource } from './source-evidence.ts';
+import { inspectSource, aggregateSourceState } from './source-evidence.ts';
+import { sealComparison, comparisonIntegrityStore } from './evidence-integrity.ts';
 import { compareObligations, evaluate } from './evaluate.ts';
 import { acceptEvents, validatePair } from './validation.ts';
 import { caseService } from './case-service.ts';
@@ -113,6 +114,7 @@ export function createApp(dir: string, clock = Date.now, onRun?: (completed: num
       digest TEXT NOT NULL, value TEXT NOT NULL, expires INTEGER NOT NULL, UNIQUE(owner,submission));
     CREATE TABLE IF NOT EXISTS reviews (id TEXT PRIMARY KEY, comparison TEXT NOT NULL, digest TEXT NOT NULL, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS guidance_reviews (id TEXT PRIMARY KEY, owner TEXT NOT NULL, value TEXT NOT NULL, expires INTEGER NOT NULL);`);
+  const inspectIntegrity = comparisonIntegrityStore(dir, db, clock);
   const files = retention(dir, db, clock);
   const cases = caseService(dir, clock, undefined, (owner, ref, expires) => files.reserve('case', owner, ref, expires), db);
   const guidanceRow = db.prepare('SELECT value FROM guidance_reviews WHERE id=? AND owner=? AND expires>?');
@@ -467,10 +469,11 @@ export function createApp(dir: string, clock = Date.now, onRun?: (completed: num
         const event = run?.trace.find(e=>e.id===url.searchParams.get('event'));
         if (!run || !event) throw new InputError('source','observed event unavailable',404);
         const sources = (event.sources ?? []).map(ref => inspectSource(ref));
+        const evidenceIntegrity = inspectIntegrity(comparison);
         return send(200, { event: event.id, workflow: event.workflow, build: release.build, revision: event.revision,
           attempt: event.attempt, sequence: event.sequence, happenedAt: event.at, observedAt: event.observedAt,
           operation: event.operation, component: event.component, record: event.record ?? null,
-          evidence: sources.length ? 'VERIFIED' : 'UNAVAILABLE', sources,
+          evidence: aggregateSourceState(sources), sources, evidenceIntegrity,
           ledger: run.ledgerReads.find(read=>read.effect===event.component) ?? null,
           delivery: 'UNAVAILABLE' });
       }
@@ -478,6 +481,7 @@ export function createApp(dir: string, clock = Date.now, onRun?: (completed: num
         if (method === 'POST' && session.role === 'support') throw new InputError('review','not permitted',403);
         const reviewInput = method === 'POST' ? await readInput() : null;
         const comparison = getComparison(match[1],session.account);
+        const integrity = inspectIntegrity(comparison);
         const binding = digest(comparison);
         const replacement = db.prepare(`SELECT id FROM comparisons WHERE owner=? AND
           json_extract(value,'$.parent')=? AND expires>? ORDER BY rowid DESC LIMIT 1`)
@@ -485,7 +489,7 @@ export function createApp(dir: string, clock = Date.now, onRun?: (completed: num
         const currentClaim = comparison.claim && db.prepare(`SELECT id FROM claims WHERE owner=? AND
           json_extract(value,'$.workflow')=? AND expires>? ORDER BY rowid DESC LIMIT 1`)
           .get(session.account,comparison.claim.workflow,clock());
-        const staleReason = replacement ? 'A fresh rerun has its own evidence and review.' :
+        const staleReason = !integrity.currentVerifiable ? 'Evidence integrity: '+integrity.reason : replacement ? 'A fresh rerun has its own evidence and review.' :
           currentClaim?.id !== comparison.claim?.id ? 'A newer claim interpretation was confirmed.' : null;
         if (method === 'GET') {
           const rows = db.prepare('SELECT value, digest FROM reviews WHERE comparison=? ORDER BY rowid').all(comparison.id);
@@ -508,7 +512,11 @@ export function createApp(dir: string, clock = Date.now, onRun?: (completed: num
       }
       if (method === 'GET' && match && match[2] !== 'rerun') {
         const result = getComparison(match[1], session.account);
+        const evidenceIntegrity = inspectIntegrity(result);
+        const historical = result.status==='complete' && !evidenceIntegrity.currentVerifiable;
+        const finding = historical ? 'Unresolved comparison' : result.finding;
         if (match[2] === 'export') {
+          if (historical && url.searchParams.get('historical')!=='1') throw new InputError('evidence','integrity could not be verified; rerun or explicitly request a historical export',409);
           const release = (side: ReturnType<typeof evaluate>, name: 'baseline' | 'candidate') => {
             const projectedRuns = side.runs.map((run, index) => {
               const reference = `${name}-${index + 1}`;
@@ -540,17 +548,20 @@ export function createApp(dir: string, clock = Date.now, onRun?: (completed: num
             };
           };
           const { claim: _, ...replay } = result.replay;
-          return send(200, { schemaVersion: 1, status: result.status, replay, ...(result.status === 'complete' ? {
-            finding: result.finding, transitions: result.transitions, evidenceDiagnostics:result.evidenceDiagnostics,
+          return send(200, { schemaVersion: 1, status: result.status, replay, evidenceIntegrity, ...(result.status === 'complete' ? {
+            finding, ...(historical ? {historicalFinding:result.finding} : {}), transitions: result.transitions, evidenceDiagnostics:result.evidenceDiagnostics,
             guide: result.claim.guide, guideRevision: result.claim.revision,
             passage: result.claim.text, audience: result.claim.audience, predicates: result.claim.clauses,
             baseline: release(result.baseline, 'baseline'), candidate: release(result.candidate, 'candidate') } : {}) });
         }
         const progress = active.get(result.id);
         if (progress) return send(200, { ...result, status: 'running', progress });
+        const {evidenceSeal, ...snapshot} = result;
         const payload = session.role !== 'engineer' && result.status === 'complete'
-          ? { ...result, baseline: supportRelease(result.baseline), candidate: supportRelease(result.candidate) } : result;
-        return send(200, { ...payload, reviewEvidence: digest(result) });
+          ? { ...snapshot, baseline: supportRelease(result.baseline), candidate: supportRelease(result.candidate) } : snapshot;
+        return send(200, { ...payload, evidenceIntegrity, ...(historical ? {finding,historicalFinding:result.finding} : {}),
+          ...(session.role==='engineer' && evidenceSeal ? {evidenceManifestDigest:evidenceSeal.manifestDigest} : {}),
+          reviewEvidence: evidenceIntegrity.currentVerifiable ? digest(result) : null });
       }
       if (method === 'POST' && (path === '/comparisons' || match?.[2] === 'rerun')) {
         const input = await readInput();
@@ -618,7 +629,8 @@ export function createApp(dir: string, clock = Date.now, onRun?: (completed: num
             const evidenceDiagnostics=[...left.evidenceDiagnostics.map(item=>({...item,side:'baseline'})),
               ...right.evidenceDiagnostics.map(item=>({...item,side:'candidate'}))];
             const result = { ...initial, status: 'complete', ...comparison, claim, baseline: left, candidate: right,evidenceDiagnostics };
-            db.prepare('UPDATE comparisons SET value=? WHERE id=?').run(JSON.stringify(result), id);
+            const evidenceSeal = sealComparison(dir,result);
+            db.prepare('UPDATE comparisons SET value=? WHERE id=?').run(JSON.stringify({...result,evidenceSeal}), id);
           } catch {
             // The reserved incomplete record remains available for a clean rerun.
           } finally {

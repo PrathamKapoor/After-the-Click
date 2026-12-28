@@ -688,3 +688,7 @@ dialog::backdrop{background:#000a}
   .recorded-steps{grid-template-columns:1fr}
   .recorded-card>.eyebrow{overflow-wrap:anywhere}
 }
+
+.integrity-warning{border-color:var(--uncertain);border-left:4px solid var(--uncertain);padding:24px}
+.integrity-warning h2{margin:.65rem 0}
+.integrity-warning a{margin-top:1rem}

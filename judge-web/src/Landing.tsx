@@ -1,0 +1,154 @@
+import { useEffect, useRef, useState } from 'react';
+import LandingMagnet from './components/LandingMagnet';
+import './landing.css';
+
+type LandingProps = { onRun: () => void; onExplore: () => void; busy: boolean };
+
+function IconArrow({ diagonal = false }: { diagonal?: boolean }) {
+  return diagonal
+    ? <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M3 13 13 3M5 3h8v8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg>
+    : <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M2.5 8h10M8.5 4l4 4-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+}
+
+function Mark() {
+  // Original After the Click mark from public/mark.svg; inline so the brand survives asset failures.
+  return <svg className="atc-landing__mark" aria-hidden="true" viewBox="0 0 32 32" fill="none">
+    <path d="M4 10h22M4 21h15m0 0 6-5m-6 5 6 5" stroke="#FF782D" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round"/>
+    <circle cx="27" cy="10" r="2" fill="#F4F2ED"/><circle cx="27" cy="15" r="1.6" fill="#F4F2ED"/><circle cx="27" cy="27" r="1.6" fill="#F4F2ED"/>
+  </svg>;
+}
+
+// Original orbital geometry; the visual reference informs composition, not code or media.
+// A fixed-seed field avoids hydration/test nondeterminism and redraws only while visible.
+function OrbitalScene() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    let frame = 0, width = 0, height = 0, visible = true, disposed = false;
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    const reduced = () => motion.matches;
+    let seed = 17341;
+    const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+    const stars = Array.from({length: 54}, () => ({x: random(), y: random(), r: 0.35 + random() * 0.85, a: 0.12 + random() * 0.31, p: random() * Math.PI * 2}));
+    const draw = (time: number) => {
+      if (disposed || width === 0 || height === 0) return;
+      ctx.clearRect(0, 0, width, height);
+      const phone = width < 700;
+      const cx = width / 2, cy = phone ? 266 : height * 0.51;
+      const rx = phone ? Math.max(308, width * .84) : Math.max(530, width * .445);
+      const ry = phone ? 224 : Math.max(365, height * .64);
+      const t = reduced() ? 0 : time * .00025;
+      const fade = ctx.createLinearGradient(0, 0, 0, height * .87);
+      fade.addColorStop(0, 'rgba(78,117,255,0.76)');
+      fade.addColorStop(.38, 'rgba(55,90,221,0.42)');
+      fade.addColorStop(.76, 'rgba(31,65,156,0.15)');
+      fade.addColorStop(1, 'rgba(15,24,60,0)');
+      ctx.lineWidth = .85;
+      ctx.strokeStyle = fade;
+      for (let i = 0; i < 8; ++i) {
+        const offset = (i - 3.5) * (phone ? 2.1 : 4.5);
+        const breath = Math.sin(t + i * .16) * (phone ? .5 : 1.9);
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx + offset + breath, ry + offset + breath, 0, Math.PI * .85, Math.PI * 2.15);
+        ctx.stroke();
+      }
+      for (let i = 0; i < stars.length; i++) {
+        const s = stars[i];
+        if (phone && i > 30) break;
+        const pulse = reduced() ? 1 : (.8 + .2 * Math.sin(t * 1.5 + s.p));
+        ctx.fillStyle = 'rgba(194,214,244,' + (s.a * pulse) + ')';
+        ctx.beginPath(); ctx.arc(s.x * width, s.y * height, s.r, 0, Math.PI * 2); ctx.fill();
+      }
+    };
+    const tick = (time: number) => {
+      frame = 0;
+      draw(time);
+      if (!disposed && visible && !document.hidden && !reduced()) frame = requestAnimationFrame(tick);
+    };
+    const resume = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      if (!visible || document.hidden || disposed) return;
+      if (reduced()) draw(0); else frame = requestAnimationFrame(tick);
+    };
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 1.75);
+      width = rect.width; height = rect.height;
+      canvas.width = Math.max(1, Math.round(width * dpr));
+      canvas.height = Math.max(1, Math.round(height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw(0); resume();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
+    const visibility = new IntersectionObserver(([entry]) => {visible = entry.isIntersecting; resume();}, {rootMargin: '20px'});
+    visibility.observe(canvas);
+    document.addEventListener('visibilitychange', resume);
+    motion.addEventListener('change', resume);
+    resize();
+    return () => { disposed = true; observer.disconnect(); visibility.disconnect(); document.removeEventListener('visibilitychange', resume); motion.removeEventListener('change', resume); if (frame) cancelAnimationFrame(frame); };
+  }, []);
+  return <div className="atc-landing__orbital" aria-hidden="true">
+    <svg className="atc-landing__fallback" viewBox="0 0 1440 700" preserveAspectRatio="xMidYMid slice">
+      <defs><linearGradient id="atcArcFade" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#5576f8" stopOpacity=".24"/><stop offset="1" stopColor="#1b2b67" stopOpacity="0"/></linearGradient></defs>
+      {Array.from({length: 7}, (_, i) => <ellipse key={i} cx="720" cy="320" rx={620 + i * 5} ry={465 + i * 5} fill="none" stroke="url(#atcArcFade)" strokeWidth=".7"/>)}
+    </svg>
+    <canvas ref={ref}/>
+    <div className="atc-landing__horizon"/>
+  </div>;
+}
+
+export default function Landing({onRun, onExplore, busy}: LandingProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMenuOpen(false); trigger.current?.focus(); } };
+    const click = (e: PointerEvent) => { if (!menu.current?.contains(e.target as Node) && !trigger.current?.contains(e.target as Node)) setMenuOpen(false); };
+    document.addEventListener('keydown', key); document.addEventListener('pointerdown', click);
+    return () => { document.removeEventListener('keydown', key); document.removeEventListener('pointerdown', click); };
+  }, [menuOpen]);
+  const run = () => {setMenuOpen(false); onRun();};
+  const explore = () => {setMenuOpen(false); onExplore();};
+
+  return <section className="atc-landing" aria-label="After the Click introduction">
+    <OrbitalScene/>
+    <header className="atc-landing__header">
+      <a className="atc-landing__identity" href="#" aria-label="After the Click home"><Mark/><span>AFTER<span className="atc-landing__brand-dot">.</span>THE<span className="atc-landing__brand-dot">.</span>CLICK</span></a>
+      <div className="atc-landing__header-center">RELEASE INTELLIGENCE<span> / </span><span className="atc-landing__header-scope">EVIDENCE BEFORE ADVICE</span></div>
+      <div className="atc-landing__header-actions">
+        <a className="atc-landing__repo" href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source <IconArrow diagonal/></a>
+        <button className="atc-landing__menu-trigger" ref={trigger} type="button" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="atc-landing-menu" onClick={() => setMenuOpen(v => !v)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d={menuOpen ? 'M6 6l12 12M18 6 6 18' : 'M4 9h16M4 15h16'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg></button>
+        { menuOpen && <nav id="atc-landing-menu" className="atc-landing__menu" ref={menu} aria-label="Main navigation"><span className="atc-landing__menu-label">01 / NAVIGATION</span><button type="button" disabled={busy} onClick={run}>Run live comparison<IconArrow/></button><button type="button" onClick={explore}>Explore the workbench<IconArrow/></button><a href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source &amp; reproduction<IconArrow diagonal/></a></nav> }
+      </div>
+    </header>
+
+    <div className="atc-landing__content">
+      <div className="atc-landing__eyebrow"><span className="atc-landing__mini-line"/> RELEASE BEHAVIOR VERIFICATION <span className="atc-landing__mini-line"/></div>
+      <h1>Same success.<span>Different consequences.</span></h1>
+      <p className="atc-landing__subtitle">Verify what a retry actually did. Compare releases against the promises made to users, using independently observed durable records.</p>
+      <div className="atc-landing__actions">
+        <button type="button" className="atc-landing__primary" onClick={run} disabled={busy}>{busy ? 'Running comparison…' : 'Run live comparison'}<IconArrow/></button>
+        <LandingMagnet disabled={false} padding={20} magnetStrength={7} maxOffset={3} wrapperClassName="atc-landing__magnet"><button type="button" className="atc-landing__secondary" onClick={explore}>Explore the workbench <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M8 2.5v10M4 8.5l4 4 4-4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg></button></LandingMagnet>
+      </div>
+      <div className="atc-landing__proof" aria-label="Illustrative seeded comparison">
+        <div className="atc-landing__proof-title"><span><i/> SAME-PROMISE CHECK</span><span className="atc-landing__illustrative">ILLUSTRATIVE SEEDED SCENARIO</span></div>
+        <table>
+          <caption className="atc-landing__sr-only">Illustrative comparison of two seeded releases before a live run</caption>
+          <thead><tr><th scope="col">Observed effect</th><th scope="col"><span className="atc-landing__badge">A</span> Reference</th><th scope="col"><span className="atc-landing__badge atc-landing__badge--candidate">B</span> Candidate</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Screen</th><td><span className="atc-landing__success"><i/>Request processed</span></td><td><span className="atc-landing__success"><i/>Request processed</span></td></tr>
+            <tr><th scope="row">Booking records</th><td className="atc-landing__num">1</td><td className="atc-landing__num">1</td></tr>
+            <tr className="atc-landing__contradiction"><th scope="row">Confirmation jobs <span>AT MOST ONE</span></th><td className="atc-landing__num">1</td><td className="atc-landing__num"><span className="atc-landing__two">2 <span>+1 JOB</span></span></td></tr>
+          </tbody>
+        </table>
+        <div className="atc-landing__proof-footer"><span><i/> Identical response ≠ identical state.</span><span>Email delivery not established.</span></div>
+      </div>
+    </div>
+    <div className="atc-landing__edge" aria-hidden="true"><span/><i/><span/></div>
+  </section>;
+}

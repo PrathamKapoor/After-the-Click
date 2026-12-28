@@ -1,0 +1,85 @@
+/** Local preview using the same Web handlers as Vercel, not the private server. */
+import { createServer } from 'node:http';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { resolve, relative, isAbsolute, sep, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import compare from '../api/compare.ts';
+import version from '../api/version.ts';
+
+const root = fileURLToPath(new URL('../',import.meta.url));
+const dist = resolve(root,'judge-web/dist');
+const port = Number(process.env.PORT || 4174);
+if (!Number.isInteger(port) || port<0 || port>65535) throw new Error('PORT must be an integer between 0 and 65535');
+
+// A local checkout gets a revision only when the actual source tree is clean.
+delete process.env.ATC_SOURCE_REVISION;
+try {
+  if (!execFileSync('git',['status','--porcelain','--untracked-files=normal'],{cwd:root,encoding:'utf8'}).trim())
+    process.env.ATC_SOURCE_REVISION=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
+} catch {/* Source identity can remain unavailable; never guess. */}
+const mime={
+  '.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8',
+  '.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
+  '.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp',
+  '.jpg':'image/jpeg','.jpeg':'image/jpeg','.woff2':'font/woff2','.woff':'font/woff',
+  '.ico':'image/x-icon','.json':'application/json; charset=utf-8','.mp4':'video/mp4'
+};
+
+const routes=new Map([['/api/compare',compare],['/api/version',version]]);
+const server=createServer(async (req,res)=>{
+  try {
+    // Bound to loopback. Accept only a local host name to prevent DNS-rebinding
+    // requests and allow same-origin Vite proxying when configured.
+    const host=req.headers.host ?? '';
+    if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(host)) {
+      res.writeHead(400); res.end('Invalid local host'); return;
+    }
+    const url=new URL(req.url ?? '/',`http://${host}`);
+    if (url.origin!==`http://${host}`) {res.writeHead(400);res.end('Invalid local request target');return;}
+    const route=routes.get(url.pathname);
+    if (route) {
+      const controller=new AbortController();
+      req.once('aborted',()=>controller.abort());
+      res.once('close',()=>{if(!res.writableEnded)controller.abort();});
+      const method=req.method??'GET';
+      const init={method,headers:req.headers,signal:controller.signal,
+        ...(method==='GET'||method==='HEAD'?{}:{body:Readable.toWeb(req),duplex:'half'})};
+      const answer=await route.fetch(new Request(url,init));
+      res.writeHead(answer.status,Object.fromEntries(answer.headers));
+      if (answer.body) await pipeline(Readable.fromWeb(answer.body),res);
+      else res.end();
+      return;
+    }
+    if (url.pathname.startsWith('/api/')) {res.writeHead(404);res.end('Unknown public endpoint');return;}
+    if (!['GET','HEAD'].includes(req.method??'')) {res.writeHead(405);res.end();return;}
+    let decoded;
+    try {decoded=decodeURIComponent(url.pathname);} catch {res.writeHead(400);res.end();return;}
+    const file=resolve(dist,'.'+(decoded==='/'?'/index.html':decoded));
+    const within=relative(dist,file);
+    if (within==='..'||within.startsWith('..'+sep)||isAbsolute(within)) {res.writeHead(403);res.end();return;}
+    if (!existsSync(file)||!statSync(file).isFile()) {
+      res.writeHead(decoded==='/'?503:404,{'content-type':'text/plain; charset=utf-8'});
+      res.end(decoded==='/'?'Build the public judge UI first: npm --prefix judge-web ci && npm run build:judge':'Not found');
+      return;
+    }
+    res.writeHead(200,{
+      'content-type':mime[extname(file).toLowerCase()]??'application/octet-stream',
+      'x-content-type-options':'nosniff',
+      'x-frame-options':'DENY',
+      'cache-control':'no-store'
+    });
+    if (req.method==='HEAD') res.end();
+    else await pipeline(createReadStream(file),res);
+  } catch {
+    if (!res.headersSent) res.writeHead(500,{'content-type':'text/plain'});
+    if (!res.writableEnded) res.end('Local judge request failed');
+  }
+});
+server.listen(port,'127.0.0.1',()=>{
+  const address=server.address();
+  console.log('Stateless judge preview: http://127.0.0.1:'+address.port);
+});
+for (const signal of ['SIGINT','SIGTERM']) process.on(signal,()=>server.close());

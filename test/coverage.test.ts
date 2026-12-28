@@ -39,7 +39,7 @@ test('36 disposable ledgers match the independent matrix and opaque release comp
   const started = performance.now();
   const workshop = manifests.filter(m => m.workflow === 'workshop');
   const suite = workshop.map(manifest => schedules.flatMap((schedule, i) =>
-    Array.from({ length: 3 }, () => run(dir, manifest, schedule, i))));
+    Array.from({ length: 3 }, (_, index) => ({...run(dir, manifest, schedule, i), repetition:index+1}))));
   const elapsed = performance.now() - started;
   assert.equal(new Set(suite.flat().map(r => r.id)).size, 36);
   assert.deepEqual(suite.map(runs => ['booking', 'job'].map(effect => runs.filter(r => r.counts[effect] > 1).length)), [[0,0],[0,6],[6,6]]);

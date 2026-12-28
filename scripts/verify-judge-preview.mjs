@@ -1,0 +1,157 @@
+/** Independent end-to-end acceptance against the built, loopback-only judge wrapper. */
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { chromium } from 'playwright';
+
+const reservation = createServer();
+reservation.listen(0, '127.0.0.1');
+await once(reservation,'listening');
+const port=reservation.address().port;
+await new Promise(resolve=>reservation.close(resolve));
+const base=`http://127.0.0.1:${port}`;
+const child=spawn(process.execPath,['scripts/serve-judge.mjs'],{
+  env:{...process.env,PORT:String(port)}, stdio:['ignore','pipe','pipe']
+});
+let logs='';
+for (const stream of [child.stdout,child.stderr]) stream.on('data',chunk=>{logs=(logs+chunk).slice(-12000)});
+let browser;
+async function compare(input) {
+  const response=await fetch(`${base}/api/compare`,{
+    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(15000)
+  });
+  assert.equal(response.status,200,JSON.stringify(input));
+  return response.json();
+}
+async function result(page, expected) {
+  const output=page.getByRole('region',{name:'Comparison result'});
+  await output.waitFor({timeout:20000});
+  await output.getByText(expected,{exact:true}).first().waitFor({timeout:20000});
+  assert.equal(await output.locator('.stale-banner').count(),0);
+  return output;
+}
+try {
+  let version;
+  for(let i=0;i<80;i++) {
+    if(child.exitCode!==null) throw new Error(`Preview exited ${child.exitCode}`);
+    try { const response=await fetch(`${base}/api/version`,{signal:AbortSignal.timeout(500)}); if(response.ok){version=await response.json();break;} } catch {}
+    await sleep(200);
+  }
+  assert.equal(version?.status,'ok','local judge server readiness');
+  const clean=!execFileSync('git',['status','--porcelain','--untracked-files=normal'],{encoding:'utf8'}).trim();
+  if(clean) {
+    assert.equal(version.sourceRevision,execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim());
+    assert.equal(version.sourceRevisionOrigin,'local-git');
+  } else {
+    assert.equal(version.sourceRevision,null,'dirty checkout must never claim the HEAD revision');
+    assert.equal(version.sourceRevisionOrigin,'unavailable');
+  }
+  const broken=await compare({baseline:'A',candidate:'B',schedule:'saved',repeats:2});
+  assert.equal(broken.comparison.finding,'Regression');
+  assert.deepEqual(broken.releases.map(r=>r.counts),[{booking:1,job:1},{booking:1,job:2}]);
+  assert.equal(broken.delivery,'Unknown');
+  assert.equal(broken.evidence.retained,false);
+  for(const release of broken.releases) assert.equal(new Set(release.result.runs.map(r=>r.id)).size,2);
+  for(const input of [{baseline:'A',candidate:'A',schedule:'saved'},{baseline:'A',candidate:'B',schedule:'closed'},{baseline:'A',candidate:'C',schedule:'late_stop'}]) {
+    const control=await compare(input); assert.equal(control.comparison.finding,'No alert');
+    assert.deepEqual(control.releases.map(r=>r.counts),[{booking:1,job:1},{booking:1,job:1}]);
+    assert.notEqual(control.comparisonId,broken.comparisonId);
+  }
+  const withheld=await compare({baseline:'A',candidate:'B',schedule:'saved',withhold:true});
+  assert.equal(withheld.comparison.finding,'Unresolved comparison');
+  assert.equal(withheld.evidence.mode,'withheld');
+  for (const release of withheld.releases) {
+    assert.equal(release.counts,null);
+    for(const run of release.result.runs){ assert.deepEqual(run.records,[]); assert.deepEqual(run.ledgerReads,[]); }
+  }
+  for(const input of [{baseline:'not-a-build'},{repeats:500},{withhold:'true'}]) {
+    const res=await fetch(`${base}/api/compare`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input)});
+    assert.ok(res.status>=400&&res.status<500,`Invalid parameters returned HTTP ${res.status}`);
+  }
+  console.log('PASS: local HTTP evidence/controls/abstention/validation');
+  browser=await chromium.launch({headless:true,...(process.env.ATC_CHROMIUM_PATH?{executablePath:process.env.ATC_CHROMIUM_PATH}:{})});
+  for(const viewport of [{width:1440,height:900},{width:390,height:844}]) {
+    const page=await browser.newPage({viewport,reducedMotion:'reduce'});
+    const errors=[];page.on('pageerror',error=>errors.push(error.message));
+    const failedAssets=[];page.on('response',response=>{if(response.status()>=400&&['script','stylesheet'].includes(response.request().resourceType())) failedAssets.push(`${response.status()} ${response.url()}`)});
+    await page.goto(base,{waitUntil:'networkidle'});
+    await page.getByRole('button',{name:'Run comparison'}).click();
+    const output=await result(page,'Regression');
+    const table=page.getByRole('table',{name:'Observed results of reference and candidate releases'});
+    assert.equal(await table.isVisible(),true);
+    const jobs=output.getByRole('button',{name:/Confirmation jobs/});
+    await jobs.first().click();
+    const dialog=page.getByRole('dialog'); await dialog.waitFor();
+    await page.keyboard.press('Escape'); await dialog.waitFor({state:'hidden'});
+    assert.equal(await jobs.first().evaluate(el=>document.activeElement===el),true,'closing evidence restores focus');
+    await page.getByRole('combobox',{name:'Candidate release'}).selectOption('A');
+    await page.locator('.stale-banner').waitFor();
+    await page.getByRole('button',{name:'Run comparison'}).click(); await result(page,'No alert');
+    await page.getByRole('combobox',{name:'Candidate release'}).selectOption('B');
+    await page.getByRole('switch',{name:/Withhold trusted readback/}).check();
+    await page.getByRole('button',{name:'Run comparison'}).click(); await result(page,'Unresolved comparison');
+    if(viewport.width===1440) {
+      // Execute a real request, hold its response, supersede it, then release the old response.
+      let releaseOld, markOld;
+      const oldReady=new Promise(resolve=>{markOld=resolve});
+      const gate=new Promise(resolve=>{releaseOld=resolve});
+      let held=false;
+      await page.route('**/api/compare',async route=>{
+        if(route.request().method()==='POST'&&!held) {
+          held=true;
+          try { const response=await route.fetch(); markOld(); await gate; await route.fulfill({response}); }
+          catch(error) { markOld(); if(!/aborted|closed|intercepted|Invalid Interception/i.test(String(error))) throw error; }
+        } else await route.continue();
+      });
+      await page.getByRole('switch',{name:/Withhold trusted readback/}).uncheck();
+      await page.getByRole('button',{name:'Run comparison'}).click();
+      try {
+        await Promise.race([oldReady,sleep(10000).then(()=>{throw new Error('First comparison was not intercepted')})]);
+        await page.getByRole('combobox',{name:'Candidate release'}).selectOption('A');
+        await page.getByRole('button',{name:'Run comparison'}).click();
+        await result(page,'No alert');
+      } finally { releaseOld(); }
+      await page.unrouteAll({behavior:'wait'});
+      await result(page,'No alert');
+      // A structurally valid server response with absent/mismatched execution binding
+      // must never be promoted to the user's current selection or exported as such.
+      for(const changeEcho of [data=>{delete data.executed;},data=>{data.executed.schedule='closed';}]) {
+        await page.route('**/api/compare',async route=>{
+          const response=await route.fetch(); const data=await response.json();
+          changeEcho(data);await route.fulfill({response,json:data});
+        });
+        await page.getByRole('combobox',{name:'Candidate release'}).selectOption('B');
+        await page.getByRole('button',{name:'Run comparison'}).click();
+        await page.locator('.status-line.error-message').waitFor({timeout:15000});
+        assert.equal(await page.getByRole('region',{name:'Comparison result'}).getByText('Current result',{exact:true}).count(),0);
+        assert.equal(await page.getByRole('button',{name:/Export JSON/}).isEnabled(),false);
+        await page.locator('.stale-banner').waitFor();
+        await page.unrouteAll({behavior:'wait'});
+        await page.getByRole('button',{name:'Run comparison'}).click();
+        await result(page,'Regression');
+      }
+    }
+    const gallery=page.locator('.gallery-surface');
+    await gallery.scrollIntoViewIfNeeded();
+    const galleryImage=gallery.locator('img');
+    await galleryImage.waitFor();
+    await galleryImage.evaluate(image=>image.decode());
+    assert.ok(await galleryImage.evaluate(image=>image.naturalWidth>0),'recorded screenshot decodes');
+    const oldImage=await galleryImage.getAttribute('src');
+    await page.getByRole('button',{name:'Next screenshot'}).click();
+    assert.notEqual(await galleryImage.getAttribute('src'),oldImage);
+    await galleryImage.evaluate(image=>image.decode());
+    assert.ok(await galleryImage.evaluate(image=>image.naturalWidth>0));
+    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1);
+    assert.equal(overflow,false,`page overflows at ${viewport.width}px`);
+    assert.deepEqual(errors,[]); assert.deepEqual(failedAssets,[]);
+    await page.close(); console.log(`PASS: ${viewport.width}px browser evidence, current/stale state, controls and focus`);
+  }
+} catch(error) {
+  console.error(logs); throw error;
+} finally {
+  await browser?.close();
+  if(child.exitCode===null) {child.kill('SIGTERM'); await Promise.race([once(child,'exit'),sleep(2000)]);}
+}
