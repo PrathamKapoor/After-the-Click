@@ -40,11 +40,21 @@ for (const [width, height] of [[390,844], [768,1024], [1366,768], [1440,900], [1
     await expect(page.locator('#excerpt')).toContainText("method === 'POST' && path.startsWith('/register/')");
     await expect(page.locator('#excerpt')).toContainText('INFERRED');
     await page.keyboard.press('Escape');
-    await page.getByRole('button',{name:'Jump to divergence'}).click();
-    await expect(page.getByRole('dialog').locator('#inspector-title')).toContainText('Two jobs queued');
+    const jump = page.getByRole('button',{name:'Jump to divergence'});
+    await jump.click();
+    const drawer = page.getByRole('dialog');
+    await expect(drawer.locator('#inspector-title')).toContainText('Two jobs queued');
+    await drawer.evaluate(dialog => {
+      dialog.addEventListener('close', () => dialog.setAttribute('data-close-observed', 'true'), { once: true });
+    });
     await page.keyboard.press('Escape');
-    await page.getByRole('slider',{name:'Execution step'}).press('Home');
-    await expect(page.getByRole('slider',{name:'Execution step'})).toHaveValue('1');
+    await expect(page.locator('#inspector')).toHaveAttribute('data-close-observed', 'true');
+    await expect(jump).toBeFocused();
+    const timeline = page.getByRole('slider',{name:'Execution step'});
+    await timeline.focus();
+    await expect(timeline).toBeFocused();
+    await page.keyboard.press('Home');
+    await expect(timeline).toHaveValue('1');
     if (width !== 390) {
       await page.getByText('View controls',{exact:true}).click();
       await page.getByRole('button',{name:'Zoom in',exact:true}).click();
