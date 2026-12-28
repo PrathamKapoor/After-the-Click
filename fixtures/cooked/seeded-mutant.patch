@@ -1,0 +1,6 @@
+--- a/src/lib/pickup-store.ts
++++ b/src/lib/pickup-store.ts
+@@
+-    if (!store.requests[key]) {
++    if (!store.requests[key] || action.kind === "book") {
+

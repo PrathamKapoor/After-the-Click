@@ -1,0 +1,97 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { caseService } from '../src/case-service.ts';
+import { createApp } from '../src/server.ts';
+
+test('authorised completed investigations and their case survive restart and expire together', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'case-persistence-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  let now=20;
+  let db = new DatabaseSync(join(dir,'workspace.sqlite'));
+  const student={account:'student',role:'student'}, reviewer={account:'reviewer',role:'reviewer'};
+  const service=caseService(dir,()=>now,undefined,undefined,db);
+  const {ref}=service.create(student);
+  const task=service.investigate({case:ref,question:'status',cutoff:now,key:'same-key'},reviewer,()=>true);
+  const expected=await task.done;
+  db.close();
+  db=new DatabaseSync(join(dir,'workspace.sqlite'));
+  const reopened=caseService(dir,()=>now,undefined,undefined,db);
+  assert.deepEqual(reopened.readInvestigation(task.id,reviewer),expected);
+  assert.equal(reopened.list(reviewer)[0].ref,ref);
+  assert.throws(()=>reopened.readInvestigation(task.id,{account:'other',role:'engineer'}));
+  assert.equal(reopened.investigate({case:ref,question:'status',cutoff:now,key:'same-key'},reviewer,()=>true).id,task.id);
+  now+=86400000;
+  reopened.sweep(now);
+  assert.throws(()=>reopened.readInvestigation(task.id,reviewer));
+  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM case_investigations').get()!.n),0);
+  db.close();
+});
+
+test('saved investigation is accessible to its authorised reviewer after server restart', async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'case-http-restart-'));
+  let app=createApp(dir,()=>20);
+  let open=true;
+  t.after(async()=>{if(open)await app.close();rmSync(dir,{recursive:true,force:true});});
+  let url=await app.listen();
+  const post=(path:string,body:object,cookie='')=>fetch(url+path,{method:'POST',headers:{'content-type':'application/json',cookie},body:JSON.stringify(body)});
+  const login=async(account:string)=>(await post('/sessions',{account})).headers.get('set-cookie')!.split(';')[0];
+  const student=await login('student');
+  const {ref}=await (await post('/cases',{},student)).json();
+  let reviewer=await login('reviewer');
+  const launched=await post('/investigations',{case:ref,question:'status',cutoff:20,key:'persist'},reviewer);
+  assert.equal(launched.status,202);
+  const {id}=await launched.json();
+  let saved;
+  for(let i=0;i<50;i++){
+    saved=await (await fetch(url+'/investigations/'+id,{headers:{cookie:reviewer}})).json();
+    if(saved.status==='complete')break;
+    await new Promise(resolve=>setTimeout(resolve,5));
+  }
+  assert.equal(saved.status,'complete');
+  await app.close();open=false;
+  app=createApp(dir,()=>20);url=await app.listen();open=true;
+  reviewer=await login('reviewer');
+  const history=await fetch(url+'/cases/'+ref+'/investigations',{headers:{cookie:reviewer}});
+  assert.equal(history.status,200);
+  assert.deepEqual((await history.json()).investigations,[saved]);
+  const own=await fetch(url+'/investigations/'+id,{headers:{cookie:reviewer}});
+  assert.deepEqual(await own.json(),saved);
+  const other=await login('student-2');
+  assert.equal((await fetch(url+'/investigations/'+id,{headers:{cookie:other}})).status,404);
+});
+
+test('interrupted history is marked on restart and reset cannot resurrect a running investigation', async t => {
+  const dir=mkdtempSync(join(tmpdir(),'case-interrupted-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const db=new DatabaseSync(join(dir,'workspace.sqlite'));
+  const student={account:'student',role:'student'}, reviewer={account:'reviewer',role:'reviewer'};
+  const service=caseService(dir,()=>20,undefined,undefined,db);
+  const {ref}=service.create(student);
+  const completed=service.investigate({case:ref,question:'status',cutoff:20,key:'first'},reviewer,()=>true);
+  await completed.done;
+  const row=db.prepare('SELECT value FROM case_investigations WHERE id=?').get(completed.id)!;
+  const value=JSON.parse(String(row.value));
+  value.status='running'; value.reason=''; value.events=value.events.filter((event: {kind:string})=>event.kind!=='stop');
+  db.prepare('UPDATE case_investigations SET value=? WHERE id=?').run(JSON.stringify(value),completed.id);
+  const reopened=caseService(dir,()=>20,undefined,undefined,db);
+  const interrupted=reopened.readInvestigation(completed.id,reviewer);
+  assert.equal(interrupted.status,'interrupted');
+  assert.equal(interrupted.reason,'Interrupted');
+  assert.equal(interrupted.events.at(-1)?.message,'Interrupted');
+  const active=reopened.investigate({case:ref,question:'status',cutoff:20,key:'second'},reviewer,()=>true);
+  reopened.reset(reviewer);
+  assert.equal((await active.done).reason,'Cancelled');
+  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM case_investigations').get()!.n),0);
+  assert.throws(()=>reopened.readInvestigation(completed.id,reviewer));
+  assert.equal(reopened.list(student).length,1);
+  const afterReset=reopened.investigate({case:ref,question:'eventualJobs',cutoff:20,key:'third'},reviewer,()=>true);
+  await afterReset.done;
+  reopened.reset(student);
+  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM demo_cases').get()!.n),0);
+  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM case_investigations').get()!.n),0);
+  db.close();
+});

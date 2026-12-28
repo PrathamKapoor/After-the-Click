@@ -1,0 +1,24 @@
+{
+  "workflow": "library-reservation",
+  "version": 1,
+  "authoredBeforeRuntime": true,
+  "evaluatorSha256": "ef9d28722bbbf21cc4048d1d8345ebab5d7f97a8dfc737c4a3e327a302ffb1cc",
+  "scope": "Internal runtime transfer fixture and manually specified outcomes. No independent third-party evaluation.",
+  "expected": {
+    "Library-L1": {
+      "saved": { "initial": "committed", "reservations": 1, "pickupNotices": 1, "availableCopies": 1 },
+      "closed": { "initial": "stopped", "reservations": 1, "pickupNotices": 1, "availableCopies": 1 },
+      "late_save": { "initial": "committed", "reservations": 1, "pickupNotices": 1, "availableCopies": 1 },
+      "late_stop": { "initial": "stopped", "reservations": 1, "pickupNotices": 1, "availableCopies": 1 }
+    },
+    "Library-L2": {
+      "saved": { "initial": "committed", "reservations": 1, "pickupNotices": 2, "availableCopies": 1 },
+      "closed": { "initial": "stopped", "reservations": 1, "pickupNotices": 1, "availableCopies": 1 },
+      "late_save": { "initial": "committed", "reservations": 1, "pickupNotices": 2, "availableCopies": 1 },
+      "late_stop": { "initial": "stopped", "reservations": 1, "pickupNotices": 1, "availableCopies": 1 }
+    }
+  },
+  "releaseFindings": { "Library-L1": "Supported in tested cases", "Library-L2": "Refuted" },
+  "comparison": "Regression",
+  "contradictedClause": "at most one pickup notice"
+}

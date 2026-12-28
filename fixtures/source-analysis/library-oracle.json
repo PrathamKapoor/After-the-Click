@@ -1,0 +1,27 @@
+{
+  "components": [
+    "domain/copies.js#findCopy",
+    "domain/copies.js#holdCopy",
+    "domain/lending.js#requestLoan",
+    "transport/router.js#mountLoans"
+  ],
+  "calls": [
+    ["domain/lending.js#requestLoan", "domain/copies.js#findCopy"],
+    ["domain/lending.js#requestLoan", "domain/copies.js#holdCopy"],
+    ["transport/router.js#route:POST /catalogue/:copy/borrow", "domain/lending.js#requestLoan"]
+  ],
+  "entries": ["POST /catalogue/:copy/borrow"],
+  "effects": ["queue:enqueue", "sql:read:inventory", "sql:write:inventory"],
+  "componentLines": {
+    "domain/copies.js#findCopy": 1,
+    "domain/copies.js#holdCopy": 5,
+    "domain/lending.js#requestLoan": 3,
+    "transport/router.js#mountLoans": 4
+  },
+  "effectLocations": {
+    "sql:read:inventory": "domain/copies.js:2",
+    "sql:write:inventory": "domain/copies.js:6",
+    "queue:enqueue": "domain/lending.js:7"
+  },
+  "entryLocations": { "POST /catalogue/:copy/borrow": "transport/router.js:6" }
+}

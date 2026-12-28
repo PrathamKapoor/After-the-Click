@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 2,
+  "operation": "obligation",
+  "predicate": {
+    "kind": "lte",
+    "value": 1
+  },
+  "context": {
+    "application": "workshop",
+    "run": "run-1",
+    "revision": "rev-1",
+    "effect": "booking",
+    "request": "request-1",
+    "owner": "owner-1",
+    "collector": "ledger",
+    "boundary": "100",
+    "cutoff": "200",
+    "boundaryKind": "terminal"
+  },
+  "observations": [
+    {
+      "application": "workshop",
+      "run": "run-1",
+      "revision": "rev-1",
+      "effect": "booking",
+      "request": "request-1",
+      "owner": "owner-1",
+      "collector": "ledger",
+      "kind": "records",
+      "count": 2,
+      "complete": "yes",
+      "terminal": true,
+      "observedAt": "150",
+      "records": [
+        {
+          "id": "item-1",
+          "identifiers": {
+            "ticket": "key-1"
+          }
+        },
+        {
+          "id": "item-2",
+          "identifiers": {
+            "ticket": "key-2"
+          }
+        }
+      ]
+    }
+  ],
+  "conditions": {
+    "eligible": "established"
+  }
+}

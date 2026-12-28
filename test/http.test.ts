@@ -1,0 +1,111 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../src/server.ts';
+import { finished } from './test-client.ts';
+
+test('HTTP ownership, check deduplication, private projections, reset and expiration', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'click-http-'));
+  let now = 1000;
+  const app = createApp(dir, () => now);
+  t.after(async () => { await app.close(); rmSync(dir,{recursive:true,force:true}); });
+  const url = await app.listen();
+  const call = (path: string, cookie = '', data?: object) => fetch(url + path, {
+    method: data ? 'POST' : 'GET', headers: { cookie, 'content-type': 'application/json' }, body: data ? JSON.stringify(data) : undefined
+  });
+  const login = async (account: string) => (await call('/sessions','',{account})).headers.get('set-cookie')!.split(';')[0];
+  const student = await login('student');
+  const other = await login('student-2');
+  const reviewer = await login('reviewer');
+  const { ref } = await (await call('/cases',student,{})).json();
+  const route = '/cases/' + ref;
+  assert.equal((await call(route,other)).status,404);
+  assert.equal((await call('/workspace',student)).status,404);
+  const personal = await (await call(route,student)).json();
+  assert.deepEqual(Object.keys(personal),['message']);
+  assert.match(personal.message,/Please wait before trying again/);
+  assert.doesNotMatch(JSON.stringify(personal),/late_save|pending|snapshot|revision|synthetic-private/);
+  const support = await (await call(route,reviewer)).json();
+  assert.equal(support.plan.cost,4);
+  const second = await (await call('/cases',student,{})).json();
+  assert.notEqual(second.ref,ref);
+  assert.deepEqual(await (await call('/cases/'+second.ref,reviewer)).json(),support);
+  assert.deepEqual(await (await call('/cases/'+second.ref,student)).json(),personal);
+  const query = { case: ref, question: 'status', check: 'pending', cutoff: support.cutoff, key: 'synthetic-private' };
+  assert.equal((await call('/checks',student,query)).status,403);
+  assert.equal((await call('/checks',reviewer,{...query, cutoff: now + 10})).status,409);
+  const checked = await (await call('/checks',reviewer,query)).json();
+  assert.equal(checked.plan.cost,0);
+  assert.deepEqual(checked.alternatives,['Still running']);
+  assert.deepEqual(await (await call('/checks',reviewer,query)).json(),checked);
+  assert.equal((await call('/checks',reviewer,{...query,check:'seat'})).status,409);
+  const future = await (await call(route + '?question=eventualJobs',reviewer)).json();
+  assert.equal(future.plan.reason,'Inherent ambiguity');
+  assert.deepEqual(future.alternatives,[1,2]);
+  const times: number[] = [];
+  for (let i = -5; i < 50; i++) {
+    const start = performance.now();
+    const response = await call(route,student);
+    assert.equal(response.status,200);
+    assert.deepEqual(await response.json(),personal);
+    if (i >= 0) times.push(performance.now() - start);
+  }
+  times.sort((a,b)=>a-b);
+  t.diagnostic('50 warm loopback requests, sequential, JSON consumed, no HTTP cache, no errors; p95 ' + times[47].toFixed(2) + ' ms');
+  await call('/reset',student,{});
+  assert.equal((await call(route,reviewer)).status,404);
+  assert.equal((await call(route,student)).status,401);
+  now += 86400001;
+  assert.equal((await call('/session',reviewer)).status,401);
+});
+
+test('concurrent idempotency, bound approval, clean rerun and redacted export', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'click-release-http-'));
+  const app = createApp(dir);
+  t.after(async () => { await app.close(); rmSync(dir,{recursive:true,force:true}); });
+  const url = await app.listen();
+  let cookie = '';
+  const call = (path: string,data?: object) => fetch(url + path,{
+    method: data ? 'POST' : 'GET', headers: { cookie,'content-type':'application/json' }, body: data ? JSON.stringify(data) : undefined
+  });
+  cookie = (await call('/sessions',{account:'engineer'})).headers.get('set-cookie')!.split(';')[0];
+  const claim = await (await call('/claims/confirm',{workflow:'workshop', effects:['booking','job'], schedules:['saved']})).json();
+  const payload = {key:'synthetic-private-marker',baseline:'A',candidate:'B',claim:claim.id,schedules:['saved'],repeats:1};
+  const submissions = await Promise.all([call('/comparisons',payload),call('/comparisons',payload)]);
+  assert.deepEqual(submissions.map(r=>r.status).sort(),[200,201]);
+  const [one,two] = await Promise.all(submissions.map(r=>r.json()));
+  assert.deepEqual(one,two);
+  assert.equal((await call('/comparisons',{...payload,candidate:'C'})).status,409);
+  const path = '/comparisons/' + one.id;
+  const result = await finished(() => call(path));
+  const workspace = await (await call('/workspace')).json();
+  const pair = workspace.manifests.slice(0,2);
+  assert.equal((await call('/imports',{manifests:pair})).status,200);
+  const event = result.baseline.runs[0].trace[0];
+  const duplicate = await call('/imports',{manifests:pair,events:[event,event]});
+  assert.equal(duplicate.status,400);
+  assert.match((await duplicate.json()).error,/events\[1\]\.id/);
+  const mixed = structuredClone(pair);
+  mixed[1].components[0].source.revision = mixed[0].revision;
+  assert.equal((await call('/imports',{manifests:mixed})).status,400);
+  assert.deepEqual(await (await call(path)).json(),result);
+  assert.equal((await call(path+'/reviews',{text:'Check your registration status.',evidence:'stale'})).status,409);
+  const review = await (await call(path+'/reviews',{text:'Check your registration status.',evidence:result.reviewEvidence})).json();
+  assert.equal(review.reviewer,'engineer');
+  assert.equal((await (await call(path+'/reviews')).json()).reviews[0].current,true);
+  const rerun = await (await call(path+'/rerun',{key:'rerun'})).json();
+  assert.notEqual(rerun.id,one.id);
+  const again = await finished(() => call('/comparisons/'+rerun.id));
+  assert.equal(again.parent,one.id);
+  assert.notEqual(again.candidate.runs[0].id,result.candidate.runs[0].id);
+  assert.equal(again.finding,'Regression');
+  assert.deepEqual(await (await call('/comparisons/'+rerun.id+'/reviews')).json(),{reviews:[]});
+  const historical = (await (await call(path+'/reviews')).json()).reviews[0];
+  assert.equal(historical.current,false);
+  assert.match(historical.invalidationReason,/fresh rerun/);
+  const report = await (await call(path+'/export')).text();
+  for (const marker of [payload.key,claim.id,result.candidate.runs[0].records[0].id,'engineer']) assert.ok(!report.includes(marker));
+  assert.deepEqual(JSON.parse(report),await (await call('/comparisons/'+rerun.id+'/export')).json());
+});

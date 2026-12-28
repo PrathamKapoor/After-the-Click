@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 2,
+  "operation": "imported-comparison",
+  "comparison": {
+    "schemaVersion": 1,
+    "project": "museum",
+    "action": "submit",
+    "policy": "retry",
+    "baseline": {
+      "revision": "before",
+      "sourceDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "configDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "adapter": "external",
+      "cases": [
+        {
+          "scenario": "retry",
+          "repetition": 1,
+          "logicalRequest": "request-1",
+          "cutoffNs": "5000",
+          "payloadDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "attempts": 2
+        }
+      ]
+    },
+    "candidate": {
+      "revision": "after",
+      "sourceDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "configDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "adapter": "external",
+      "cases": [
+        {
+          "scenario": "retry",
+          "repetition": 1,
+          "logicalRequest": "request-1",
+          "cutoffNs": "5000",
+          "payloadDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "attempts": 2
+        }
+      ]
+    },
+    "claim": {
+      "schemaVersion": 1,
+      "id": "claim-1",
+      "revision": 1,
+      "text": "At most one booking",
+      "audience": "reviewer",
+      "trigger": "timeout",
+      "retryCount": 1,
+      "retryWindowMs": 100,
+      "boundary": "terminal",
+      "confirmed": true,
+      "requiredCases": [
+        {
+          "scenario": "retry",
+          "repetition": 1
+        }
+      ],
+      "clauses": [
+        {
+          "effect": "booking",
+          "unit": "record",
+          "operator": "lte",
+          "value": 1,
+          "text": "At most one booking",
+          "start": 0,
+          "end": 19
+        }
+      ]
+    }
+  }
+}

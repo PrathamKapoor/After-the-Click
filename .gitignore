@@ -1,0 +1,15 @@
+node_modules/
+.local/
+test-results/
+playwright-report/
+coverage/
+dist/
+.env*
+*.sqlite*
+*.db*
+*.log
+*.zip
+__pycache__/
+paper/
+research/
+*.tex

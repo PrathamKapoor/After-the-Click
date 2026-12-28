@@ -1,0 +1,4 @@
+# Keep reviewed source bytes identical on every checkout.
+* -text
+*.png binary
+*.woff2 binary

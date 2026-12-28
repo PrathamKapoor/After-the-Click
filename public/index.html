@@ -1,0 +1,72 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#08090b">
+<title>After the Click · Retry evidence</title>
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" type="module"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to workspace</a>
+<header class="site-bar">
+  <a href="/" class="brand"><img src="/mark.svg" alt="" width="29" height="29">After the Click</a>
+  <div class="header-actions"><span class="synthetic"><span aria-hidden="true"></span>Synthetic demo</span><button id="workspace-link" class="quiet">Open workspace</button></div>
+</header>
+<main id="main" tabindex="-1">
+  <section id="opening" class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow"><span aria-hidden="true">↳</span> Release comparison</p>
+      <h1>Is it safe to <span>try again?</span></h1>
+      <p>Explore an interactive release comparison, or inspect a real browser capture of a Cooked pickup retry.</p>
+      <div class="launch-options" aria-label="Choose an experience">
+        <article class="launch-option launch-live">
+          <span class="choice-label">Interactive · synthetic data</span>
+          <button id="run-demo" class="primary">Run the demo <span aria-hidden="true">↗</span></button>
+          <p>Replay a timed-out workshop registration and compare both release ledgers.</p>
+        </article>
+        <article class="launch-option launch-recorded">
+          <span class="choice-label">Recorded · real browser capture</span>
+          <button id="demo-recorded">View Cooked pickup recording</button>
+          <p>See the captured service error, same-request retry, and confirmed pickup.</p>
+        </article>
+      </div>
+      <nav class="experiment-paths" aria-label="Experiment paths">
+        <button id="demo-workshop">Workshop registration</button>
+        <button id="demo-cooked">Cooked pickup</button>
+        <button id="demo-incomplete">Incomplete evidence</button>
+        <button id="demo-investigation">Autonomous investigation</button>
+      </nav>
+      <ul class="hero-steps" aria-label="What the investigation covers">
+        <li><span>01</span>Read the promise</li>
+        <li><span>02</span>Replay the retry</li>
+        <li><span>03</span>Compare the ledgers</li>
+      </ul>
+    </div>
+    <figure class="retry-stage" aria-label="Illustration of a retry key and two release tracks">
+      <figcaption><span>Workshop registration</span><span>Illustration</span></figcaption>
+      <div class="key-display" aria-hidden="true">
+        <div class="hero-key"><span>↵</span><strong>Try Again</strong></div>
+      </div>
+      <div class="opening-tracks" aria-hidden="true">
+        <div><span>A</span><i></i><b></b><i></i><b></b><i></i><b></b></div>
+        <div><span>B</span><i></i><b></b><i></i><b></b><i></i><b></b></div>
+      </div>
+      <div class="stage-footer"><span>No execution recorded</span><span>Two releases · One retry</span></div>
+    </figure>
+  </section>
+  <section id="login" class="panel account-panel" hidden>
+    <h1>Release workspace</h1>
+    <p class="muted">Choose a synthetic account to inspect the evidence it can access.</p>
+    <div class="toolbar"><label>Demo account
+      <select id="account"><option value="engineer">Engineer</option><option value="support">Support</option><option value="reviewer">Support reviewer</option><option value="student">Student</option><option value="student-2">Second student</option></select>
+    </label><button id="enter" class="primary">Open workspace</button></div>
+    <p id="account-hint" class="account-hint" aria-live="polite">Engineer · Compare releases, inspect source and run the Cooked pickup experiment.</p>
+  </section>
+  <div id="workspace" hidden></div>
+  <p id="error" role="alert"></p>
+</main>
+</body></html>
