@@ -72,6 +72,27 @@ try {
   }
   console.log('PASS: local HTTP evidence/controls/abstention/validation');
   browser=await chromium.launch({headless:true,...(process.env.ATC_CHROMIUM_PATH?{executablePath:process.env.ATC_CHROMIUM_PATH}:{})});
+  for (const reducedMotion of ['no-preference','reduce']) {
+    const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion});
+    await page.goto(base,{waitUntil:'networkidle'});
+    const canvas=page.locator('.atc-landing canvas');
+    await canvas.waitFor({state:'attached'});
+    const a=await canvas.evaluate(el=>el.toDataURL());
+    await sleep(800);
+    const b=await canvas.evaluate(el=>el.toDataURL());
+    assert.equal(a===b,reducedMotion==='reduce','canvas motion must honor motion preferences');
+    const before=await page.locator('.atc-landing__chapter').evaluate(el=>el.style.getPropertyValue('--chapter-limb-shift'));
+    await page.evaluate(()=>window.scrollTo({top:700,behavior:'instant'}));
+    await sleep(200);
+    const after=await page.locator('.atc-landing__chapter').evaluate(el=>el.style.getPropertyValue('--chapter-limb-shift'));
+    assert.equal(before===after,reducedMotion==='reduce','scroll motion must honor motion preferences');
+    const favicon=await page.locator('link[rel="icon"]').getAttribute('href');
+    const icon=await page.request.get(new URL(favicon,base).href);
+    assert.equal(icon.status(),200);
+    assert.match(await icon.text(),/one action, divergent evidence/);
+    await page.close();
+  }
+  console.log('PASS: idle orbital motion, scroll choreography, reduced motion and favicon');
   for(const viewport of [{width:1440,height:900},{width:390,height:844}]) {
     const page=await browser.newPage({viewport,reducedMotion:'reduce'});
     const errors=[];page.on('pageerror',error=>errors.push(error.message));

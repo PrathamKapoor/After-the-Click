@@ -49,6 +49,7 @@ const assets: Record<string, [string, string]> = {
   '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
   '/alignment.js': ['alignment.js','text/javascript'], '/replay.js': ['replay.js','text/javascript'],
   '/mark.svg': ['mark.svg','image/svg+xml'],
+  '/favicon.svg': ['favicon.svg','image/svg+xml'],
   '/demo/release/browser/01-pass-ready.png':['demo/release/browser/01-pass-ready.png','image/png'],
   '/demo/release/browser/02-native-503-alert.png':['demo/release/browser/02-native-503-alert.png','image/png'],
   '/demo/release/browser/03-retry-confirmed.png':['demo/release/browser/03-retry-confirmed.png','image/png'],

@@ -11,10 +11,12 @@ function IconArrow({ diagonal = false }: { diagonal?: boolean }) {
 }
 
 function Mark() {
-  // Original After the Click mark from public/mark.svg; inline so the brand survives asset failures.
-  return <svg className="atc-landing__mark" aria-hidden="true" viewBox="0 0 32 32" fill="none">
-    <path d="M4 10h22M4 21h15m0 0 6-5m-6 5 6 5" stroke="#FF782D" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round"/>
-    <circle cx="27" cy="10" r="2" fill="#F4F2ED"/><circle cx="27" cy="15" r="1.6" fill="#F4F2ED"/><circle cx="27" cy="27" r="1.6" fill="#F4F2ED"/>
+  // Original evidence mark: one shared action forks into one versus two durable effects.
+  return <svg className="atc-landing__mark" aria-hidden="true" viewBox="0 0 64 64" fill="none">
+    <rect x="1" y="1" width="62" height="62" rx="31" fill="#315EFF"/>
+    <path d="M14 32h10m0 0 9-13h14M24 32l9 13h7" stroke="#fff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/>
+    <circle cx="13" cy="32" r="4" fill="#fff"/><circle cx="49" cy="19" r="4.5" fill="#fff"/>
+    <circle cx="43" cy="45" r="4" fill="#fff"/><circle cx="53" cy="45" r="4" fill="#fff"/>
   </svg>;
 }
 
@@ -39,8 +41,9 @@ function OrbitalScene() {
       const phone = width < 700;
       const scroll = reduced() ? 0 : Math.max(0, -canvas.getBoundingClientRect().top);
       const cx = width / 2, cy = phone ? height * .45 : height * .46 + scroll * .2;
-      const rx = phone ? Math.max(235, width * .66) : width * .438;
-      const ry = phone ? height * .56 : rx;
+      const expansion = reduced() ? 0 : Math.min(scroll / Math.max(height, 1), 1) * (phone ? 55 : width * .094);
+      const rx = (phone ? Math.max(235, width * .66) : width * .438) + expansion;
+      const ry = (phone ? height * .56 : width * .438) + expansion * .6;
       const t = reduced() ? 0 : time * .00025;
       const fade = ctx.createLinearGradient(0, 0, 0, height * .87);
       fade.addColorStop(0, 'rgba(22,52,255,0.98)');
@@ -49,6 +52,7 @@ function OrbitalScene() {
       fade.addColorStop(1, 'rgba(15,24,60,0)');
       ctx.lineWidth = 1.05;
       ctx.strokeStyle = fade;
+      ctx.globalAlpha = reduced() ? 1 : Math.max(.06, 1 - Math.pow(scroll / Math.max(height, 1), 1.6) * 1.2);
       for (let i = 0; i < 9; ++i) {
         const offset = (i - 4) * (phone ? 3 : 6.2);
         const breath = Math.sin(t + i * .16) * (phone ? 1.2 : 3);
@@ -56,6 +60,7 @@ function OrbitalScene() {
         ctx.ellipse(cx, cy, rx + offset + breath, ry + offset + breath, 0, Math.PI * .85, Math.PI * 2.15);
         ctx.stroke();
       }
+      ctx.globalAlpha = 1;
       for (let i = 0; i < stars.length; i++) {
         const s = stars[i];
         if (phone && i > 30) break;
