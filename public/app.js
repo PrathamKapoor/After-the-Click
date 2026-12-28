@@ -512,7 +512,15 @@ function showResult(guide, selectedRun) {
     }
   }
   $('close-inspector').onclick = () => drawer.close();
-  drawer.addEventListener('close',()=>{ serial++; if (trigger?.isConnected) trigger.focus(); });
+  drawer.addEventListener('close',()=>{
+    // Native dialog close restores focus synchronously, then dispatches close later.
+    // Do not steal focus from a control the user has reached in the interim.
+    if (drawer.open) return;
+    serial++;
+    const active = document.activeElement;
+    if (trigger?.isConnected && (!active || active===document.body || active===document.documentElement || drawer.contains(active)))
+      trigger.focus();
+  });
   for (const control of drawer.querySelectorAll('[data-panel]')) control.onclick = () => void drawInspector(control.dataset.panel);
   function openClause(effect,origin) {
     const side = 1;
@@ -619,15 +627,23 @@ function showResult(guide, selectedRun) {
     $('replacement').value = state.workflow === 'equipment'
       ? 'After a timeout, check your equipment reservation or contact the equipment desk before trying again.'
       : 'After a timeout, check your registration status or contact the organiser before trying again.';
+    // A delayed approval/history response belongs to the captured comparison and its rendered controls.
+    // Never find those controls again by ID after an await: a replacement comparison may have reused them.
+    const replacement = $('replacement'), reviewState = $('review-state'), reviewRecords = $('review-records');
+    const evidence = state.result.reviewEvidence;
+    const currentReview = target => target.isConnected && state.result?.id === id && state.result.reviewEvidence === evidence;
     if ($('approve')) action('approve',async()=>{
-    const review = await request('/comparisons/'+id+'/reviews',{text:$('replacement').value,evidence:state.result.reviewEvidence});
-    $('review-state').textContent = 'Approved by '+review.reviewer+'. This comparison finding remains recorded.';
-  });
+      const text = replacement.value;
+      const review = await request('/comparisons/'+id+'/reviews',{text,evidence});
+      if (currentReview(reviewState) && replacement.value === text)
+        reviewState.textContent = 'Approved by '+review.reviewer+'. This comparison finding remains recorded.';
+    });
     action('review-history',async()=>{
-    const {reviews}=await request('/comparisons/'+id+'/reviews');
-    $('review-records').innerHTML = reviews.length ? '<ul>'+reviews.map(review=>'<li>'+escape(review.text)+' · '+escape(review.reviewer)+' · '+
-      (review.current?'Current':escape(review.invalidationReason))+'</li>').join('')+'</ul>' : 'No approvals for this comparison.';
-  });
+      const {reviews}=await request('/comparisons/'+id+'/reviews');
+      if (!currentReview(reviewRecords)) return;
+      reviewRecords.innerHTML = reviews.length ? '<ul>'+reviews.map(review=>'<li>'+escape(review.text)+' · '+escape(review.reviewer)+' · '+
+        (review.current?'Current':escape(review.invalidationReason))+'</li>').join('')+'</ul>' : 'No approvals for this comparison.';
+    });
     $('replacement').oninput = () => { $('review-state').textContent = 'Wording changed. Review approval required.'; };
   }
   draw();

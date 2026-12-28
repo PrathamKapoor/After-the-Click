@@ -60,7 +60,20 @@ for (const [width,height] of [[360,800],[390,844],[768,1024],[1366,768],[1440,90
       await expect(witness).toBeFocused();
       if (mobile) {
         const replay = page.getByRole('button',{name:'Replay',exact:true});
-        await replay.press('Enter');
+        // Native dialog close queues a close event. A user can focus another control before it fires.
+        await witness.press('Enter');
+        await expect(page.getByRole('dialog')).toBeVisible();
+        await page.evaluate(async()=>{
+          const dialog = document.querySelector<HTMLDialogElement>('#inspector')!;
+          const next = document.querySelector<HTMLButtonElement>('[data-mobile-tab="replay"]')!;
+          await new Promise<void>(resolve=>{
+            dialog.addEventListener('close',()=>resolve(),{once:true});
+            dialog.close();
+            next.focus();
+          });
+        });
+        await expect(replay).toBeFocused();
+        await page.keyboard.press('Enter');
         await expect(replay).toHaveAttribute('aria-pressed','true');
         await expect(page.getByRole('region',{name:'Matched outcome'})).toBeHidden();
         const slider = page.getByRole('slider',{name:'Execution step'});

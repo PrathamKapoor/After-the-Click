@@ -45,3 +45,38 @@ test('late comparison response cannot overwrite changed scenario', async ({page}
     await expect(page.getByRole('heading',{name:'No alert',exact:true})).toBeVisible();
   } finally { release(); }
 });
+
+test('late wording approval cannot mark a replacement comparison approved', async ({page})=>{
+  await enter(page);
+  await page.getByRole('button',{name:'Run comparison',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Regression',exact:true})).toBeVisible({timeout:20_000});
+  await page.getByText('Replacement review',{exact:true}).click();
+  let release!:()=>void;
+  const hold=new Promise<void>(resolve=>{release=resolve;});
+  let captured!:()=>void;
+  const started=new Promise<void>(resolve=>{captured=resolve;});
+  let fulfilled!:()=>void;
+  const delivered=new Promise<void>(resolve=>{fulfilled=resolve;});
+  await page.route('**/comparisons/*/reviews',async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    const response=await route.fetch();
+    captured();
+    await hold;
+    try {await route.fulfill({response});} finally {fulfilled();}
+  });
+  try {
+    await page.getByRole('button',{name:'Approve wording',exact:true}).click();
+    await started;
+    await page.locator('#candidate').selectOption('C');
+    await page.getByRole('button',{name:'Run comparison',exact:true}).click();
+    await expect(page.getByRole('row',{name:'Bookings 1 2'})).toBeVisible({timeout:20_000});
+    await page.getByText('Replacement review',{exact:true}).click();
+    await expect(page.locator('#review-state')).toContainText('Awaiting wording approval');
+    const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/reviews'));
+    release();
+    await delivered;
+    await (await response).finished();
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await expect(page.locator('#review-state')).toContainText('Awaiting wording approval');
+  } finally {release();}
+});

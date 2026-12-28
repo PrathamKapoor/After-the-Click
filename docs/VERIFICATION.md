@@ -64,3 +64,8 @@ The following are bounded, independently executed cloud Linux checks, not produc
 | Automated judge accessibility scan | Six sampled axe-core WCAG A/AA states with no automated violations; not exhaustive accessibility certification |
 
 Screenshots in the README are actual branch-local browser captures, not the public Vercel alias. GitHub Actions and separate Vercel preview acceptance remain distinct checks. The public wrapper intentionally has no persistent operator sessions and displays recorded, not live, Cooked integration.
+
+
+### Follow-up race regressions
+
+The initial remote Windows and Linux runs exposed a queued dialog-close focus race and an assertion that could accidentally match a stale verdict while a replacement comparison was still executing. The dialog handler now preserves newer outside focus, and the independent hosted acceptance requires a new server-issued comparison receipt, current marker and enabled export. A further deterministic held-response test detected that a late wording approval could label a different comparison as approved; captured comparison/evidence, submitted wording and mounted-control checks now bind these asynchronous responses to their actual owner. These are regression gates, not timeout-only retries.

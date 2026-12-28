@@ -7,7 +7,7 @@ Reference inspected on 2026-12-28 at 1440×900 and 390×844:
 
 Type One's observed desktop composition uses near-black midnight, symmetric clipped fine cobalt orbital arcs, an atmospheric bottom-centre glow, isolated sparse specks, a small left brand mark and discreet right menu, and a central geometric headline (about 96px in the original desktop capture). The mobile screenshot retains the large cropped arc above the centered headline rather than simply scaling down a desktop layout. The next section transitions via a horizon arc, a larger editorial heading at the left and a narrow atmospheric glow. None of the reference assets/fonts/scripts are copied; these are observations about composition.
 
-## Chosen implementation
+## Initial implementation (historical; superseded below)
 
 After the Click retains its original orange signal mark and neutral dark product surfaces, adds an original symmetric 2D canvas orbit above the fold, and shows the real product's distinctive evidence contrast within the hero rather than hiding it underneath a full-viewport introduction. The proof matrix is explicitly labeled as an illustrative seeded scenario (no status or numeric claim is presented as a current live run). The primary action calls the actual compare callback; the workbench renders authoritative returned evidence separately. The original mark is inlined from this repository's own `public/mark.svg` to remain visible even with static asset failure. Typography is Inter (licensed Open Font License assets from the original repository, when loaded by the frontend) with native system fallback, not the reference's proprietary font.
 

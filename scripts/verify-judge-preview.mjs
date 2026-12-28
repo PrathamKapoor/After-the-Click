@@ -25,12 +25,34 @@ async function compare(input) {
   assert.equal(response.status,200,JSON.stringify(input));
   return response.json();
 }
-async function result(page, expected) {
+async function receipt(page) {
+  return page.locator('#comparison-result .provenance dt').filter({hasText:/^Run receipt$/})
+    .locator('xpath=following-sibling::dd').evaluateAll(nodes=>nodes[0]?.textContent?.trim()??null);
+}
+async function result(page, expected, previousReceipt) {
   const output=page.getByRole('region',{name:'Comparison result'});
   await output.waitFor({timeout:20000});
+  // A previous result can remain visible with the same verdict while its replacement
+  // is executing. Require the current marker and a fresh server-generated receipt.
+  await output.getByText('Current result',{exact:true}).waitFor({timeout:20000});
+  if(previousReceipt!==undefined) {
+    await page.waitForFunction(previous=>{
+      const label=[...document.querySelectorAll('#comparison-result .provenance dt')].find(el=>el.textContent?.trim()==='Run receipt');
+      const id=label?.nextElementSibling?.textContent?.trim();
+      return !!id&&id!=='Not supplied'&&id!==previous;
+    },previousReceipt,{timeout:20000});
+  }
+  const id=await receipt(page);
+  assert.match(id??'',/^[0-9a-f-]{36}$/i,'current outcome must bind a real comparison receipt');
   await output.getByText(expected,{exact:true}).first().waitFor({timeout:20000});
   assert.equal(await output.locator('.stale-banner').count(),0);
+  assert.equal(await output.getByRole('button',{name:/Export JSON/}).isEnabled(),true);
   return output;
+}
+async function runCurrent(page, expected) {
+  const previousReceipt=await receipt(page);
+  await page.getByRole('button',{name:'Run comparison'}).click();
+  return result(page,expected,previousReceipt);
 }
 try {
   let version;
@@ -98,8 +120,7 @@ try {
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
     const failedAssets=[];page.on('response',response=>{if(response.status()>=400&&['script','stylesheet'].includes(response.request().resourceType())) failedAssets.push(`${response.status()} ${response.url()}`)});
     await page.goto(base,{waitUntil:'networkidle'});
-    await page.getByRole('button',{name:'Run comparison'}).click();
-    const output=await result(page,'Regression');
+    const output=await runCurrent(page,'Regression');
     const table=page.getByRole('table',{name:'Observed results of reference and candidate releases'});
     assert.equal(await table.isVisible(),true);
     const jobs=output.getByRole('button',{name:/Confirmation jobs/});
@@ -109,13 +130,13 @@ try {
     assert.equal(await jobs.first().evaluate(el=>document.activeElement===el),true,'closing evidence restores focus');
     await page.getByRole('combobox',{name:'Candidate release'}).selectOption('A');
     await page.locator('.stale-banner').waitFor();
-    await page.getByRole('button',{name:'Run comparison'}).click(); await result(page,'No alert');
+    await runCurrent(page,'No alert');
     await page.getByRole('combobox',{name:'Candidate release'}).selectOption('B');
     await page.getByRole('switch',{name:/Withhold trusted readback/}).check();
-    await page.getByRole('button',{name:'Run comparison'}).click(); await result(page,'Unresolved comparison');
+    await runCurrent(page,'Unresolved comparison');
     if(viewport.width===1440) {
       // Execute a real request, hold its response, supersede it, then release the old response.
-      let releaseOld, markOld;
+      let releaseOld, markOld, winningReceipt;
       const oldReady=new Promise(resolve=>{markOld=resolve});
       const gate=new Promise(resolve=>{releaseOld=resolve});
       let held=false;
@@ -131,11 +152,12 @@ try {
       try {
         await Promise.race([oldReady,sleep(10000).then(()=>{throw new Error('First comparison was not intercepted')})]);
         await page.getByRole('combobox',{name:'Candidate release'}).selectOption('A');
-        await page.getByRole('button',{name:'Run comparison'}).click();
-        await result(page,'No alert');
+        await runCurrent(page,'No alert');
+        winningReceipt=await receipt(page);
       } finally { releaseOld(); }
       await page.unrouteAll({behavior:'wait'});
       await result(page,'No alert');
+      assert.equal(await receipt(page),winningReceipt,'superseded response must not change the winning receipt');
       // A structurally valid server response with absent/mismatched execution binding
       // must never be promoted to the user's current selection or exported as such.
       for(const changeEcho of [data=>{delete data.executed;},data=>{data.executed.schedule='closed';}]) {
@@ -150,8 +172,7 @@ try {
         assert.equal(await page.getByRole('button',{name:/Export JSON/}).isEnabled(),false);
         await page.locator('.stale-banner').waitFor();
         await page.unrouteAll({behavior:'wait'});
-        await page.getByRole('button',{name:'Run comparison'}).click();
-        await result(page,'Regression');
+        await runCurrent(page,'Regression');
       }
     }
     const gallery=page.locator('.gallery-surface');
