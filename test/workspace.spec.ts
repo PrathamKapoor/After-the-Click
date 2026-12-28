@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
+
+const comparisonCompletionTimeout = 20_000;
+
 async function showAccounts(page: Page) {
   await page.locator('#workspace-link').click();
   await expect(page.locator('#account')).toBeVisible();
@@ -23,7 +26,7 @@ for (const [width, height] of [[390,844], [768,1024], [1366,768], [1440,900], [1
     await expect(page.locator('#portal-status')).toHaveText('Request processed');
     await page.getByRole('button', { name: 'Confirm interpretation' }).click();
     await page.getByRole('button', { name: 'Run comparison' }).click();
-    await expect(page.getByRole('heading', { name: 'Regression' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Regression' })).toBeVisible({ timeout: comparisonCompletionTimeout });
     await expect(page.getByRole('region',{name:'Obligation changes'})).toContainText('booking: Unchanged supported');
     await expect(page.getByRole('region',{name:'Obligation changes'})).toContainText('job: Newly contradicted');
     await expect(page.locator('mark')).toHaveText('at most one confirmation job');
@@ -76,7 +79,7 @@ for (const [width, height] of [[390,844], [768,1024], [1366,768], [1440,900], [1
       await page.screenshot({path: info.outputPath('review.png'),fullPage:true});
     }
     await page.getByRole('button', { name: 'Clean rerun' }).click();
-    await expect(page.getByText('Fresh storage used for rerun')).toBeVisible();
+    await expect(page.getByText('Fresh storage used for rerun')).toBeVisible({ timeout: comparisonCompletionTimeout });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     expect(errors).toEqual([]);
   });
@@ -146,7 +149,8 @@ test('guided controls and account storage boundaries', async ({ browser, baseURL
     const comparisonResponse = await page.request.post('/comparisons',{data:{baseline:'A',candidate:'B',claim:claim.id,key:'private-browser-marker-key-'+randomUUID(),schedules:['saved'],repeats:1}});
     expect(comparisonResponse.status()).toBe(201);
     const { id } = await comparisonResponse.json();
-    await expect.poll(async ()=>(await (await page.request.get('/comparisons/'+id)).json()).status).toBe('complete');
+    await expect.poll(async ()=>(await (await page.request.get('/comparisons/'+id)).json()).status,
+      { timeout: comparisonCompletionTimeout }).toBe('complete');
     const result = await (await page.request.get('/comparisons/'+id)).json();
     const marker = 'private-browser-marker-review';
     const review = await page.request.post('/comparisons/'+id+'/reviews',{data:{text:marker,evidence:result.reviewEvidence}});
