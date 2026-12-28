@@ -45,3 +45,22 @@ The public fixtures are synthetic. The quiet Chromium runner starts disposable s
 Record version, Git commit, dependency lock and Node/npm/OS/browser versions; command, exit status, passed/failed/skipped counts; build output and screenshot paths; exact API parameters and expected/observed result; a specific reason for each skipped opt-in. Browser screenshots must represent the live code being assessed and identify the actual viewport/emulation. Do not include private credentials, hidden metadata, raw customer records or user-specific state. Reference screenshots are visual design inputs, not product execution evidence.
 
 The separately sealed frozen evaluators and raw earlier experimental inputs remain preserved with historical checksums. Their archives and private results are outside this public repository. Current runtime source and deliberate synthetic fixtures used by the public tests are included. For a release or hackathon package, link the actual accepted run or reproducible logs rather than reporting historical counts as though they were rerun after the latest change.
+
+
+## Independent review-branch validation — 28 December 2026
+
+The following are bounded, independently executed cloud Linux checks, not production certification. Core changes were tested before the final landing-only visual refinement; the rebuilt judge frontend was then retested separately.
+
+| Test | Observed |
+| --- | --- |
+| Full Node test suite, including authorised local Cooked opt-ins | 168 passed, 0 failed, 0 skipped |
+| Full engineer browser suite, including separately exercised fresh/retained Cooked opt-ins | 31 passed, 0 failed across runs |
+| Independent Workshop coordinate/terminal oracle | 18 release pairings; 432 actual SQLite ledgers; 1,080 rows; 432 evidence references |
+| Independent predicate truth table | 2,560/2,560 combinations |
+| Invalid API input and concurrent same-key executions | 10 malformed requests tested; 12 concurrent submissions produced one accepted execution |
+| Stateless wrapper regression suite | 36 comparisons; 216 actual isolated SQLite executions |
+| Built judge preview | Real HTTP results, malformed input, abstention, stale/late responses, provenance binding, keyboard and focus at 1440 and 390 px |
+| Screenshot-directed landing check | Desktop 1867/1440 and mobile 390/320 px; normal animation pixel changes and scroll-driven atmospheric motion; static reduced-motion presentation |
+| Automated judge accessibility scan | Six sampled axe-core WCAG A/AA states with no automated violations; not exhaustive accessibility certification |
+
+Screenshots in the README are actual branch-local browser captures, not the public Vercel alias. GitHub Actions and separate Vercel preview acceptance remain distinct checks. The public wrapper intentionally has no persistent operator sessions and displays recorded, not live, Cooked integration.

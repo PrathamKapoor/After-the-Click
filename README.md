@@ -7,11 +7,25 @@
   [Open the public judge demo](https://aftertheclick.vercel.app/) · [Run locally](#run-locally) · [Evidence](#what-the-evidence-supports) · [Architecture](docs/ARCHITECTURE.md) · [Verification](docs/VERIFICATION.md)
 </div>
 
+![Branch-local judge preview: animated orbital landing, captured with reduced motion at desktop size](docs/media/judge-hero.webp)
+
+<sub>Review-branch preview; not a claim that the public production alias has been updated.</sub>
+
 ## The screen is not the state
 
 Both Workshop releases can report `Request processed` after a timeout and retry. Both retain one booking. The reference creates one confirmation job; the deliberately defective candidate can create two. The discrepancy refutes the reviewed promise of **at most one confirmation job**, without implying that either job delivered email.
 
+![Evidence chapter in the new judge preview](docs/media/judge-chapter.webp)
+
+![Actual server-side A→B comparison in the review-branch judge workbench](docs/media/judge-result.webp)
+
+<details><summary>Mobile preview and original local engineer workspace</summary>
+
+<img src="docs/media/judge-mobile.webp" width="320" alt="Responsive judge landing page" />
+
 ![Original local engineer workbench showing the interactive Workshop demo and a recorded Cooked example](docs/media/workshop-demo.png)
+
+</details>
 
 After the Click combines a reviewed user-facing promise, controlled release replay, independent persisted-state readback, clause-level findings and an explicit unresolved state. It complements test and observability tooling; [Playwright](https://playwright.dev/docs/api-testing) can already assert backend state, [Pact](https://docs.pact.io/) can test contracts, and [OpenTelemetry](https://opentelemetry.io/docs/concepts/signals/traces/) records spans and relationships. The contribution here is the scoped investigation workflow and visible evidence boundary, not a claim that existing tools cannot test durable effects.
 

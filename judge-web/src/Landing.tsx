@@ -37,20 +37,21 @@ function OrbitalScene() {
       if (disposed || width === 0 || height === 0) return;
       ctx.clearRect(0, 0, width, height);
       const phone = width < 700;
-      const cx = width / 2, cy = phone ? 266 : height * 0.51;
-      const rx = phone ? Math.max(308, width * .84) : Math.max(530, width * .445);
-      const ry = phone ? 224 : Math.max(365, height * .64);
+      const scroll = reduced() ? 0 : Math.max(0, -canvas.getBoundingClientRect().top);
+      const cx = width / 2, cy = phone ? height * .45 : height * .46 + scroll * .2;
+      const rx = phone ? Math.max(235, width * .66) : width * .438;
+      const ry = phone ? height * .56 : rx;
       const t = reduced() ? 0 : time * .00025;
       const fade = ctx.createLinearGradient(0, 0, 0, height * .87);
-      fade.addColorStop(0, 'rgba(78,117,255,0.76)');
-      fade.addColorStop(.38, 'rgba(55,90,221,0.42)');
-      fade.addColorStop(.76, 'rgba(31,65,156,0.15)');
+      fade.addColorStop(0, 'rgba(22,52,255,0.98)');
+      fade.addColorStop(.44, 'rgba(23,59,255,0.85)');
+      fade.addColorStop(.74, 'rgba(26,46,173,0.22)');
       fade.addColorStop(1, 'rgba(15,24,60,0)');
-      ctx.lineWidth = .85;
+      ctx.lineWidth = 1.05;
       ctx.strokeStyle = fade;
-      for (let i = 0; i < 8; ++i) {
-        const offset = (i - 3.5) * (phone ? 2.1 : 4.5);
-        const breath = Math.sin(t + i * .16) * (phone ? .5 : 1.9);
+      for (let i = 0; i < 9; ++i) {
+        const offset = (i - 4) * (phone ? 3 : 6.2);
+        const breath = Math.sin(t + i * .16) * (phone ? 1.2 : 3);
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx + offset + breath, ry + offset + breath, 0, Math.PI * .85, Math.PI * 2.15);
         ctx.stroke();
@@ -105,6 +106,26 @@ export default function Landing({onRun, onExplore, busy}: LandingProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const chapter = useRef<HTMLElement>(null);
+  const scrollToChapter = () => chapter.current?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+  useEffect(() => {
+    const section = chapter.current;
+    if (!section) return;
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    let pending = 0;
+    const paint = () => {
+      pending = 0;
+      const box = section.getBoundingClientRect();
+      const progress = Math.max(0, Math.min(1, (innerHeight - box.top) / (innerHeight + box.height)));
+      section.style.setProperty('--chapter-limb-shift', motion.matches ? '0px' : (45 - progress * 125).toFixed(2) + 'px');
+      section.style.setProperty('--chapter-warmth', motion.matches ? '.7' : Math.max(.12, 1 - progress * .96).toFixed(2));
+    };
+    const sync = () => { if (!pending) pending = requestAnimationFrame(paint); };
+    window.addEventListener('scroll', sync, {passive: true}); window.addEventListener('resize', sync);
+    motion.addEventListener('change', sync); paint();
+    return () => { window.removeEventListener('scroll', sync); window.removeEventListener('resize', sync); motion.removeEventListener('change', sync); if (pending) cancelAnimationFrame(pending); };
+  }, []);
+
   useEffect(() => {
     if (!menuOpen) return;
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMenuOpen(false); trigger.current?.focus(); } };
@@ -116,10 +137,11 @@ export default function Landing({onRun, onExplore, busy}: LandingProps) {
   const explore = () => {setMenuOpen(false); onExplore();};
 
   return <section className="atc-landing" aria-label="After the Click introduction">
+    <div className="atc-landing__hero">
     <OrbitalScene/>
     <header className="atc-landing__header">
-      <a className="atc-landing__identity" href="#" aria-label="After the Click home"><Mark/><span>AFTER<span className="atc-landing__brand-dot">.</span>THE<span className="atc-landing__brand-dot">.</span>CLICK</span></a>
-      <div className="atc-landing__header-center">RELEASE INTELLIGENCE<span> / </span><span className="atc-landing__header-scope">EVIDENCE BEFORE ADVICE</span></div>
+      <a className="atc-landing__identity" href="#" aria-label="After the Click home"><Mark/></a>
+      <div className="atc-landing__header-center">AFTER<span className="atc-landing__brand-dot">.</span>THE<span className="atc-landing__brand-dot">.</span>CLICK</div>
       <div className="atc-landing__header-actions">
         <a className="atc-landing__repo" href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source <IconArrow diagonal/></a>
         <button className="atc-landing__menu-trigger" ref={trigger} type="button" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="atc-landing-menu" onClick={() => setMenuOpen(v => !v)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d={menuOpen ? 'M6 6l12 12M18 6 6 18' : 'M4 9h16M4 15h16'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg></button>
@@ -129,12 +151,21 @@ export default function Landing({onRun, onExplore, busy}: LandingProps) {
 
     <div className="atc-landing__content">
       <div className="atc-landing__eyebrow"><span className="atc-landing__mini-line"/> RELEASE BEHAVIOR VERIFICATION <span className="atc-landing__mini-line"/></div>
-      <h1>Same success.<span>Different consequences.</span></h1>
+      <h1>Same success. <span>Different consequences.</span></h1>
       <p className="atc-landing__subtitle">Verify what a retry actually did. Compare releases against the promises made to users, using independently observed durable records.</p>
       <div className="atc-landing__actions">
         <button type="button" className="atc-landing__primary" onClick={run} disabled={busy}>{busy ? 'Running comparison…' : 'Run live comparison'}<IconArrow/></button>
         <LandingMagnet disabled={false} padding={20} magnetStrength={7} maxOffset={3} wrapperClassName="atc-landing__magnet"><button type="button" className="atc-landing__secondary" onClick={explore}>Explore the workbench <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M8 2.5v10M4 8.5l4 4 4-4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg></button></LandingMagnet>
       </div>
+    </div>
+    <button type="button" className="atc-landing__scroll" onClick={scrollToChapter} aria-label="Scroll to the evidence story"><span>SCROLL</span><svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M8 2.5v10M4 8.5l4 4 4-4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/></svg></button>
+    </div>
+    <section className="atc-landing__chapter" ref={chapter} aria-labelledby="atc-landing-chapter-heading">
+      <div className="atc-landing__planet" aria-hidden="true"><div className="atc-landing__planet-rim"/></div>
+      <div className="atc-landing__chapter-inner">
+        <h2 id="atc-landing-chapter-heading">The screen is not<br/>the evidence.</h2>
+        <div className="atc-landing__chapter-details">
+          <p>Two releases can tell a user the same thing and leave two very different worlds behind. After the Click checks the records that remain.</p>
       <div className="atc-landing__proof" aria-label="Illustrative seeded comparison">
         <div className="atc-landing__proof-title"><span><i/> SAME-PROMISE CHECK</span><span className="atc-landing__illustrative">ILLUSTRATIVE SEEDED SCENARIO</span></div>
         <table>
@@ -148,7 +179,9 @@ export default function Landing({onRun, onExplore, busy}: LandingProps) {
         </table>
         <div className="atc-landing__proof-footer"><span><i/> Identical response ≠ identical state.</span><span>Email delivery not established.</span></div>
       </div>
-    </div>
+        </div>
+      </div>
+    </section>
     <div className="atc-landing__edge" aria-hidden="true"><span/><i/><span/></div>
   </section>;
 }
