@@ -17,3 +17,6 @@ orchestrator/worker split; entries are appended per work unit.
 | 2026-12-29 | Orchestrator | Phase 7: Cooked generic-pipeline integration against the real public repo (e6a6e1a) | Done |
 | 2026-12-29 | Orchestrator | Phase 8: lifecycle product experience (de16dcd) | Done |
 | 2026-12-29 | Orchestrator | Verification: 249 Node tests, 31 browser tests, 7/7 smoke, real-repo integration run | Done |
+| 2026-12-29 (completion campaign) | Orchestrator | Investigation engine: obligations, atc-eval-3, full lifecycle, retry-probe target, reports (8d515ab) | Done |
+| 2026-12-29 (completion campaign) | Orchestrator | Investigation timeline UI + local no-auth demo driver (abc4717) | Done |
+| 2026-12-29 (completion campaign) | Orchestrator | Verification: 255 Node / 31 browser / 7 smoke; mutant detected (contradicted); demo 1.0s no-auth | Done |
