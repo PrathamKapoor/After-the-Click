@@ -35,7 +35,7 @@ New test files: `test/platform-migrations.test.ts`,
 - [x] Vercel API functions (`api/auth/[...path].ts`, `api/workspace/[...path].ts`) + vercel.json include rules
 - [x] judge-web sign-in affordance, account chip, personal workspace panel, export/delete
 - [x] Full regression verification (existing 188 preserved; 31 browser tests green)
-- [x] Commit to product/next
+- [x] Commit to product/next (`036ac47`) and pushed to origin
 
 ## Blocked / owner actions
 
