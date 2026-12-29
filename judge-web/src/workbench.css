@@ -126,3 +126,5 @@
 @media(max-width:760px){.investigation-plan{grid-template-columns:1fr}}
 
 .workspace-finding-superseded{opacity:.62;border-left-color:#6a373b}
+
+.workspace-filter{max-width:320px;margin-bottom:10px}.transition-possible_fix{color:var(--green);border-color:#55764a}.transition-newly_contradicted{color:var(--red);border-color:#6a373b}.transition-still_contradicted{color:var(--red);border-color:#6a373b}.transition-unchanged_supported{color:var(--accent);border-color:#4d7a68}.transition-applicability_changed{color:var(--yellow);border-color:#6a542f}.transition-unresolved{color:var(--muted)}.transition-newly_supported{color:var(--green);border-color:#55764a}

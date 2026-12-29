@@ -4,6 +4,7 @@ let cached: AuthSetup | undefined;
 
 export interface ServerAuthEnvironment {
   DATABASE_URL?: string;
+  POSTGRES_URL?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   BETTER_AUTH_SECRET?: string;
@@ -12,9 +13,19 @@ export interface ServerAuthEnvironment {
   VERCEL_ENV?: string;
 }
 
+/** Build 32 · documented database URL precedence: an explicit DATABASE_URL
+ *  wins; Vercel's Neon integration supplies POSTGRES_URL and is accepted as
+ *  the fallback. The resolved source is returned so deployments can verify
+ *  which variable actually took effect. */
+export function resolveDatabaseUrl(serverEnv: { DATABASE_URL?: string; POSTGRES_URL?: string }): { url: string | undefined; source: 'DATABASE_URL' | 'POSTGRES_URL' | 'none' } {
+  if (serverEnv.DATABASE_URL && serverEnv.DATABASE_URL.trim() !== '') return { url: serverEnv.DATABASE_URL, source: 'DATABASE_URL' };
+  if (serverEnv.POSTGRES_URL && serverEnv.POSTGRES_URL.trim() !== '') return { url: serverEnv.POSTGRES_URL, source: 'POSTGRES_URL' };
+  return { url: undefined, source: 'none' };
+}
+
 export function authEnvironmentFrom(serverEnv: ServerAuthEnvironment) {
   return {
-    databaseUrl: serverEnv.DATABASE_URL,
+    databaseUrl: resolveDatabaseUrl(serverEnv).url,
     googleClientId: serverEnv.GOOGLE_CLIENT_ID,
     googleClientSecret: serverEnv.GOOGLE_CLIENT_SECRET,
     authSecret: serverEnv.BETTER_AUTH_SECRET,

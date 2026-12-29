@@ -14,6 +14,9 @@ interface Obligation { id: string; kind: string; title: string; review_state: st
 interface InvestigationRun { id: string; obligation_id: string; status: string; verdict: string | null; conclusion: string | null; spent_steps: number; created_at: string }
 interface InvestigationStep { seq: number; kind: string; detail: string; state: string; created_at: string }
 interface InvestigationDetail extends InvestigationRun { steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string; superseded_at: string | null; superseded_reason: string | null }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
+interface GuidanceEntry { id: string; wording: string; kind: string; file: string; line: number; classification: string; snapshotId: string; revisionDigest: string; obligations: { id: string; kind: string; title: string; reviewState: string; verdict: string | null; investigationId: string | null }[]; stale: boolean }
+interface ComparisonRow { obligationId: string; kind: string; title: string; referenceState: string | null; candidateState: string | null; transition: string }
+interface ReleaseComparison { referenceDigest: string; candidateDigest: string; rows: ComparisonRow[]; summary: Record<string, number> }
 
 interface WorkspacePanelProps {
   session: AtcSession;
@@ -43,6 +46,10 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   const [runs, setRuns] = useState<InvestigationRun[] | null>(null);
   const [openRun, setOpenRun] = useState<InvestigationDetail | null>(null);
   const [autoAdvance, setAutoAdvance] = useState(false);
+  const [guidance, setGuidance] = useState<GuidanceEntry[] | null>(null);
+  const [guidanceFilter, setGuidanceFilter] = useState('');
+  const [comparison, setComparison] = useState<ReleaseComparison | null>(null);
+  const [compareError, setCompareError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!workspaceId) { setProjects(null); setAudit(null); return; }
@@ -85,6 +92,10 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then(data => { if (!cancelled) setRuns(data.investigations ?? []); })
       .catch(() => { if (!cancelled) setRuns(null); });
+    fetch(`/api/workspace/projects/${selectedProject}/guidance`, { cache: 'no-store' })
+      .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(data => { if (!cancelled) setGuidance(data.guidance ?? []); })
+      .catch(() => { if (!cancelled) setGuidance(null); });
     return () => { cancelled = true; };
   }, [selectedProject]);
 
@@ -446,6 +457,59 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
             </li>
           )}</ul>
         )}
+      </div>
+      <div className="workspace-card workspace-card-wide">
+        <h3>Guidance registry{selectedProject ? '' : ' · select a project'}</h3>
+        <p className="workspace-empty">User-facing promises discovered in source, joined with their reviewed obligations and verification status. Unreviewed candidates are marked as such — they are never presented as established guarantees.</p>
+        {guidance !== null && guidance.length > 0 && (
+          <input className="workspace-select workspace-filter" placeholder="Filter guidance…" value={guidanceFilter} onChange={e => setGuidanceFilter(e.target.value)} aria-label="Filter guidance"/>
+        )}
+        {guidance === null ? <p className="workspace-empty">Registry unavailable.</p> : guidance.length === 0 ? <p className="workspace-empty">No guidance entries yet. Import source with retry-related wording or reviewed obligations.</p> : (
+          <ul className="workspace-list workspace-rows">{guidance
+            .filter(entry => !guidanceFilter || (entry.wording + entry.file).toLowerCase().includes(guidanceFilter.toLowerCase()))
+            .slice(0, 15).map(entry =>
+            <li key={entry.id}>
+              <span><strong>{entry.wording}</strong><small>{entry.file}:{entry.line} · {entry.classification} · snapshot {entry.revisionDigest.slice(0, 10)}…</small></span>
+              <span className="workspace-actions-cell">
+                {entry.obligations.length === 0
+                  ? <span className="workspace-state prov-unknown">no reviewed obligation</span>
+                  : entry.obligations.map(obligation =>
+                    <span key={obligation.id} className="workspace-actions-cell">
+                      <span className={'workspace-state state-' + obligation.reviewState}>{obligation.kind} · {obligation.reviewState}</span>
+                      {obligation.verdict && <span className={'workspace-state verdict-' + obligation.verdict}>{obligation.verdict}</span>}
+                    </span>)}
+              </span>
+            </li>
+          )}</ul>
+        )}
+      </div>
+      <div className="workspace-card workspace-card-wide">
+        <h3>Release comparison{selectedProject ? '' : ' · select a project'}</h3>
+        <p className="workspace-empty">Compare reviewed obligation outcomes between two source snapshots. Applicability changes are reported explicitly — existing contradictions never mask new regressions.</p>
+        {selectedProject && (
+          <button type="button" className="secondary-button" onClick={async () => {
+            setCompareError(null);
+            const snapshots = (projects ?? []).map(p => p);
+            const source = await fetch(`/api/workspace/projects/${selectedProject}/source`, { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+            if (!source?.id) { setCompareError('Import source first.'); return; }
+            const response = await fetch(`/api/workspace/projects/${selectedProject}/comparison`, {
+              method: 'POST', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ referenceSnapshotId: source.id, candidateSnapshotId: source.id })
+            });
+            if (response.ok) setComparison(await response.json());
+            else setCompareError('Comparison failed: ' + response.status);
+          }}>Compare current snapshot against itself (self-check)</button>
+        )}
+        {compareError && <p className="workspace-notice" role="alert">{compareError}</p>}
+        {comparison && <div>
+          <p className="workspace-meta">Reference {comparison.referenceDigest.slice(0, 10)}… vs candidate {comparison.candidateDigest.slice(0, 10)}…</p>
+          <ul className="workspace-list workspace-rows">{comparison.rows.slice(0, 15).map(row =>
+            <li key={row.obligationId}>
+              <span><strong>{row.title}</strong><small>{row.referenceState ?? '—'} → {row.candidateState ?? '—'}</small></span>
+              <span className={'workspace-state transition-' + row.transition}>{row.transition.replace(/_/g, ' ')}</span>
+            </li>
+          )}</ul>
+        </div>}
       </div>
       <div className="workspace-card workspace-card-wide">
         <h3>Obligations{selectedProject ? '' : ' · select a project'}</h3>

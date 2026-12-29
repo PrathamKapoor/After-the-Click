@@ -3,6 +3,7 @@ import { WorkspaceError, appendAudit, createContract, createInvestigation, creat
 import { importSourceSnapshot, importRepositorySnapshot, latestSourceSnapshot, type ImportedSnapshot } from './source-intel.ts';
 import { createMapping, listMappings, reviewMapping, createJob, cancelJob, getJob, listEvidence, withdrawEvidence, registerRunner, revokeRunner, authenticateRunner, leaseNextJob, heartbeatJob, completeJob, COLLECTOR_REGISTRY, createExecutionBinding, listExecutionBindings } from './execution.ts';
 import { proposeObligations, listObligations, reviewObligation } from './obligations.ts';
+import { guidanceRegistry, compareProjectSnapshots } from './registry.ts';
 import { planInvestigation, advanceInvestigation, cancelInvestigation, getInvestigationDetail, listInvestigationsExt, exportInvestigationReport } from './investigation.ts';
 import type { AuthSetup } from './auth.ts';
 
@@ -205,6 +206,16 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     }
     if (third === 'jobs' && fourth && method === 'DELETE') {
       return withSession(setup, request, actor => cancelJob(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
+    }
+    // Build 30 · guidance registry + release comparison.
+    if (third === 'guidance' && !fourth && method === 'GET') {
+      return withSession(setup, request, actor => guidanceRegistry(setup.db, actor, second).then(data => jsonResponse(200, { guidance: data })));
+    }
+    if (third === 'comparison' && !fourth && method === 'POST') {
+      return withSession(setup, request, async actor => {
+        const body = await readJsonBody(request);
+        return jsonResponse(200, await compareProjectSnapshots(setup.db, actor, second, String(body.referenceSnapshotId ?? ''), String(body.candidateSnapshotId ?? '')));
+      });
     }
     // Campaign · obligations.
     if (third === 'obligations' && !fourth && method === 'POST') {
