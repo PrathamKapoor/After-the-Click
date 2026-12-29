@@ -150,6 +150,7 @@ try {
     await page.getByRole('combobox',{name:'Repetitions'}).selectOption('3');
     const subset=await runCurrent(page,'No alert');
     assert.match(await subset.innerText(),/Untested scope: Confirmation jobs/);
+    assert.match(await subset.innerText(),/3 repetitions · counts from first repetition/);
     assert.equal(await subset.getByRole('button',{name:/Confirmation jobs/}).count(),0);
     assert.equal(await subset.getByText('at most one confirmation job',{exact:true}).count(),0);
     const downloadEvent=page.waitForEvent('download');

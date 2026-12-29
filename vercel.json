@@ -8,6 +8,9 @@
     "api/compare.ts": {
       "maxDuration": 10,
       "includeFiles": "{src/**/*.ts,public/app.js}"
+    },
+    "api/version.ts": {
+      "includeFiles": "src/**/*.ts"
     }
   },
   "headers": [

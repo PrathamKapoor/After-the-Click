@@ -30,7 +30,7 @@ export type JudgeParameters = {
   workflow: 'workshop';
 };
 
-const version = '1.0.0-rc.3';
+const version = '1.0.0';
 const DEFAULTS: JudgeParameters = { baseline:'A', candidate:'B', schedule:'saved', withhold:false,
   effects:[...effects], repeats:1, workflow:'workshop' };
 const known = new Set(Object.keys(DEFAULTS));

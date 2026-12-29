@@ -9,7 +9,7 @@
 
 ![Branch-local judge preview: animated orbital landing, captured with reduced motion at desktop size](docs/media/judge-hero.webp)
 
-<sub>Review-branch preview; not a claim that the public production alias has been updated.</sub>
+<sub>Local capture of the judge workbench. Check the public version at <a href="https://aftertheclick.vercel.app/api/version">/api/version</a>.</sub>
 
 ## The screen is not the state
 
@@ -17,7 +17,7 @@ Both Workshop releases can report `Request processed` after a timeout and retry.
 
 ![Evidence chapter in the new judge preview](docs/media/judge-chapter.webp)
 
-![Actual A→B comparison on the RC.3 local judge candidate, with one extra confirmation job](docs/media/rc3-workbench.webp)
+![Actual A→B comparison in the local judge workbench, with one extra confirmation job](docs/media/rc3-workbench.webp)
 
 <details><summary>Mobile preview and original local engineer workspace</summary>
 
@@ -57,7 +57,7 @@ The recorded **Cooked pickup** case comes from an isolated installation at exact
 
 The recorded library example uses a separate loopback reservation route and a read-only SQLite query. On the judge page, choose a schedule or scope, set the pickup notice maximum, then run the recorded investigation with a read budget. This is an internal transfer fixture. [Library capture and reproducible study](docs/BUILD-10-STUDY.md)
 
-Use the [local CLI and receipt guide](docs/PORTABLE-CLI.md) to validate a reviewed input, compare evidence in CI, and verify an offline receipt against a separately trusted digest or signature. [RC.3 changes and release checks](docs/RELEASE-RC3.md)
+Use the [local CLI and receipt guide](docs/PORTABLE-CLI.md) to validate a reviewed input, compare evidence in CI, and verify an offline receipt against a separately trusted digest or signature. [Release checks and rollback](docs/JUDGE-DEPLOYMENT.md)
 
 ## Run locally
 
@@ -102,7 +102,7 @@ From the repository root:
 npm run typecheck
 npm run lint
 npm run build
-node --test --test-concurrency=2 test/*.test.ts
+node --test --test-concurrency=2 test/*.test.ts test/*.test.mjs
 npx --no-install playwright install chromium
 node scripts/verify-browser.mjs --timeout=120000 --workers=1 --trace=off --reporter=line
 ```

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright';
 
@@ -13,7 +14,9 @@ await once(reservation, 'listening');
 const port = reservation.address().port;
 await new Promise(done => reservation.close(done));
 const base = `http://127.0.0.1:${port}`;
-const evidenceDir = resolve(process.cwd(), '../atc-release-evidence');
+const evidenceDir = process.env.ATC_LANDING_CAPTURE_DIR
+  ? resolve(process.env.ATC_LANDING_CAPTURE_DIR)
+  : mkdtempSync(join(tmpdir(), 'atc-landing-'));
 mkdirSync(evidenceDir, { recursive: true });
 const child = spawn(process.execPath, ['scripts/serve-judge.mjs'], {
   env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe']

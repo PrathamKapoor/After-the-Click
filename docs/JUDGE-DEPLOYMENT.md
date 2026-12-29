@@ -17,8 +17,8 @@ Open `http://127.0.0.1:4174/`. Set `PORT` to change the local preview port. The 
 
 ## Deploy a preview of the branch
 
-1. Import or link the repository as a Vercel project with **repository root** as its project directory, Node.js 24.x, and no framework override. The checked-in `vercel.json` installs both lockfiles, builds `judge-web/dist`, and exposes the two root `api/` functions. Vercel controls the Node 24 minor/patch, which is reported by `/api/version`.
-2. Deploy the review branch as a **preview**, not a production alias change. Prefer the Git integration so revision metadata is supplied by Vercel. If deploying through the Vercel CLI, use a connected authorized project and `vercel` (no `--prod`) unless a production deployment is explicitly requested.
+1. Import or link the repository as a Vercel project with **repository root** as its project directory, Node.js 24.x, and no framework override. The checked-in `vercel.json` installs both lockfiles, builds `judge-web/dist`, and includes the source dependencies for both root `api/` functions. Vercel controls the Node 24 minor/patch, which is reported by `/api/version`.
+2. Deploy the review branch as a **preview**, not a production alias change. Use the existing project. The Vercel CLI can upload source from a clean named branch even when the project has no Git integration. Inspect the resulting Vercel commit metadata separately from the version API. For an authorized staged production build, use `vercel deploy --prod --skip-domain` and verify the public alias still points to its saved deployment.
 3. Verify `/api/version` against the exact deployed branch commit and run the independent preview acceptance checks. Verify the freshly rendered UI including its bundled JS/CSS assets, evidence details, keyboard and narrow viewports. If a service does not report source identity, label it unavailable rather than guessing.
 4. Only after successful preview verification and explicit production authorization should the production alias be promoted. Repeat the checks against that URL, not only the preview.
 
