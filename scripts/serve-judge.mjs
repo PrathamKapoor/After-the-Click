@@ -10,6 +10,41 @@ import compare from '../api/compare.ts';
 import version from '../api/version.ts';
 import auth from '../api/auth/[...path].ts';
 import workspace from '../api/workspace/[...path].ts';
+import { createAuthSetup, initializeAuthStorage } from '../src/platform/auth.ts';
+import { handleAuthRequest, handleWorkspaceRequest } from '../src/platform/workspace-http.ts';
+
+// Build 33B: with ATC_LOCAL_DEMO=1 (loopback dev tool only, never deployed)
+// the preview serves the real product APIs against an isolated in-memory
+// workspace database with the test-only password provider enabled, so the
+// full developer workflow is drivable locally without hosted credentials.
+// This is not a hosted authentication bypass: the deployed functions in
+// api/*.ts keep the production configuration and Google sign-in deferral.
+let localDemo = null;
+if (process.env.ATC_LOCAL_DEMO === '1') {
+  const setup = createAuthSetup({
+    environment: {
+      databaseUrl: 'sqlite-memory://local-demo',
+      googleClientId: 'local-demo-client',
+      googleClientSecret: 'local-demo-secret',
+      authSecret: 'local-demo-secret-do-not-use-in-production',
+      allowTestPasswordAuth: true,
+      rateLimitEnabled: false,
+      publicOrigin: 'http://127.0.0.1:4174'
+    },
+    databaseConfig: { sqliteFile: ':memory:' }
+  });
+  if (setup.available) {
+    await initializeAuthStorage(setup);
+    localDemo = setup;
+    console.log('ATC_LOCAL_DEMO: product APIs served against an isolated in-memory workspace (loopback only)');
+  }
+}
+const localDemoApi = (handler, request) => {
+  if (!localDemo) return undefined;
+  const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+  if (handler === 'auth') return url.pathname.startsWith('/api/auth') ? handleAuthRequest(localDemo, request) : undefined;
+  return url.pathname.startsWith('/api/workspace') || url.pathname.startsWith('/api/runner') ? handleWorkspaceRequest(localDemo, request) : undefined;
+};
 
 const root = fileURLToPath(new URL('../',import.meta.url));
 const dist = resolve(root,'judge-web/dist');
@@ -42,6 +77,24 @@ const server=createServer(async (req,res)=>{
     }
     const url=new URL(req.url ?? '/',`http://${host}`);
     if (url.origin!==`http://${host}`) {res.writeHead(400);res.end('Invalid local request target');return;}
+    // Local demo mode: real product APIs against the isolated local workspace.
+    if (localDemo && (url.pathname.startsWith('/api/auth') || url.pathname.startsWith('/api/workspace') || url.pathname.startsWith('/api/runner'))) {
+      const forbidden=new Set(['connection','keep-alive','transfer-encoding','content-length','upgrade','expect','host']);
+      const headers={};
+      for (const [key,value] of Object.entries(req.headers)) { if (!forbidden.has(key.toLowerCase())) headers[key]=value; }
+      headers.host='127.0.0.1:4174';
+      const request=new Request(`http://127.0.0.1:4174${url.pathname}${url.search}`,{method:req.method,headers,body:req.method==='GET'||req.method==='HEAD'?undefined:Readable.toWeb(req),duplex:'half'});
+      const response=url.pathname.startsWith('/api/auth')
+        ? await handleAuthRequest(localDemo,request)
+        : await handleWorkspaceRequest(localDemo,request);
+      const responseHeaders={};
+      for (const [key,value] of response.headers) { if (key.toLowerCase()!=='set-cookie') responseHeaders[key]=value; }
+      const cookies=response.headers.getSetCookie();
+      if (cookies.length) responseHeaders['set-cookie']=cookies;
+      res.writeHead(response.status,responseHeaders);
+      res.end(Buffer.from(await response.arrayBuffer()));
+      return;
+    }
     const route=routes.get(url.pathname)
       ?? prefixRoutes.find(([prefix])=>url.pathname.startsWith(prefix))?.[1];
     if (route) {
