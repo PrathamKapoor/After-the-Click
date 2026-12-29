@@ -63,6 +63,27 @@ export async function persistSourceSnapshot(db: WorkspaceDb, actor: Authenticate
     }).execute();
   }
   await db.updateTable('projects').set({ onboarding_step: 'review_candidates' }).where('id', '=', projectId).execute();
+  // Build 30: persist the actual user-facing wording discovered in source so
+  // the guidance registry shows real strings with exact locations, not route
+  // labels. Unreviewed classification is explicit. The discovery input is
+  // adapted from the imported files (path → file, content → text).
+  const { discoverGuidance } = await import('../guidance-discovery.ts');
+  const guidanceInputs = files.map(file => ({
+    file: file.path,
+    absolute: file.path,
+    digest: file.path,
+    text: file.content
+  }));
+  const guidance = discoverGuidance(guidanceInputs as never, identity.digest).slice(0, 200);
+  for (const entry of guidance) {
+    await db.insertInto('guidance_entries').values({
+      id: 'gui-' + randomUUID(), project_id: projectId, snapshot_id: snapshotId,
+      wording: entry.text.slice(0, 2048), source_file: entry.source.file,
+      source_line: entry.source.startLine, interaction: entry.interaction ?? '',
+      trigger_phrase: String((entry as { trigger?: string }).trigger ?? ''), classification: entry.classification ?? 'unreviewed',
+      revision_digest: identity.digest, created_at: now
+    }).execute();
+  }
   // Source changes invalidate reviewed mappings against the previous tree.
   const { invalidateMappingsForNewSnapshot } = await import('./execution.ts');
   const invalidated = await invalidateMappingsForNewSnapshot(db, projectId, identity.digest);

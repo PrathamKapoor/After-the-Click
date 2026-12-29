@@ -286,6 +286,19 @@ export interface ExecutionBindingTable {
   created_at: string;
   updated_at: string;
 }
+export interface GuidanceEntryTable {
+  id: string;
+  project_id: string;
+  snapshot_id: string;
+  wording: string;
+  source_file: string;
+  source_line: number;
+  interaction: string;
+  trigger_phrase: string;
+  classification: string;
+  revision_digest: string;
+  created_at: string;
+}
 export interface MigrationTable {
   id: string;
   applied_at: string;
@@ -311,6 +324,7 @@ export interface AtcWorkspaceDatabase {
   execution_jobs: ExecutionJobTable;
   evidence_records: EvidenceRecordTable;
   obligations: ObligationTable;
+  guidance_entries: GuidanceEntryTable;
   execution_bindings: ExecutionBindingTable;
   investigations_ext: InvestigationExtTable;
   investigation_steps: InvestigationStepTable;
@@ -349,6 +363,11 @@ const CAMPAIGN_DDL = [
   `alter table findings add column superseded_at text`,
   `alter table findings add column superseded_reason text`,
   `create table if not exists execution_bindings (id text not null primary key, project_id text not null references projects (id) on delete cascade, revision_digest text not null, repository_ref text, runner_selection text not null, startup_manifest text not null, readiness_check text not null, authorized_endpoints text not null, collector_config text not null, cleanup_procedure text not null, runtime_budget_ms integer not null default 300000, consent integer not null default 0, approved_by text, approved_at text, status text not null check (status in ('draft','approved','superseded')) default 'draft', created_at text not null, updated_at text not null)`
+];
+
+const GUIDANCE_DDL = [
+  `create table if not exists guidance_entries (id text not null primary key, project_id text not null references projects (id) on delete cascade, snapshot_id text not null references source_snapshots (id) on delete cascade, wording text not null, source_file text not null, source_line integer not null, interaction text not null, trigger_phrase text not null, classification text not null, revision_digest text not null, created_at text not null)`,
+  `create index if not exists guidance_entries_project_idx on guidance_entries (project_id)`
 ];
 
 const INVESTIGATION_DDL = [
@@ -460,5 +479,6 @@ export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'po
   await run('004-execution-layer', EXECUTION_DDL);
   await run('005-investigation-layer', INVESTIGATION_DDL);
   await run('006-campaign-integrity', CAMPAIGN_DDL);
+  await run('007-guidance-registry', GUIDANCE_DDL);
   return result;
 }
