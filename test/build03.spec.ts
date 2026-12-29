@@ -131,7 +131,13 @@ test('engineer reviews the library map, separates reported spans and runs author
   await expect(page.getByText('Manifest confirmed against the current source digest.')).toBeVisible();
   await expect(compare).toBeDisabled();
   await page.getByLabel('Confirm this guidance claim for the reviewed map').check();
+  const comparisonResponse=page.waitForResponse(response=>
+    new URL(response.url()).pathname==='/source-analysis/transfer' && response.request().method()==='POST',
+    {timeout:15_000});
   await compare.click();
+  const response=await comparisonResponse;
+  expect(response.ok()).toBe(true);
+  expect((await response.json()).finding).toBe('Regression');
   await expect(page.locator('#transfer-result')).toContainText('Regression');
   await expect(page.locator('#transfer-result')).toContainText('at most one pickup notice · Refuted');
   await expect(page.locator('#transfer-result')).toContainText('Reported spans without ledger readback · Unresolved comparison');
