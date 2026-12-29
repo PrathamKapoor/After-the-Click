@@ -3,6 +3,9 @@
  * Keep the full operator application (including approval and integration state) private.
  */
 import { randomUUID } from 'node:crypto';
+import { judgeProtocol, judgeEvaluator, judgeDigest, validateJudgeRequest } from './judge-contract.ts';
+import type { JudgeProvenance } from './judge-contract.ts';
+import { validateJudgeResponse } from './judge-response.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,13 +30,13 @@ export type JudgeParameters = {
   workflow: 'workshop';
 };
 
-const version = '1.0.0-rc.2';
+const version = '1.0.0-rc.3';
 const DEFAULTS: JudgeParameters = { baseline:'A', candidate:'B', schedule:'saved', withhold:false,
   effects:[...effects], repeats:1, workflow:'workshop' };
 const known = new Set(Object.keys(DEFAULTS));
 const VALID_SHA = /^[0-9a-f]{40}$/i;
 
-export function judgeProvenance(env = process.env) {
+export function judgeProvenance(env = process.env): JudgeProvenance {
   const vercelSha = env.VERCEL_GIT_COMMIT_SHA;
   const localSha = env.ATC_SOURCE_REVISION;
   // Only use a local revision from our explicit clean-tree development launcher.
@@ -42,22 +45,34 @@ export function judgeProvenance(env = process.env) {
   return {
     mode:'stateless-judge' as const,
     version,
-    sourceRevision: verifiedVercel ? vercelSha! : verifiedLocal ? localSha! : null,
+    protocol:judgeProtocol,
+    evaluator:judgeEvaluator,
+    sourceRevision: verifiedVercel ? vercelSha!.toLowerCase() : verifiedLocal ? localSha!.toLowerCase() : null,
     sourceRevisionOrigin: verifiedVercel ? 'vercel-git' : verifiedLocal ? 'local-git' : 'unavailable',
     engine:'managed-sqlite' as const,
     runtime:process.version
   };
 }
 
-export function judgeMetadata() {
+export function judgeContext() {
   return {
     guide:guidance('workshop'),
+    manifests:builds.map(build=>{
+      const {revision,configDigest,action}=workshop(build);
+      return {build,revision,configDigest,action};
+    }),
+    provenance:judgeProvenance()
+  };
+}
+
+export function judgeMetadata() {
+  return {
+    ...judgeContext(),
     recorded:cookedRecordedDemo,
     defaults:{...DEFAULTS, effects:[...DEFAULTS.effects]},
     effects:[...effects],
     builds:[...builds],
     schedules:[...schedules],
-    provenance:judgeProvenance(),
     limits:{ maxRepeats:3, scope:'synthetic workshop only', persistence:false, liveCooked:false }
   };
 }
@@ -127,7 +142,7 @@ function redactOutput(run: RunEvidence): RunEvidence {
   });
   const renumbered = trace.map((event,index)=>({...event, sequence:index+1,
     id:`event-${index+1}`, parent:index===0?null:`event-${index}`}));
-  return {...redactReadback(run),trace:renumbered};
+  return {...redactReadback(run),trace:renumbered,cutoff:renumbered.at(-1)?.observedAt ?? 0};
 }
 
 type TempOptions = { temporaryRoot?:string; signal?:AbortSignal };
@@ -184,4 +199,18 @@ export function compareJudge(input:unknown, options:TempOptions = {}) {
   } finally {
     rmSync(directory,{recursive:true,force:true});
   }
+}
+
+/** Versioned HTTP exchange. Legacy in-process studies keep their original receipt format. */
+export async function executeJudgeRequest(input:unknown, options:TempOptions = {}) {
+  let request;
+  try { request=await validateJudgeRequest(input,judgeContext()); }
+  catch (error) { throw new InputError('request',error instanceof Error?error.message:'invalid comparison scope'); }
+  const comparison=compareJudge(request.parameters,options);
+  const {receiptDigest,receiptDigestAlgorithm,...evidence}=comparison.evidence;
+  const snapshot={...comparison,evidence,request};
+  const response={...snapshot,evidence:{...evidence,receiptDigest:await judgeDigest(snapshot),
+    receiptDigestAlgorithm:'SHA-256 of canonical JSON snapshot'}};
+  await validateJudgeResponse(response,request,judgeContext());
+  return response;
 }

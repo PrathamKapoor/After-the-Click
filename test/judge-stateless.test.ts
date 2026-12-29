@@ -8,6 +8,7 @@ import { compareHandler, versionHandler } from '../src/judge-http.ts';
 import compare from '../api/compare.ts';
 import version from '../api/version.ts';
 import { digest } from '../src/contracts.ts';
+import { createJudgeRequest, judgeDefaults } from '../src/judge-contract.ts';
 
 const request = (value:unknown,headers:Record<string,string>={}) => new Request('https://judge.example/api/compare',{
   method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(value)
@@ -92,13 +93,14 @@ test('judge parameters bounded and invalid inputs rejected, independent of clien
 test('actual web handlers route valid requests and reject malformed, cross-origin, oversized and wrong-type traffic',async()=>{
   assert.equal(compare.fetch,compareHandler);
   assert.equal(version.fetch,versionHandler);
-  const good=await compare.fetch(request({}));
+  const exchange=await createJudgeRequest(judgeDefaults,judgeMetadata(),crypto.randomUUID(),1);
+  const good=await compare.fetch(request(exchange));
   assert.equal(good.status,200);
   assert.equal((await good.json()).comparison.finding,'Regression');
   assert.equal(good.headers.get('cache-control'),'no-store');
   assert.equal((await compare.fetch(request({baseline:'ZZ'}))).status,400);
   assert.equal((await compare.fetch(request({},{origin:'https://else.example'}))).status,403);
-  assert.equal((await compare.fetch(request({},{origin:'https://judge.example'}))).status,200);
+  assert.equal((await compare.fetch(request(exchange,{origin:'https://judge.example'}))).status,200);
   assert.equal((await compare.fetch(request({},{'sec-fetch-site':'cross-site'}))).status,403);
   assert.equal((await compare.fetch(request({},{'content-type':'text/plain'}))).status,415);
   assert.equal((await compare.fetch(new Request('https://judge.example/api/compare',{method:'POST',
@@ -120,4 +122,19 @@ test('provenance never guesses source revision and respects Vercel Git identity'
   assert.equal(judgeProvenance({VERCEL:'1',VERCEL_GIT_COMMIT_SHA:'bad',ATC_SOURCE_REVISION:sha}).sourceRevision,null);
   assert.equal(judgeProvenance({VERCEL:'1',VERCEL_GIT_COMMIT_SHA:sha}).sourceRevision,sha);
   assert.equal(judgeProvenance({ATC_SOURCE_REVISION:sha}).sourceRevisionOrigin,'local-git');
+});
+
+test('public admission control rejects excess in-flight bodies and recovers after abort',async()=>{
+  const controllers=Array.from({length:4},()=>new AbortController());
+  const pending=controllers.map(controller=>compareHandler(new Request('https://judge.example/api/compare',{
+    method:'POST',body:new ReadableStream(),signal:controller.signal,
+    headers:{'content-type':'application/json'},duplex:'half'
+  } as RequestInit)));
+  const busy=await compareHandler(request({}));
+  assert.equal(busy.status,429);
+  assert.equal(busy.headers.get('retry-after'),'2');
+  controllers.forEach(controller=>controller.abort());
+  assert.deepEqual((await Promise.all(pending)).map(response=>response.status),[408,408,408,408]);
+  const exchange=await createJudgeRequest(judgeDefaults,judgeMetadata(),crypto.randomUUID(),1);
+  assert.equal((await compareHandler(request(exchange))).status,200);
 });

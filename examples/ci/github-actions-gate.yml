@@ -1,0 +1,21 @@
+# Copy into .github/workflows only after replacing the synthetic input with
+# independently collected authorized evidence. The final step intentionally fails.
+name: Local evidence gate example
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Assert fixture exit codes
+        run: node --test test/portable-cli.test.ts
+      - name: Gate on a candidate with duplicate durable effects
+        run: node scripts/atc-cli.ts compare examples/ci/regression.json --trusted-readback > receipt.json

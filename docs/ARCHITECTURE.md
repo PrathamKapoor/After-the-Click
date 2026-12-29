@@ -44,3 +44,10 @@ The version endpoint and deployment metadata establish source/build identity. Th
 ## Reproduction and limits
 
 The current production alias is linked in the README. Build and verify the branch-local wrapper before deployment; branch changes alone do not prove the alias was updated. Vercel invocation limits, runtime and exact deployed revision are independent verification items. Read [verification scope](VERIFICATION.md) before reporting results. Neither fixture agreement nor successful reproduction of a deliberately seeded mutation demonstrates generalized release-verifier accuracy.
+
+## RC.3 judge and developer boundaries
+
+- The public comparison route accepts a bounded, versioned Workshop request. Its peer validates the exact request, the returned scope and provenance, the actual per-run observations and deterministic clause evaluation before rendering or exporting. The canonical receipt establishes snapshot integrity within the declared authority.
+- Local engineer comparisons seal independent SQLite evidence alongside a bounded execution inventory. Historical evidence and current source freshness are checked separately. Source or dependency drift, missing ledger data and legacy unbound seals prevent current approval.
+- The public Library replay runs the same evaluator on a bundled sanitized capture. It can expose recorded readback through a bounded, effect-scoped check. Cooked stays a labeled recording in the hosted UI. The operator server binds to loopback and its account names are synthetic identities.
+- The portable CLI accepts a reviewed and bounded JSON transport. Imported telemetry alone cannot establish persistence. Portable receipt authentication is conditional on an independently trusted digest or signing key.

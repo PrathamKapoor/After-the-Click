@@ -15,7 +15,7 @@ export type IntegrityState = 'verified' | 'missing' | 'changed' | 'unavailable' 
 type InvalidState = Exclude<IntegrityState, 'verified'>;
 export type EvidenceIntegrity = {state: IntegrityState; currentVerifiable: boolean; reason: string};
 type Receipt = {runId: string; ledgerDigest: string; recordsDigest: string; evidenceDigest: string};
-export type EvidenceSeal = {schemaVersion: 1; snapshotDigest: string; runs: Receipt[]; manifestDigest: string};
+export type EvidenceSeal = {schemaVersion: 2; snapshotDigest: string; provenanceDigest: string; runs: Receipt[]; manifestDigest: string};
 
 class IntegrityFault extends Error {
   state: InvalidState;
@@ -30,6 +30,28 @@ function canonicalDigest(value: unknown) {
       : item)).digest('hex');
 }
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+// These are the bundled inputs used by the local comparison and its evidence UI.
+// Node supplies the comparison runtime; TypeScript is loaded by the server's
+// source analysis module. This is a local change detector, not an attestation.
+const provenanceFiles = ['src/server.ts','src/contracts.ts','src/fixture.ts','src/evaluate.ts',
+  'src/evaluate-managed.ts','src/input-error.ts','src/obligations.ts','src/source-evidence.ts','src/evidence-integrity.ts','public/app.js',
+  'package.json','package-lock.json','node_modules/typescript/package.json','node_modules/typescript/lib/typescript.js'];
+function provenanceDigest() {
+  const files = provenanceFiles.map(file => {
+    const path = new URL('../' + file, import.meta.url);
+    const info = lstatSync(path);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 16 * 1024 * 1024 || !info.size)
+      throw new Error('Unsafe provenance input');
+    const bytes = readFileSync(path);
+    if (bytes.length !== info.size) throw new Error('Changed provenance input');
+    return [file,hash(bytes)];
+  });
+  return canonicalDigest({files,node:process.version});
+}
+// Prevent an edit after process startup from being mistaken for the code loaded
+// in memory. An unavailable startup inventory cannot produce current evidence.
+const startupProvenance = (() => { try { return provenanceDigest(); } catch { return null; } })();
 
 function regularBytes(file: string) {
   try {
@@ -97,7 +119,11 @@ export function sealComparison(dir: string, snapshot: Snapshot): EvidenceSeal {
   if (!runs.length || runs.length > MAX_MANAGED_RUNS || new Set(runs.map(run=>run?.id)).size!==runs.length)
     throw new IntegrityFault('changed','Captured run identities are missing or duplicated.');
   const { evidenceSeal: _seal, ...body } = snapshot;
-  const material={schemaVersion:1 as const,snapshotDigest:canonicalDigest(body),runs:runs.map(run=>receipt(dir,run))};
+  let provenance: string;
+  try { provenance=provenanceDigest(); } catch { throw new IntegrityFault('unavailable','Current source or configuration cannot be inspected.'); }
+  if (!startupProvenance || provenance!==startupProvenance)
+    throw new IntegrityFault('changed','Current source or configuration differs from the loaded process.');
+  const material={schemaVersion:2 as const,snapshotDigest:canonicalDigest(body),provenanceDigest:provenance,runs:runs.map(run=>receipt(dir,run))};
   return {...material,manifestDigest:canonicalDigest(material)};
 }
 
@@ -108,7 +134,8 @@ export function verifyComparison(dir:string,snapshot: Snapshot): EvidenceIntegri
   const seal = snapshot.evidenceSeal;
   const {evidenceSeal: _seal,...body}=snapshot;
   const {manifestDigest,...material}=seal;
-  if(seal.schemaVersion!==1 || typeof manifestDigest!=='string' || !hex.test(manifestDigest) ||
+  if(seal.schemaVersion!==2) return invalid('historical-only','This historical seal does not establish current source provenance. Rerun to verify.');
+  if(typeof manifestDigest!=='string' || !hex.test(manifestDigest) ||
     seal.snapshotDigest!==canonicalDigest(body) || manifestDigest!==canonicalDigest(material))
     return invalid('changed','Comparison snapshot or integrity manifest has changed. Rerun to verify.');
   try {

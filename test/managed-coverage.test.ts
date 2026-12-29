@@ -96,3 +96,109 @@ test('exact coordinate matrix is invariant to ordering; independent valid counte
   assert.equal(partial.clauses[1].tested,2);
   assert.deepEqual(partial.clauses[1].witnesses,[valid.id]);
 });
+
+test('one managed SQLite record identity cannot support two effects in the same run', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-record-scope-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const manifest of [build, manifests.find(m => m.workflow === 'workshop' && m.build === 'C')!]) {
+    const evidence = run(dir, 'closed', 1, manifest);
+    const booking = evidence.records.find(record => record.effect === 'booking')!;
+    const job = evidence.records.find(record => record.effect === 'job')!;
+    assert.equal(evaluate(claim(['closed']), manifest, [evidence], 1).status, 'Supported in tested cases');
+
+    const forged: RunEvidence = {
+      ...evidence,
+      records: evidence.records.map(record => record.id === job.id ? { ...record, id: booking.id } : record),
+      trace: evidence.trace.map(event => event.record === job.id ? { ...event, record: booking.id } : event),
+      ledgerReads: evidence.ledgerReads.map(read => ({ ...read, recordIds: [booking.id] }))
+    };
+    const result = evaluate(claim(['closed']), manifest, [forged], 1);
+    assert.equal(result.status, 'Unresolved', manifest.build);
+    assert.ok(result.clauses.every(clause => clause.tested === 0 && clause.witnesses.length === 0));
+    assert.deepEqual(result.evidenceDiagnostics.map(({ effect, field }) => ({ effect, field })),
+      [{ effect: 'booking', field: 'records' }, { effect: 'job', field: 'records' }]);
+    const fullClaim = claim(['closed']);
+    const bookingOnly = { ...fullClaim, clauses: [fullClaim.clauses[0]] };
+    assert.equal(evaluate(bookingOnly, manifest, [forged], 1).status, 'Unresolved');
+  }
+});
+
+test('the same record ID can identify records in distinct managed run ledgers', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-record-namespace-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const first = run(dir, 'saved', 1);
+  const second = run(dir, 'saved', 2);
+  const localIds = new Map(second.records.map(record => [
+    record.id, first.records.find(row => row.effect === record.effect)!.id
+  ]));
+  const rebound = {
+    ...second,
+    records: second.records.map(record => ({ ...record, id: localIds.get(record.id)! })),
+    trace: second.trace.map(event => ({ ...event, record: event.record ? localIds.get(event.record) : undefined }))
+  };
+  const result = evaluate(claim(['saved']), build, [first, rebound], 2);
+  assert.equal(result.status, 'Supported in tested cases');
+  assert.ok(result.clauses.every(clause => clause.tested === 2));
+});
+
+test('managed records must agree with their trace and count data', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-record-binding-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const evidence = run(dir, 'saved', 1, build);
+  const job = evidence.records.find(record => record.effect === 'job')!;
+  const booking = evidence.records.find(record => record.effect === 'booking')!;
+  const scenarios: { name: string; field: string; altered: RunEvidence }[] = [
+    { name: 'detached trace identity', field: 'trace', altered: {
+      ...evidence, records: evidence.records.map(record => record === job ? { ...record, id: 'unlinked-job' } : record),
+      ledgerReads: evidence.ledgerReads.map(read => read.effect === 'job' ? { ...read, recordIds: ['unlinked-job'] } : read)
+    }},
+    { name: 'missing trace record reference', field: 'trace', altered: {
+      ...evidence, trace: evidence.trace.map(event => event.record === job.id ? { ...event, record: undefined } : event)
+    }},
+    { name: 'trace record attached to a portal action', field: 'trace', altered: {
+      ...evidence, trace: evidence.trace.map(event => event.record === job.id ? { ...event, operation: 'HTTP 200 · Request processed' } : event)
+    }},
+    { name: 'record assigned to the reuse attempt', field: 'trace', altered: {
+      ...evidence, records: evidence.records.map(record => record === job ? { ...record, attempt: 2 } : record)
+    }},
+    { name: 'empty readback contradicts a traced write', field: 'trace', altered: {
+      ...evidence, records: evidence.records.filter(record => record !== job), counts: { ...evidence.counts, job: 0 },
+      ledgerReads: evidence.ledgerReads.map(read => read.effect === 'job' ? { ...read, count: 0, recordIds: [] } : read)
+    }},
+    { name: 'count summary inconsistent with durable rows', field: 'counts', altered: {
+      ...evidence, counts: { ...evidence.counts, job: 2 }
+    }},
+    { name: 'explicit null readback record IDs', field: 'records', altered: {
+      ...evidence, ledgerReads: evidence.ledgerReads.map(read => read.effect === 'job' ?
+        { ...read, recordIds: null as unknown as string[] } : read)
+    }},
+    { name: 'readback assigned a record from another effect', field: 'records', altered: {
+      ...evidence, ledgerReads: evidence.ledgerReads.map(read => read.effect === 'job' ?
+        { ...read, recordIds: [booking.id] } : read)
+    }}
+  ];
+  for (const { name, field, altered } of scenarios) {
+    await t.test(name, () => {
+      const result = evaluate(claim(['saved']), build, [altered], 1);
+      assert.deepEqual(result.clauses.map(clause => [clause.status, clause.tested]),
+        [['Supported in tested cases', 1], ['Unresolved', 0]]);
+      assert.ok(result.evidenceDiagnostics.some(diagnostic => diagnostic.effect === 'job' &&
+        diagnostic.field === field && diagnostic.affectsCompleteness));
+    });
+  }
+});
+
+test('a malformed managed record does not discard an independently bound contradiction', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-record-independent-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const evidence = run(dir, 'saved', 1, counterexample);
+  const altered = { ...evidence, counts: { ...evidence.counts, booking: 2 } };
+  const result = evaluate(claim(['saved']), counterexample, [altered], 1);
+  const [booking, job] = result.clauses;
+  assert.equal(result.status, 'Refuted');
+  assert.deepEqual([booking.status, booking.tested], ['Unresolved', 0]);
+  assert.deepEqual([job.status, job.tested], ['Refuted', 1]);
+  assert.deepEqual(job.recordWitnesses, [{
+    runId: evidence.id, records: evidence.records.filter(record => record.effect === 'job').map(record => record.id).sort()
+  }]);
+});

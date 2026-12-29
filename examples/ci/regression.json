@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 2,
+  "operation": "reviewed-comparison",
+  "comparison": {
+    "schemaVersion": 1,
+    "project": "museum",
+    "action": "submit",
+    "policy": "retry",
+    "baseline": {
+      "revision": "before",
+      "sourceDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "configDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "adapter": "external",
+      "cases": [
+        {
+          "scenario": "retry",
+          "repetition": 1,
+          "logicalRequest": "request-1",
+          "cutoffNs": "5000",
+          "payloadDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "attempts": 2
+        }
+      ]
+    },
+    "candidate": {
+      "revision": "after",
+      "sourceDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "configDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "adapter": "alternate-external",
+      "cases": [
+        {
+          "scenario": "retry",
+          "repetition": 1,
+          "logicalRequest": "request-1",
+          "cutoffNs": "5000",
+          "payloadDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "attempts": 2
+        }
+      ]
+    }
+  },
+  "reviewed": {
+    "requiredCases": [
+      {
+        "scenario": "retry",
+        "repetition": 1
+      }
+    ],
+    "retryWindowMs": 100,
+    "obligations": [
+      {
+        "id": "obligation-1",
+        "semanticVersion": "1.0.0",
+        "effect": "loan",
+        "unit": "record",
+        "text": "At most one durable loan record after retry",
+        "predicate": {
+          "kind": "lte",
+          "value": 1
+        }
+      }
+    ],
+    "adapterCompatibility": {
+      "baselineAdapter": "external",
+      "candidateAdapter": "alternate-external",
+      "authority": "operator-reviewed-readback",
+      "boundary": "terminal",
+      "effects": [
+        {
+          "effect": "loan",
+          "unit": "record"
+        }
+      ]
+    }
+  },
+  "readbacks": [
+    {
+      "project": "museum",
+      "action": "submit",
+      "revision": "before",
+      "sourceDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "configDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "scenario": "retry",
+      "repetition": 1,
+      "logicalRequest": "request-1",
+      "cutoffNs": "5000",
+      "completedNs": "3000",
+      "terminalAttempts": [
+        1,
+        2
+      ],
+      "intent": {
+        "owner": "owner-1",
+        "retryOwner": "owner-1",
+        "requestKey": "request-1",
+        "retryKey": "request-1",
+        "payloadDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "retryPayloadDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "firstNs": "1000",
+        "retryNs": "2000"
+      },
+      "reads": [
+        {
+          "effect": "loan",
+          "count": 1,
+          "observedNs": "4000",
+          "complete": true,
+          "records": [
+            "item-1"
+          ],
+          "recordIdentifiers": {
+            "item-1": {
+              "ticket": "key-1"
+            }
+          }
+        }
+      ],
+      "conditions": {
+        "eligible": "unknown"
+      }
+    },
+    {
+      "project": "museum",
+      "action": "submit",
+      "revision": "after",
+      "sourceDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "configDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "scenario": "retry",
+      "repetition": 1,
+      "logicalRequest": "request-1",
+      "cutoffNs": "5000",
+      "completedNs": "3000",
+      "terminalAttempts": [
+        1,
+        2
+      ],
+      "intent": {
+        "owner": "owner-1",
+        "retryOwner": "owner-1",
+        "requestKey": "request-1",
+        "retryKey": "request-1",
+        "payloadDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "retryPayloadDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "firstNs": "1000",
+        "retryNs": "2000"
+      },
+      "reads": [
+        {
+          "effect": "loan",
+          "count": 2,
+          "observedNs": "4000",
+          "complete": true,
+          "records": [
+            "item-1",
+            "item-2"
+          ],
+          "recordIdentifiers": {
+            "item-1": {
+              "ticket": "key-1"
+            }
+          }
+        }
+      ],
+      "conditions": {
+        "eligible": "unknown"
+      }
+    }
+  ]
+}

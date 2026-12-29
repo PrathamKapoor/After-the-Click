@@ -1,11 +1,15 @@
 import { InputError } from './contracts.ts';
-import { compareJudge, judgeMetadata, judgeProvenance } from './judge-stateless.ts';
+import { executeJudgeRequest, judgeMetadata, judgeProvenance } from './judge-stateless.ts';
 
 const MAX_BODY = 8192;
+const MAX_IN_FLIGHT = 4;
+const BODY_TIMEOUT_MS = 3000;
+let active = 0;
 const headers = {
   'cache-control':'no-store',
   'content-type':'application/json; charset=utf-8',
   'x-content-type-options':'nosniff',
+  'x-frame-options':'DENY',
   'referrer-policy':'strict-origin-when-cross-origin'
 };
 function reply(value:unknown,status=200,more?:Record<string,string>) {
@@ -22,13 +26,18 @@ async function readJson(request:Request):Promise<unknown> {
   const decoder=new TextDecoder('utf-8',{fatal:true});
   let size=0;
   let text='';
+  const cutoff=AbortSignal.any([request.signal,AbortSignal.timeout(BODY_TIMEOUT_MS)]);
+  const interrupt=()=>{void reader.cancel().catch(()=>{});};
+  cutoff.addEventListener('abort',interrupt,{once:true});
   try {
+    if(cutoff.aborted)throw new InputError('body','request interrupted',408);
     for (;;) {
       const {value,done}=await reader.read();
+      if(cutoff.aborted)throw new InputError('body','request interrupted or timed out',408);
       if (done) break;
       size+=value.byteLength;
       if (size>MAX_BODY) {
-        await reader.cancel().catch(()=>{});
+        interrupt();
         throw new InputError('body','too large',413);
       }
       text+=decoder.decode(value,{stream:true});
@@ -38,7 +47,10 @@ async function readJson(request:Request):Promise<unknown> {
   } catch (error) {
     if (error instanceof InputError) throw error;
     throw new InputError('body','malformed JSON');
-  } finally { reader.releaseLock(); }
+  } finally {
+    cutoff.removeEventListener('abort',interrupt);
+    reader.releaseLock();
+  }
 }
 
 /**
@@ -58,18 +70,21 @@ export async function compareHandler(request:Request):Promise<Response> {
   if (method==='GET') return reply(judgeMetadata());
   if (method!=='POST') return reply({error:'Method not allowed'},405,{allow:'GET, POST'});
   if (!sameOrigin(request)) return reply({error:'Cross-origin execution is not permitted'},403);
+  if (active>=MAX_IN_FLIGHT) return reply({error:'This instance is busy. Retry shortly.'},429,{'retry-after':'2'});
+  active++;
   try {
     const input=await readJson(request);
-    return reply(compareJudge(input,{signal:request.signal}));
+    return reply(await executeJudgeRequest(input,{signal:request.signal}));
   } catch (error) {
     if (error instanceof InputError) return reply({error:error.message},error.status);
     if (request.signal.aborted) return reply({error:'Comparison interrupted'},408);
     // No host paths, stack traces, request values, or secrets returned.
     return reply({error:'Comparison could not be completed'},500);
-  }
+  } finally {active--;}
 }
 
 export async function versionHandler(request:Request):Promise<Response> {
   if (request.method!=='GET') return reply({error:'Method not allowed'},405,{allow:'GET'});
-  return reply({status:'ok',...judgeProvenance()});
+  const provenance=judgeProvenance();
+  return reply({status:'ok',...provenance,sourceAttested:provenance.sourceRevision!==null});
 }

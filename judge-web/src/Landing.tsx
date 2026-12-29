@@ -112,7 +112,13 @@ export default function Landing({onRun, onExplore, busy}: LandingProps) {
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const chapter = useRef<HTMLElement>(null);
-  const scrollToChapter = () => chapter.current?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+  const chapterHeading = useRef<HTMLHeadingElement>(null);
+  const scrollToChapter = () => {
+    setMenuOpen(false);
+    const heading = chapterHeading.current;
+    heading?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+    heading?.focus({preventScroll: true});
+  };
   useEffect(() => {
     const section = chapter.current;
     if (!section) return;
@@ -148,19 +154,32 @@ export default function Landing({onRun, onExplore, busy}: LandingProps) {
       <a className="atc-landing__identity" href="#" aria-label="After the Click home"><Mark/></a>
       <div className="atc-landing__header-center">AFTER<span className="atc-landing__brand-dot">.</span>THE<span className="atc-landing__brand-dot">.</span>CLICK</div>
       <div className="atc-landing__header-actions">
-        <a className="atc-landing__repo" href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source <IconArrow diagonal/></a>
+        <nav className="atc-landing__header-nav" aria-label="Main navigation">
+          <a href="#workbench" onClick={() => { setMenuOpen(false); explore(); }}>Demo</a>
+          <a href="#atc-landing-chapter-heading" onClick={scrollToChapter}>Evidence</a>
+          <a href="#method" onClick={() => setMenuOpen(false)}>Method</a>
+          <a href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source <IconArrow diagonal/></a>
+        </nav>
         <button className="atc-landing__menu-trigger" ref={trigger} type="button" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="atc-landing-menu" onClick={() => setMenuOpen(v => !v)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d={menuOpen ? 'M6 6l12 12M18 6 6 18' : 'M4 9h16M4 15h16'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg></button>
-        { menuOpen && <nav id="atc-landing-menu" className="atc-landing__menu" ref={menu} aria-label="Main navigation"><span className="atc-landing__menu-label">01 / NAVIGATION</span><button type="button" disabled={busy} onClick={run}>Run live comparison<IconArrow/></button><button type="button" onClick={explore}>Explore the workbench<IconArrow/></button><a href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source &amp; reproduction<IconArrow diagonal/></a></nav> }
+        { menuOpen && <nav id="atc-landing-menu" className="atc-landing__menu" ref={menu} aria-label="Main navigation"><span className="atc-landing__menu-label">01 / NAVIGATION</span><a href="#workbench" onClick={() => { setMenuOpen(false); explore(); }}>Demo<IconArrow/></a><a href="#atc-landing-chapter-heading" onClick={scrollToChapter}>Evidence<IconArrow/></a><a href="#method" onClick={() => setMenuOpen(false)}>Method<IconArrow/></a><a href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source<IconArrow diagonal/></a></nav> }
       </div>
     </header>
 
     <div className="atc-landing__content">
       <div className="atc-landing__eyebrow"><span className="atc-landing__mini-line"/> RELEASE BEHAVIOR VERIFICATION <span className="atc-landing__mini-line"/></div>
       <h1>Same success. <span>Different consequences.</span></h1>
-      <p className="atc-landing__subtitle">Verify what a retry actually did. Compare releases against the promises made to users, using independently observed durable records.</p>
+      <p className="atc-landing__subtitle">Catch release regressions hidden behind successful retries. Compare user-facing promises with independently observed durable records.</p>
       <div className="atc-landing__actions">
         <button type="button" className="atc-landing__primary" onClick={run} disabled={busy}>{busy ? 'Running comparison…' : 'Run live comparison'}<IconArrow/></button>
         <LandingMagnet disabled={false} padding={20} magnetStrength={7} maxOffset={3} wrapperClassName="atc-landing__magnet"><button type="button" className="atc-landing__secondary" onClick={explore}>Explore the workbench <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M8 2.5v10M4 8.5l4 4 4-4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg></button></LandingMagnet>
+      </div>
+      <div className="atc-landing__proof-strip" aria-label="Illustrative seeded scenario">
+        <div className="atc-landing__proof-strip-head"><span>ILLUSTRATIVE SEEDED SCENARIO</span><span>Until a live run</span></div>
+        <div className="atc-landing__proof-strip-grid">
+          <div><span>Retry response</span><strong>HTTP 504 <i aria-hidden="true">→</i> 200</strong></div>
+          <div><span>Booking records</span><strong>A 1 <i aria-hidden="true">·</i> B 1</strong></div>
+          <div><span>Confirmation jobs</span><strong>A 1 <i aria-hidden="true">·</i> B <em>2</em></strong><small>One extra job</small></div>
+        </div>
       </div>
     </div>
     <button type="button" className="atc-landing__scroll" onClick={scrollToChapter} aria-label="Scroll to the evidence story"><span>SCROLL</span><svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M8 2.5v10M4 8.5l4 4 4-4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/></svg></button>
@@ -168,7 +187,7 @@ export default function Landing({onRun, onExplore, busy}: LandingProps) {
     <section className="atc-landing__chapter" ref={chapter} aria-labelledby="atc-landing-chapter-heading">
       <div className="atc-landing__planet" aria-hidden="true"><div className="atc-landing__planet-rim"/></div>
       <div className="atc-landing__chapter-inner">
-        <div className="atc-landing__chapter-title"><span>00 / THE EVIDENCE</span><h2 id="atc-landing-chapter-heading">The screen is not<br/>the evidence.</h2></div>
+        <div className="atc-landing__chapter-title"><span>00 / THE EVIDENCE</span><h2 id="atc-landing-chapter-heading" ref={chapterHeading} tabIndex={-1}>The screen is not<br/>the evidence.</h2></div>
         <div className="atc-landing__chapter-details">
           <p>Same request. Same response. Two independently observed outcomes. After the Click compares the durable records that remain.</p>
       <div className="atc-landing__proof" aria-label="Illustrative seeded comparison">

@@ -24,6 +24,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
-      - run: node --test --test-concurrency=2 test/*.test.ts
+      - run: node --test --test-concurrency=2 test/*.test.ts test/*.test.mjs
       - run: npx --no-install playwright install chromium
       - run: node scripts/verify-browser.mjs --timeout=120000 --workers=1 --trace=off --reporter=line

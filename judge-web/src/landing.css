@@ -158,3 +158,62 @@
 .atc-landing__menu a:hover,.atc-landing__menu button:hover{background:#213a30}
 .atc-landing__horizon,.atc-landing__chapter:before{background:radial-gradient(ellipse 48% 42% at 50% 100%,#42cb9e9c 0%,#306a5676 29%,#1b3d3234 57%,transparent 93%) fixed}
 @media(max-width:560px){.atc-landing__horizon,.atc-landing__chapter:before{background:radial-gradient(ellipse 90% 37% at 50% 103%,#42cb9e9c 0%,#306a5676 29%,#1b3d3234 57%,transparent 93%) fixed}}
+
+/* Build12 landing fit: keep the existing orbit canvas and its motion values intact. */
+.atc-landing__header-nav{display:flex;align-items:center;justify-content:flex-end;gap:clamp(12px,1.45vw,22px);min-width:0}
+.atc-landing__header-nav a{display:inline-flex;align-items:center;gap:5px;min-height:44px;color:#d3e4da;text-decoration:none;font-size:12px!important;white-space:nowrap}
+.atc-landing__header-nav a:hover{color:#fff}
+.atc-landing__header-nav svg{width:14px;height:14px;flex:none}
+.atc-landing__menu-trigger{display:none}
+.atc-landing__content{min-width:0;width:min(calc(100% - 44px),1200px)}
+.atc-landing h1{min-width:0;max-width:1240px;margin-inline:auto;overflow-wrap:anywhere}
+.atc-landing__proof-strip{width:min(100%,760px);margin:22px auto 0;overflow:hidden;text-align:left;border:1px solid #36564b;border-radius:9px;background:linear-gradient(150deg,#142820eb,#101d17ed 60%);box-shadow:0 18px 40px #0004,inset 0 1px 0 #f5f8ff0a}
+.atc-landing__proof-strip-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 13px;border-bottom:1px solid #2c4b40;background:#1b3028;color:#dff5e9;font:11px 'Geist Mono',ui-monospace,monospace;letter-spacing:.04em}
+.atc-landing__proof-strip-head span:last-child{color:#a0b7b1;letter-spacing:0}
+.atc-landing__proof-strip-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
+.atc-landing__proof-strip-grid>div{display:flex;min-width:0;flex-direction:column;justify-content:center;gap:4px;padding:10px 13px}
+.atc-landing__proof-strip-grid>div+div{border-left:1px solid #2c4b40}
+.atc-landing__proof-strip-grid span,.atc-landing__proof-strip-grid small{color:#a9c3b5;font-size:12px;line-height:1.25}
+.atc-landing__proof-strip-grid strong{color:#f0f7f3;font-size:15px;line-height:1.25;white-space:nowrap}
+.atc-landing__proof-strip-grid i{color:#91cbb1;font-style:normal}
+.atc-landing__proof-strip-grid em{color:#ffcf91;font-style:normal}
+.atc-landing__proof-strip-grid small{color:#ffcf91}
+.atc-landing__chapter-inner{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}
+.atc-landing__chapter-inner>*{min-width:0}
+.atc-landing__chapter h2{min-width:0;overflow-wrap:anywhere;scroll-margin-top:28px}
+.atc-landing__chapter h2:focus{outline:2px solid #aaf5dc;outline-offset:8px;border-radius:2px}
+@media(max-width:1000px){
+  .atc-landing__header-nav{display:none}
+  .atc-landing__menu-trigger{display:grid}
+  .atc-landing__chapter-inner{grid-template-columns:minmax(0,1fr)}
+}
+@media(min-width:1300px){.atc-landing h1{font-size:clamp(58px,4.55vw,92px);white-space:normal;text-wrap:balance}}
+@media(max-width:560px){
+  .atc-landing__content{width:calc(100% - 32px);padding:91px 0 104px}
+  .atc-landing h1{font-size:clamp(38px,10.8vw,54px);line-height:1.04;letter-spacing:-.052em}
+  .atc-landing__subtitle{font-size:16px;line-height:1.4;margin-top:19px}
+  .atc-landing__proof-strip{margin-top:18px}
+  .atc-landing__proof-strip-head{padding:8px 9px;font-size:12px;letter-spacing:.015em}
+  .atc-landing__proof-strip-head span:last-child{display:none}
+  .atc-landing__proof-strip-grid>div{padding:9px 7px;gap:4px}
+  .atc-landing__proof-strip-grid span,.atc-landing__proof-strip-grid small{font-size:12px}
+  .atc-landing__proof-strip-grid strong{font-size:13px;letter-spacing:-.025em}
+  .atc-landing__chapter-inner{grid-template-columns:minmax(0,1fr);padding:85px 16px 55px}
+  .atc-landing__chapter h2{font-size:clamp(42px,11.7vw,60px)}
+  .atc-landing__proof-title{flex-direction:column;align-items:flex-start;gap:5px;font-size:12px}
+  .atc-landing__illustrative{font-size:12px}
+  .atc-landing__proof th,.atc-landing__proof td{font-size:12px}
+  .atc-landing__proof thead th{font-size:11px}
+  .atc-landing__success{font-size:12px}
+  .atc-landing__proof-footer{font-size:12px}
+  .atc-landing__badge{font-size:10px}
+  .atc-landing__contradiction th>span{font-size:10px}
+  .atc-landing__two span{font-size:10px}
+}
+@media(max-width:350px){
+  .atc-landing__content{width:calc(100% - 28px)}
+  .atc-landing__proof-strip-grid>div{padding-inline:5px}
+  .atc-landing__proof-strip-grid strong{font-size:12px}
+  .atc-landing__proof-strip-head{font-size:12px}
+}
+@media(prefers-reduced-motion:reduce){.atc-landing__proof-strip{scroll-behavior:auto}}

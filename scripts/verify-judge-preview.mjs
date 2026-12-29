@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright';
+import { createJudgeRequest, judgeDefaults } from '../src/judge-contract.ts';
 
 const reservation = createServer();
 reservation.listen(0, '127.0.0.1');
@@ -17,10 +18,11 @@ const child=spawn(process.execPath,['scripts/serve-judge.mjs'],{
 });
 let logs='';
 for (const stream of [child.stdout,child.stderr]) stream.on('data',chunk=>{logs=(logs+chunk).slice(-12000)});
-let browser;
+let browser, context;
 async function compare(input) {
+  const request=await createJudgeRequest({...judgeDefaults,...input},context,crypto.randomUUID(),1);
   const response=await fetch(`${base}/api/compare`,{
-    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(15000)
+    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(request),signal:AbortSignal.timeout(15000)
   });
   assert.equal(response.status,200,JSON.stringify(input));
   return response.json();
@@ -62,14 +64,20 @@ try {
     await sleep(200);
   }
   assert.equal(version?.status,'ok','local judge server readiness');
-  const clean=!execFileSync('git',['status','--porcelain','--untracked-files=normal'],{encoding:'utf8'}).trim();
-  if(clean) {
-    assert.equal(version.sourceRevision,execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim());
+  let cleanRevision;
+  try {
+    const options={encoding:'utf8',stdio:['ignore','pipe','ignore']};
+    if(!execFileSync('git',['status','--porcelain','--untracked-files=normal'],options).trim())
+      cleanRevision=execFileSync('git',['rev-parse','HEAD'],options).trim();
+  } catch { /* Extracted source snapshots cannot attest a Git revision. */ }
+  if(cleanRevision) {
+    assert.equal(version.sourceRevision,cleanRevision);
     assert.equal(version.sourceRevisionOrigin,'local-git');
   } else {
-    assert.equal(version.sourceRevision,null,'dirty checkout must never claim the HEAD revision');
+    assert.equal(version.sourceRevision,null,'dirty checkout or source snapshot must never claim the HEAD revision');
     assert.equal(version.sourceRevisionOrigin,'unavailable');
   }
+  context=await (await fetch(new URL('/api/compare',base))).json();
   const broken=await compare({baseline:'A',candidate:'B',schedule:'saved',repeats:2});
   assert.equal(broken.comparison.finding,'Regression');
   assert.deepEqual(broken.releases.map(r=>r.counts),[{booking:1,job:1},{booking:1,job:2}]);
@@ -115,6 +123,41 @@ try {
     await page.close();
   }
   console.log('PASS: idle orbital motion, scroll choreography, reduced motion and favicon');
+  {
+    const page=await browser.newPage({reducedMotion:'reduce'});
+    await page.goto(base);
+    await page.route('**/api/compare', async route=>{
+      if(route.request().method()!=='POST') return route.continue();
+      const body=route.request().postDataJSON();
+      const parameters={...body.parameters,effects:['booking']};
+      const alternate=await createJudgeRequest(parameters,context,body.requestId,body.generation);
+      const response=await route.fetch({postData:alternate});
+      const subset=await response.json();
+      assert.equal(subset.comparison.finding,'No alert');
+      assert.deepEqual(subset.executed.effects,['booking']);
+      await route.fulfill({response,json:subset});
+    });
+    await page.getByRole('button',{name:'Run comparison'}).click();
+    await page.locator('#comparison-result, .status-line.error-message').first().waitFor();
+    const current=await page.getByText('Current result',{exact:true}).count();
+    const exportButton=page.getByRole('button',{name:/Export JSON/});
+    const canExport=await exportButton.count() && await exportButton.isEnabled();
+    if(current) console.log((await page.locator('#comparison-result').innerText()).slice(0,900));
+    assert.equal(current,0,'a genuine booking-only response cannot certify the full request');
+    assert.ok(!canExport,'a scope-mismatched comparison cannot be exported');
+    await page.unrouteAll({behavior:'wait'});
+    await page.getByRole('combobox',{name:'Reviewed scope',exact:true}).selectOption('booking');
+    await page.getByRole('combobox',{name:'Repetitions'}).selectOption('3');
+    const subset=await runCurrent(page,'No alert');
+    assert.match(await subset.innerText(),/Untested scope: Confirmation jobs/);
+    assert.equal(await subset.getByRole('button',{name:/Confirmation jobs/}).count(),0);
+    assert.equal(await subset.getByText('at most one confirmation job',{exact:true}).count(),0);
+    const downloadEvent=page.waitForEvent('download');
+    await subset.getByRole('button',{name:/Export JSON/}).press('Enter');
+    assert.equal((await downloadEvent).suggestedFilename(),'after-the-click-comparison.json');
+    console.log('PASS: rejected substituted scope, intentional subset and keyboard snapshot export');
+    await page.close();
+  }
   for(const viewport of [{width:1440,height:900},{width:390,height:844}]) {
     const page=await browser.newPage({viewport,reducedMotion:'reduce'});
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
@@ -164,6 +207,7 @@ try {
       // must never be promoted to the user's current selection or exported as such.
       for(const changeEcho of [data=>{delete data.executed;},data=>{data.executed.schedule='closed';}]) {
         await page.route('**/api/compare',async route=>{
+          if(route.request().method()!=='POST') return route.continue();
           const response=await route.fetch(); const data=await response.json();
           changeEcho(data);await route.fulfill({response,json:data});
         });
@@ -171,12 +215,20 @@ try {
         await page.getByRole('button',{name:'Run comparison'}).click();
         await page.locator('.status-line.error-message').waitFor({timeout:15000});
         assert.equal(await page.getByRole('region',{name:'Comparison result'}).getByText('Current result',{exact:true}).count(),0);
-        assert.equal(await page.getByRole('button',{name:/Export JSON/}).isEnabled(),false);
-        await page.locator('.stale-banner').waitFor();
+        assert.equal(await page.getByRole('button',{name:/Export JSON/}).count(),0);
         await page.unrouteAll({behavior:'wait'});
         await runCurrent(page,'Regression');
       }
     }
+    const library=page.locator('#library-replay');
+    await library.getByRole('button',{name:'Evaluate recorded library run'}).click();
+    const libraryResult=library.getByRole('region',{name:'Library replay result'});
+    await libraryResult.getByRole('heading',{name:'Regression'}).waitFor();
+    assert.match(await libraryResult.innerText(),/Observed 1 vs 2/);
+    await library.getByRole('combobox',{name:/Library read budget/}).selectOption('0');
+    await library.getByRole('button',{name:'Evaluate recorded library run'}).click();
+    await libraryResult.getByRole('heading',{name:'Unresolved comparison'}).waitFor();
+    assert.doesNotMatch(await libraryResult.innerText(),/library-saved-\d-row/);
     const gallery=page.locator('.gallery-surface');
     await gallery.scrollIntoViewIfNeeded();
     const galleryImage=gallery.locator('img');

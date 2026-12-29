@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { InputError } from './input-error.ts';
+
+export { InputError } from './input-error.ts';
 
 export const schedules = ['saved', 'closed', 'late_save', 'late_stop'] as const;
 export type Schedule = typeof schedules[number];
@@ -50,10 +53,6 @@ export function guidance(workflow: string) {
     }) };
 }
 export type Claim = ReturnType<typeof guidance> & { id: string; reviewer: string; confirmedAt: number; workflow: string; requiredSchedules: Schedule[] };
-export class InputError extends Error {
-  status: number;
-  constructor(field: string, message: string, status = 400) { super(field + ': ' + message); this.status = status; }
-}
 export function stringField(value: unknown, field: string) {
   if (typeof value !== 'string' || !value.trim() || value.length > 256) throw new InputError(field, 'expected a nonempty string up to 256 characters');
   return value;

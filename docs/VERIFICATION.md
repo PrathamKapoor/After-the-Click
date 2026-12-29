@@ -23,7 +23,7 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run typecheck
 npm run lint
 npm run build
-node --test --test-concurrency=2 test/*.test.ts
+node --test --test-concurrency=2 test/*.test.ts test/*.test.mjs
 npx --no-install playwright install chromium
 node scripts/verify-browser.mjs --timeout=120000 --workers=1 --trace=off --reporter=line
 ```
@@ -34,9 +34,12 @@ For the bundled stateless judge frontend and wrapper:
 npm --prefix judge-web ci --ignore-scripts --no-audit --no-fund
 npm --prefix judge-web run build
 node scripts/verify-judge-preview.mjs
+node scripts/verify-landing-polish.mjs
 ```
 
 The independent preview script starts the local built wrapper, verifies actual API outcomes and browser interaction, then terminates it. It intentionally rejects non-loopback targets; do not load-test a public/shared free deployment.
+
+Run long verification suites against a frozen source tree. The persistent engineer refuses new current comparisons if bundled source or runtime dependencies change after server startup. Restart the loopback engineer server after a change and run a fresh comparison. Existing sealed history is preserved.
 
 The public fixtures are synthetic. The quiet Chromium runner starts disposable server/storage workspaces. Tests requiring separately prepared Cooked or deliberately retained readback have explicit opt-in requirements. Follow [COOKED.md](COOKED.md) for an authorised pinned installation; set `npm_config_bin_links=false` where Linux symlink handling requires it. Keep fresh and retained fixture outputs separate and identify reused run IDs explicitly. Use separate output paths for separate scenarios; preserve evidence-loss preconditions instead of modifying expectations to hide a failure.
 

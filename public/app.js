@@ -188,6 +188,8 @@ function render() {
   <section class="panel result-panel" id="result">
     <div class="empty-evidence"><span class="empty-mark" aria-hidden="true">⇄</span><div><h2>Comparison evidence</h2><p class="muted">Run a comparison to inspect the final ledger and replay both attempts.</p></div></div>
   </section>`;
+  const portalStatus = $('portal-status');
+  state.intent = null;
   $('workflow').value = state.workflow;
   $('candidate').selectedIndex = 1;
   bindWorkspaceChrome('compare');
@@ -205,11 +207,20 @@ function render() {
     }
   }
   $('quote').textContent = guide.text;
-  $('workflow').onchange = () => { stop(); state.workflow = $('workflow').value; state.claim = null; state.result = null; state.selection = null; state.selectedRun = null; render(); };
+  $('workflow').onchange = () => { invalidatePortal(); stop(); state.workflow = $('workflow').value; state.claim = null; state.result = null; state.selection = null; state.selectedRun = null; render(); };
   // Every result belongs to the exact controls and view that launched it.
   // Increment before any new request, and before every change that can supersede a pending request.
   const panel = $('result');
   let compareGeneration = 0;
+  let portalGeneration = 0;
+  const invalidatePortal = () => {
+    ++portalGeneration;
+    state.intent = null;
+    portalStatus.textContent = 'Release selection changed. Start a new portal request.';
+    $('retry').hidden = true;
+    $('portal-pair').hidden = true;
+    $('portal-pair').replaceChildren();
+  };
   const current = generation => compareGeneration === generation && panel.isConnected && state.view === 'compare';
   const staleReview = () => {
     ++compareGeneration;
@@ -228,8 +239,8 @@ function render() {
   };
   for (const checkbox of $('workspace').querySelectorAll('input[type=checkbox]')) checkbox.onchange = invalidate;
   $('coverage').onchange = invalidate;
-  $('baseline').onchange = staleReview;
-  $('candidate').onchange = staleReview;
+  $('baseline').onchange = () => { invalidatePortal(); staleReview(); };
+  $('candidate').onchange = () => { invalidatePortal(); staleReview(); };
   $('manifest-example').onclick = () => {
     const pair = [$('baseline').value,$('candidate').value].map(build => manifests.find(item => item.build === build));
     $('manifest-input').value = JSON.stringify({ manifests: pair },null,2);
@@ -242,6 +253,7 @@ function render() {
       const imported = await request('/imports',data);
       $('baseline').value = imported.manifests[0].build;
       $('candidate').value = imported.manifests[1].build;
+      invalidatePortal();
       staleReview();
       $('import-status').textContent = 'Validated ' + imported.manifests.map(m => m.revision).join(' and ') + '.';
     } catch (error) { $('import-status').textContent = error.message; }
@@ -255,23 +267,41 @@ function render() {
   });
   paintDemo();
   action('register', async () => {
-    $('portal-status').textContent = 'Registering…';
-    const builds = [$('baseline').value,$('candidate').value];
-    state.intent = await Promise.all(builds.map(async build=>({ build,
-      id:(await request('/portal',{build,schedule:'saved'})).id,data:{key:uuid(),payload:state.workflow}
-    })));
-    const results = await Promise.all(state.intent.map(run=>request('/register/'+run.id,run.data,[504])));
-    $('portal-status').textContent = results[1].screen;
-    $('retry').hidden = false;
-    advanceDemo(0);
+    const generation = ++portalGeneration;
+    const selection = { workflow: state.workflow, baseline: $('baseline').value, candidate: $('candidate').value };
+    const currentPortal = () => portalGeneration === generation && portalStatus.isConnected && state.view === 'compare' &&
+      state.workflow === selection.workflow && $('baseline').value === selection.baseline && $('candidate').value === selection.candidate;
+    portalStatus.textContent = 'Registering…';
+    try {
+      const builds = [selection.baseline,selection.candidate];
+      const intent = await Promise.all(builds.map(async build=>({ build,
+        id:(await request('/portal',{build,schedule:'saved'})).id,data:{key:uuid(),payload:selection.workflow}
+      })));
+      if (!currentPortal()) return;
+      const results = await Promise.all(intent.map(run=>request('/register/'+run.id,run.data,[504])));
+      if (!currentPortal()) return;
+      state.intent = intent;
+      portalStatus.textContent = results[1].screen;
+      $('retry').hidden = false;
+      advanceDemo(0);
+    } catch (error) { if (currentPortal()) throw error; }
   });
   action('retry', async () => {
-    $('portal-status').textContent = 'Retrying both releases…';
-    const results = await Promise.all(state.intent.map(run=>request('/register/'+run.id,run.data)));
-    $('portal-status').textContent = results[1].screen; $('retry').hidden = true;
-    $('portal-pair').innerHTML = results.map((result,index)=>'<p><strong>'+escape(state.intent[index].build)+'</strong> · '+escape(result.screen)+'</p>').join('');
-    $('portal-pair').hidden = false;
-    advanceDemo(1);
+    const generation = ++portalGeneration;
+    const intent = state.intent;
+    if (!intent) return;
+    const selection = { workflow: state.workflow, baseline: $('baseline').value, candidate: $('candidate').value };
+    const currentPortal = () => portalGeneration === generation && portalStatus.isConnected && state.view === 'compare' &&
+      state.workflow === selection.workflow && $('baseline').value === selection.baseline && $('candidate').value === selection.candidate;
+    portalStatus.textContent = 'Retrying both releases…';
+    try {
+      const results = await Promise.all(intent.map(run=>request('/register/'+run.id,run.data)));
+      if (!currentPortal()) return;
+      portalStatus.textContent = results[1].screen; $('retry').hidden = true;
+      $('portal-pair').innerHTML = results.map((result,index)=>'<p><strong>'+escape(intent[index].build)+'</strong> · '+escape(result.screen)+'</p>').join('');
+      $('portal-pair').hidden = false;
+      advanceDemo(1);
+    } catch (error) { if (currentPortal()) throw error; }
   });
   action('confirm', async () => {
     const effects = [...$('workspace').querySelectorAll('input:checked')].map(input => input.value);

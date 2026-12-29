@@ -1,8 +1,11 @@
-import {useCallback,useEffect,useRef,useState,type KeyboardEvent} from 'react';
+import {lazy,Suspense,useCallback,useEffect,useRef,useState} from 'react';
+import { createJudgeRequest, judgeEffects, type JudgeContext, type JudgeRequest } from '../../src/judge-contract.ts';
+import { validateJudgeResponse } from '../../src/judge-response.ts';
 import Landing from './Landing';
 import ShinyText from './components/ShinyText';
 import { type Build, type Schedule, type Params, type Comparison, type Recorded, type Run, type Release, type Provenance, defaults, builds, schedules, sameParams, tone, formatTime, shortId } from './types';
 
+const LibraryReplayPanel=lazy(()=>import('./LibraryReplayPanel'));
 const repo='https://github.com/PrathamKapoor/After-the-Click';
 const effectText=(effect:string)=>effect==='booking'?'Booking records':effect==='job'?'Confirmation jobs':effect;
 function Chip({text}:{text:string}) {return <span className={'chip '+tone(text)}><span aria-hidden="true" className="chip-dot"/>{text}</span>}
@@ -51,20 +54,29 @@ function RecordGlyphs({count}:{count:number|null|undefined}){
  if(typeof count!=='number'||!Number.isInteger(count)||count<1)return null;
  return <span className="record-glyphs" aria-hidden="true">{Array.from({length:Math.min(6,count)},(_,i)=><i key={i}/>)}{count>6?'…':null}</span>
 }
-function Outcome({data,executed,stale,openEffect}:{data:Comparison;executed:Params;stale:boolean;openEffect:(effect:string)=>void}){
+function Outcome({data,executed,stale,openEffect,exportResult}:{data:Comparison;executed:Params;stale:boolean;openEffect:(effect:string)=>void;exportResult:()=>void}){
  const [tab,setTab]=useState<'summary'|'replay'>('summary');const finding=data.comparison.finding;
- const effects=data.guide.clauses.map(c=>c.effect);
- const headline=finding==='Regression'?'Same screen, different consequences.':/unresolved/i.test(finding)?'Evidence is incomplete.':finding==='No alert'?'No contradiction in this schedule.':finding;
+ const effects=executed.effects;
+ const excluded=judgeEffects.filter(effect=>!effects.includes(effect));
+ const changes=data.comparison.transitions.filter(item=>item.transition==='Newly contradicted');
+ const described=changes.map(({id})=>{
+  const before=data.releases[0].counts?.[id],after=data.releases[1].counts?.[id];
+  if(typeof before!=='number'||typeof after!=='number'||after<=before)return null;
+  const delta=after-before;
+  const record=id==='job'?'confirmation job':'booking';
+  return `${delta===1?'One':delta} extra ${record}${delta===1?'':'s'}`;
+ }).filter(Boolean);
+ const headline=changes.length?'New contradiction in the selected scope':/unresolved/i.test(finding)?'Evidence is incomplete.':finding==='No alert'?'No contradiction in this schedule.':finding;
  const resultRevision=data.provenance?.sourceRevision??data.revision;
  const resultID=data.comparisonId;
- return <section className={'outcome '+tone(finding)} aria-label="Comparison result" id="comparison-result" tabIndex={-1}><header className="outcome-header"><div><div className="overline">Executed comparison</div><h3>{headline}</h3></div><Chip text={finding}/></header>
+ return <section className={'outcome '+tone(finding)} aria-label="Comparison result" id="comparison-result" tabIndex={-1}><header className="outcome-header"><div><div className="overline">Executed comparison</div><h3>{described.length?described.join(" · "):headline}</h3>{changes.length>0&&<div>{changes.map(({id})=><button type="button" className="effect-link" key={id} onClick={()=>openEffect(id)}>{data.guide.clauses.find(clause=>clause.effect===id)?.text} <Arrow/></button>)}</div>}</div><Chip text={finding}/></header>
  <div className="run-meta"><span>Reference <strong>{executed.baseline}</strong></span><span>Candidate <strong>{executed.candidate}</strong></span><span>{schedules[executed.schedule]}</span><span>{executed.withhold?'Readback withheld':'Trusted readback'}</span><span>{stale?'Previous result · historical':'Current result'}</span>{resultRevision&&<span>Source <code>{shortId(resultRevision)}</code></span>}</div>
  {stale&&<p className="stale-banner" role="status">This is a historical result for the parameters above. Run a successful new comparison to verify your current selection.</p>}
- <div className="tab-bar"><div role="group" aria-label="Result view" className="segments"><button type="button" aria-pressed={tab==='summary'} onClick={()=>setTab('summary')}>Summary</button><button type="button" aria-pressed={tab==='replay'} onClick={()=>setTab('replay')}>Replay</button></div><button className="text-button" onClick={()=>saveReport(data)} disabled={stale}>Export JSON <Icon name="download"/></button></div>
+ <div className="tab-bar"><div role="group" aria-label="Result view" className="segments"><button type="button" aria-pressed={tab==='summary'} onClick={()=>setTab('summary')}>Summary</button><button type="button" aria-pressed={tab==='replay'} onClick={()=>setTab('replay')}>Replay</button></div><button className="text-button" onClick={exportResult} disabled={stale}>Export JSON <Icon name="download"/></button></div>
  {tab==='summary'?<>
  <table className="outcome-table"><caption className="sr-only">Observed results of reference and candidate releases</caption><colgroup><col className="col-label"/><col/><col/></colgroup><thead><tr><th scope="col">Observed effect</th>{data.releases.map((r,i)=><th scope="col" key={i}><span>{i?'Candidate':'Reference'}</span><strong>{r.build}</strong><code>{r.result.revision}</code></th>)}</tr></thead><tbody><tr><th scope="row">Portal response</th>{data.releases.map((r,i)=><td key={i}><small className="http-status">HTTP {r.first.status} to {r.retry.status}</small><span>{r.retry.screen}</span></td>)}</tr>{effects.map(effect=>{const transition=data.comparison.transitions.find(t=>t.id===effect);return <tr key={effect} className={tone(transition?.transition??'')==='bad'?'contradicted-row':''}><th scope="row"><button className="effect-link" type="button" onClick={()=>openEffect(effect)}>{effectText(effect)} <Arrow/></button></th>{data.releases.map((r,i)=><td key={i}><div className="metric-stack"><strong className="metric-value">{r.counts?.[effect]??'—'}</strong><RecordGlyphs count={r.counts?.[effect]}/></div><small>{r.counts?.[effect]===undefined||r.counts===null?'Unknown':'records'}</small></td>)}</tr>})}<tr><th scope="row">Email delivery</th>{data.releases.map((_,i)=><td key={i}><span className="delivery-unknown">{data.delivery}</span></td>)}</tr></tbody></table>
  <div className="obligation-heading"><div><small className="overline">Reviewed promise · {data.guide.guide} / rev {data.guide.revision}</small><h4>Which obligation changed?</h4></div><span className="micro">Select a clause to inspect evidence.</span></div>
- <p className="guide-quote">{data.guide.text}</p><div className="clauses">{data.comparison.transitions.map(t=>{const c=data.guide.clauses.find(g=>g.effect===t.id);return <button type="button" className={'clause-button '+tone(t.transition)} onClick={()=>openEffect(t.id)} key={t.id}><span><small>{t.transition}</small><strong>{c?.text??t.id}</strong></span><span>Inspect <Arrow/></span></button>})}</div>
+ <p className="guide-quote">{excluded.length?data.guide.clauses.filter(clause=>effects.some(effect=>effect===clause.effect)).map(clause=>clause.text).join(" · "):data.guide.text}</p>{excluded.length>0&&<p className="scope-note">Untested scope: {excluded.map(effectText).join(", ")}. This result covers only the selected promise.</p>}<div className="clauses">{data.comparison.transitions.map(t=>{const c=data.guide.clauses.find(g=>g.effect===t.id);return <button type="button" className={'clause-button '+tone(t.transition)} onClick={()=>openEffect(t.id)} key={t.id}><span><small>{t.transition}</small><strong>{c?.text??t.id}</strong></span><span>Inspect <Arrow/></span></button>})}</div>
  </>:<PairedReplay data={data}/>}
  <details className="provenance"><summary>Reproduction and evidence scope</summary><dl><div><dt>Deployment source</dt><dd>{resultRevision??'Not supplied'}</dd></div><div><dt>Mode</dt><dd>{data.provenance?.mode??'Hosted judge demo'}</dd></div><div><dt>Run receipt</dt><dd><code>{resultID??'Not supplied'}</code></dd></div><div><dt>Observed at</dt><dd>{formatTime(data.executedAt??data.observedAt)}</dd></div><div><dt>Evidence state</dt><dd>{data.evidence?.mode??(executed.withhold?'Withheld':'Available')} · disposable, not retained</dd></div>{data.evidence?.receiptDigest&&<div><dt>Receipt digest</dt><dd><code>{data.evidence.receiptDigest}</code></dd></div>}</dl><a href={resultRevision&&/^[a-f0-9]{40}$/i.test(resultRevision)?repo+'/tree/'+resultRevision:repo}>Inspect source <Arrow/></a></details>
  <p className="scope-note"><Icon name="info"/> Findings apply to the selected synthetic Workshop schedule and reviewed obligations. A successful response does not prove actual delivery.</p></section>
@@ -78,47 +90,66 @@ function CookedGallery({recorded,error}:{recorded:Recorded|null;error:boolean}){
 function Architecture(){return <section className="section-block architecture" id="method"><header className="section-heading"><div><div className="overline">04 / Method</div><h2>Evidence before advice.</h2></div><p>A human-readable contract, controlled replay, independent ledger readback and a clause-level verdict.</p></header><ol className="method-flow">{[['Review','A specific guidance clause'],['Replay','Two releases, same scope'],['Read','Disposable SQLite ledgers'],['Compare','Supported, refuted or unresolved']].map(([title,detail],i)=><li key={title}><span className="method-index">0{i+1}</span><h3>{title}</h3><p>{detail}</p></li>)}</ol><div className="scope-grid"><article><small className="overline">Hosted judge</small><h3>Live synthetic execution</h3><p>Workshop comparison on disposable ledgers; no persistent sessions, live payments or email delivery.</p></article><article><small className="overline">Full local workspace</small><h3>Persistent investigation</h3><p>Source review, retained evidence and approval workflows in the full repository, with optional real local Cooked integration.</p><a href={repo}>Reproduction guide <Arrow/></a></article></div></section>}
 
 export default function App(){
- const [params,setParams]=useState<Params>(defaults);const paramsRef=useRef<Params>(defaults);const [result,setResult]=useState<{data:Comparison;input:Params}|null>(null);const [resultCurrent,setResultCurrent]=useState(false);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('Ready to run a controlled comparison.');const [failed,setFailed]=useState(false);const request=useRef<{id:number;controller?:AbortController}>({id:0});const [recorded,setRecorded]=useState<Recorded|null>(null);const [provenance,setProvenance]=useState<Provenance|null>(null);const [recordedError,setRecordedError]=useState(false);const [effect,setEffect]=useState<string|null>(null);
+ const [params,setParams]=useState<Params>(defaults);const paramsRef=useRef<Params>(defaults);const [result,setResult]=useState<{data:Comparison;input:Params;exchange:JudgeRequest;context:JudgeContext}|null>(null);const [resultCurrent,setResultCurrent]=useState(false);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('Ready to run a controlled comparison.');const [failed,setFailed]=useState(false);const request=useRef<{id:number;controller?:AbortController}>({id:0});const [recorded,setRecorded]=useState<Recorded|null>(null);const [provenance,setProvenance]=useState<Provenance|null>(null);const [recordedError,setRecordedError]=useState(false);const [effect,setEffect]=useState<string|null>(null);
  const resultRef=useRef<HTMLDivElement>(null);
  useEffect(()=>{const controller=new AbortController();fetch('/api/compare',{signal:controller.signal}).then(async r=>{if(!r.ok)throw new Error('Unavailable');return r.json()}).then(d=>{if(!controller.signal.aborted){setRecorded(d.recorded??null);setProvenance(d.provenance??null)}}).catch(()=>{if(!controller.signal.aborted)setRecordedError(true)});return()=>{controller.abort();request.current.controller?.abort()}},[]);
- const explore=useCallback(()=>document.getElementById('workbench')?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}),[]);
+ const explore=useCallback(()=>{
+  const heading=document.getElementById('workbench-heading');
+  heading?.focus({preventScroll:true});
+  heading?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+ },[]);
  function change<K extends keyof Params>(key:K,value:Params[K]){
-  const next={...paramsRef.current,[key]:value};paramsRef.current=next;setParams(next);request.current.controller?.abort();request.current={id:request.current.id+1};setBusy(false);setResultCurrent(false);setFailed(false);setEffect(null);setMessage('Inputs updated. Run a new comparison.');
+  const next={...paramsRef.current,[key]:value};paramsRef.current=next;setParams(next);request.current.controller?.abort();request.current={id:request.current.id+1};setBusy(false);setResultCurrent(false);setFailed(false);setEffect(null);if(next.withhold)setResult(null);setMessage('Inputs updated. Run a new comparison.');
  }
  async function run(input:Params=paramsRef.current){
-  const frozen:Params={...input};paramsRef.current=frozen;setParams(frozen);request.current.controller?.abort();const controller=new AbortController();const id=request.current.id+1;request.current={id,controller};setBusy(true);setResultCurrent(false);setFailed(false);setEffect(null);setMessage('Executing both releases and reading isolated ledgers…');
+  const frozen:Params={...input};paramsRef.current=frozen;setParams(frozen);request.current.controller?.abort();const controller=new AbortController();const id=request.current.id+1;request.current={id,controller};setBusy(true);setResultCurrent(false);setFailed(false);setEffect(null);if(frozen.withhold)setResult(null);setMessage('Executing both releases and reading isolated ledgers…');
   const timeout=setTimeout(()=>controller.abort('Comparison timed out'),30000);
   try{
-   const response=await fetch('/api/compare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(frozen),signal:controller.signal});
+   const metadataResponse=await fetch('/api/compare',{signal:controller.signal,cache:'no-store'});
+   if(!metadataResponse.ok)throw new Error('Comparison metadata unavailable. Try again.');
+   const context=await metadataResponse.json() as JudgeContext;
+   const exchange=await createJudgeRequest(frozen,context,crypto.randomUUID(),id);
+   if(request.current.id!==id||controller.signal.aborted)return;
+   const response=await fetch('/api/compare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(exchange),signal:controller.signal,cache:'no-store'});
    const data=await response.json() as Comparison & {error?:string};
    if(!response.ok)throw new Error(data.error??'Comparison request failed');
-   if(!data.comparison||!Array.isArray(data.releases)||data.releases.length!==2||!data.guide)throw new Error('Unexpected server response');
-   if(!data.executed||!sameParams(frozen,data.executed))throw new Error('Server response did not match the submitted comparison');
-   if(data.evidence?.mode!==(frozen.withhold?'withheld':'available')||data.evidence?.retained!==false||typeof data.comparisonId!=='string'||!data.comparisonId.trim()||data.provenance?.mode!=='stateless-judge')throw new Error('Server response is missing verified comparison scope. Please retry or reload.');
-   if(data.releases[0].build!==frozen.baseline||data.releases[1].build!==frozen.candidate)throw new Error('Server returned the wrong releases');
+   await validateJudgeResponse(data,exchange,context);
    if(request.current.id!==id||controller.signal.aborted||!sameParams(paramsRef.current,frozen))return;
-   setResult({data,input:frozen});setResultCurrent(true);setMessage('Comparison complete: '+data.comparison.finding+'.');
+   setResult({data,input:frozen,exchange,context});setResultCurrent(true);setMessage('Comparison complete: '+data.comparison.finding+'.');
    requestAnimationFrame(()=>{if(request.current.id!==id)return;const heading=document.getElementById('comparison-result');heading?.focus({preventScroll:true});heading?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})});
-  }catch(e){if(request.current.id===id){setFailed(true);setMessage(controller.signal.aborted?'Comparison cancelled or timed out. Try again.':e instanceof Error?e.message:'Comparison unavailable. Please retry.')}}finally{clearTimeout(timeout);if(request.current.id===id)setBusy(false)}
+  }catch(e){if(request.current.id===id){setResult(null);setEffect(null);setFailed(true);setMessage(controller.signal.aborted?'Comparison cancelled or timed out. Try again.':e instanceof Error?e.message:'Comparison unavailable. Please retry.')}}finally{clearTimeout(timeout);if(request.current.id===id)setBusy(false)}
+ }
+ async function exportCurrent(){
+  if(!result||!resultCurrent||busy||!sameParams(paramsRef.current,result.input)||request.current.id!==result.exchange.generation)return;
+  try{
+   await validateJudgeResponse(result.data,result.exchange,result.context);
+   if(request.current.id===result.exchange.generation)saveReport(result.data);
+  }catch(error){
+   if(request.current.id!==result.exchange.generation)return;
+   setResult(null);setResultCurrent(false);setEffect(null);setFailed(true);
+   setMessage(error instanceof Error?error.message:'Export could not be verified. Run the comparison again.');
+  }
  }
  const stale=!!result&&(!resultCurrent||!sameParams(params,result.input));
  return <>
- <a href="#workbench" className="skip-link">Skip to live comparison</a>
+ <a href="#workbench" className="skip-link" onClick={event=>{event.preventDefault();explore()}}>Skip to live comparison</a>
  <Landing onRun={()=>void run(defaults)} onExplore={explore} busy={busy}/>
  <main className="judge-main">
- <section id="workbench" className="section-block comparison-block" aria-labelledby="workbench-heading"><header className="section-heading"><div><div className="overline">01 / Live judge workbench</div><h2 id="workbench-heading">Look past the success screen.</h2></div><p>Run the same logical request twice under a controlled retry schedule. Both releases execute server-side; the ledger decides the verdict.</p></header>
+ <section id="workbench" className="section-block comparison-block" aria-labelledby="workbench-heading"><header className="section-heading"><div><div className="overline">01 / Live judge workbench</div><h2 id="workbench-heading" tabIndex={-1}>Look past the success screen.</h2></div><p>Run the same logical request twice under a controlled retry schedule. Both releases execute server-side; the ledger decides the verdict.</p></header>
  <div className="workbench-shell"><div className="workbench-top"><span className="live-indicator"><span aria-hidden="true"/> Live comparison</span><span>Stateless · synthetic Workshop</span></div>
  <FixtureFlow params={params}/>
  <form className="control-panel" onSubmit={e=>{e.preventDefault();void run()}}><div className="control-grid"><label><span>Reference release</span><select aria-label="Reference release" value={params.baseline} onChange={e=>change('baseline',e.target.value as Build)}>{Object.entries(builds).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label><span>Candidate release</span><select aria-label="Candidate release" value={params.candidate} onChange={e=>change('candidate',e.target.value as Build)}>{Object.entries(builds).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label className="schedule-field"><span>Failure schedule</span><select aria-label="Failure schedule" value={params.schedule} onChange={e=>change('schedule',e.target.value as Schedule)}>{Object.entries(schedules).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
+ <div className="control-grid"><label><span>Reviewed scope</span><select aria-label="Reviewed scope" value={params.effects.join(',')} onChange={e=>change('effects',judgeEffects.filter(effect=>e.target.value.split(',').includes(effect)))}><option value="booking,job">Booking and confirmation job</option><option value="booking">Booking only</option><option value="job">Confirmation job only</option></select></label><label><span>Repetitions</span><select aria-label="Repetitions" value={params.repeats} onChange={e=>change('repeats',Number(e.target.value))}>{[1,2,3].map(number=><option key={number}>{number}</option>)}</select></label></div>
  <div className="control-actions"><label className="switch-label"><input type="checkbox" role="switch" checked={params.withhold} onChange={e=>change('withhold',e.target.checked)}/><span className="switch-track" aria-hidden="true"><span/></span><span><strong>Withhold trusted readback</strong><small>Demonstrate principled abstention</small></span></label><button className="run-button" type="submit" disabled={busy}>{busy?<><span className="spinner" aria-hidden="true"/> Running…</>:<>Run comparison <Arrow/></>}</button></div></form>
- <div className="presets"><span>Quick experiments</span><button type="button" disabled={busy} onClick={()=>void run({...defaults})}>Seeded divergence</button><button type="button" disabled={busy} onClick={()=>void run({...defaults,candidate:'A'})}>Same-release control</button><button type="button" disabled={busy} onClick={()=>void run({...defaults,withhold:true})}>No trusted evidence</button></div>
+ <div className="presets"><span>Quick experiments</span><button type="button" disabled={busy} onClick={()=>void run({...defaults})}>Seeded divergence</button><button type="button" disabled={busy} onClick={()=>void run({...defaults,candidate:'A'})}>Same-release control</button><button type="button" disabled={busy} onClick={()=>void run({...defaults,withhold:true})}>No trusted evidence</button><button type="button" disabled={busy} onClick={()=>void run({...defaults,baseline:'B',candidate:'A'})}>Possible fix</button></div>
  <p role="status" aria-live="polite" className={'status-line '+(failed?'error-message':'')}><span className={'status-mark '+(busy?'working':'')}/>{message}</p>
- <div ref={resultRef} aria-busy={busy}>{result?<Outcome key={result.data.comparisonId??JSON.stringify(result.input)} data={result.data} executed={result.input} stale={stale||busy} openEffect={setEffect}/>:<div className="empty-state"><Icon name="target" className="empty-orbit"/><div><strong>No comparison executed yet.</strong><p>The result will appear here with exact observed effects and attached evidence.</p></div></div>}</div>
+ <div ref={resultRef} aria-busy={busy}>{result?<Outcome key={result.data.comparisonId??JSON.stringify(result.input)} data={result.data} executed={result.input} stale={stale||busy} openEffect={setEffect} exportResult={()=>void exportCurrent()}/>:<div className="empty-state"><Icon name="target" className="empty-orbit"/><div><strong>No comparison executed yet.</strong><p>The result will appear here with exact observed effects and attached evidence.</p></div></div>}</div>
  </div></section>
  <section className="section-block abstain-block" id="abstention"><div className="overline">02 / The principle</div><div><h2>Know when<br/> not to conclude.</h2><div><p>The evidence boundary is part of the result. Without trusted ledger readback, the system should not infer durable state from a successful HTTP response.</p><button type="button" className="secondary-button" disabled={busy} onClick={()=>void run({...defaults,withhold:true})}>Run withheld-evidence experiment <Arrow/></button></div></div></section>
+ <Suspense fallback={<p role="status">Loading recorded library evidence…</p>}><LibraryReplayPanel/></Suspense>
  <CookedGallery recorded={recorded} error={recordedError}/>
  <Architecture/>
- </main><footer className="judge-footer"><div><a href="/" className="footer-brand"><img src="/mark.svg" alt="" width={28} height={28}/> After the Click</a><span>Evidence before advice.</span></div><div><span>{provenance?.version??'Release judge demo'} · {provenance?.sourceRevision?shortId(provenance.sourceRevision):'Source in repository'}</span><a href={repo}>GitHub <Arrow/></a></div></footer>
- {effect&&result&&<EvidenceDrawer effect={effect} data={result.data} onClose={()=>setEffect(null)}/>}
+ </main><footer className="judge-footer"><div><a href="/" className="footer-brand"><img src="/mark.svg" alt="" width={28} height={28}/> After the Click</a><span>Evidence before advice.</span></div><div><span>{provenance?.version??'Release judge demo'} · {provenance?.sourceRevision?shortId(provenance.sourceRevision):'Deployment source unavailable'}</span><a href={repo}>GitHub <Arrow/></a></div></footer>
+ {effect&&result&&!stale&&<EvidenceDrawer effect={effect} data={result.data} onClose={()=>setEffect(null)}/>}
  </>
 }

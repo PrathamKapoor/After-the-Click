@@ -1,4 +1,4 @@
-import { InputError } from './contracts.ts';
+import { InputError } from './input-error.ts';
 
 export type Predicate = { kind:'eq'|'lte'|'gte'; value:number } | { kind:'exists'|'absent' } |
   { kind:'unique'; businessIdentifier:string } |
