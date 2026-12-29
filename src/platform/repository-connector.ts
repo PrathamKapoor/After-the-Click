@@ -13,6 +13,7 @@
 //   - Executable-looking and binary files are recorded but their content is
 //     not included in the discovery snapshot unless it is source text.
 import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { snapshotIdentity, discoverFromSource, type SourceFile, type DiscoveryResult } from './source-discovery.ts';
 
 export interface RepositoryRef {
@@ -44,7 +45,7 @@ export interface RepositorySnapshot {
   sourceFiles: SourceFile[];
   discovery: DiscoveryResult;
   dependencyIdentity: DependencyIdentity | undefined;
-  skipped: { binary: number; oversized: number; nonSource: number };
+  skipped: { binary: number; oversized: number; nonSource: number; links: number };
 }
 
 export interface DependencyIdentity {
@@ -150,23 +151,28 @@ export class RepositoryConnector {
     const refName = await this.resolveDefaultBranch(ref);
     const commitSha = await this.resolveCommit(ref, refName);
     const archiveUrl = `https://api.github.com/repos/${ref.owner}/${ref.repository}/tarball/${encodeURIComponent(refName)}`;
-    const response = await this.fetchImpl(archiveUrl, { headers: this.authHeaders(), redirect: 'follow' });
+    const response = await this.fetchImpl(archiveUrl, { headers: { ...this.authHeaders(), accept: 'application/vnd.github+json' }, redirect: 'follow' });
     if (response.status === 404) throw new Error('Repository archive not found.');
     if (response.status === 401 || response.status === 403) throw new Error('Archive access denied; a scoped read-only token is required for private repositories.');
     if (!response.ok) throw new Error('Archive request failed: ' + response.status);
-    const archive = Buffer.from(await response.arrayBuffer());
-    if (archive.byteLength > this.limits.maxArchiveBytes) throw new Error('Repository archive exceeds the configured size budget.');
+    const raw = Buffer.from(await response.arrayBuffer());
+    if (raw.byteLength > this.limits.maxArchiveBytes) throw new Error('Repository archive exceeds the configured size budget.');
+    // GitHub tarballs are gzip-compressed; detect the magic and expand.
+    const archive = raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw;
     const entries = parseTar(archive);
     // GitHub tarballs share one top-level directory; strip it after safety checks.
     const files: SourceFile[] = [];
     const dependencyFiles: { name: string; content: string }[] = [];
-    let skippedBinary = 0, skippedOversized = 0, skippedNonSource = 0, totalBytes = 0;
+    let skippedBinary = 0, skippedOversized = 0, skippedNonSource = 0, skippedLinks = 0, totalBytes = 0;
     const stripRoot = entries.length > 0 ? (entries[0].path.split('/')[0] + '/') : '';
     for (const entry of entries) {
       if (entry.type !== '0' && entry.type !== '\0') {
-        // Symlinks, hardlinks, directories and special nodes are never followed.
+        // Directory entries (type 5) are implicit in paths. Link and special
+        // entries are NEVER followed or extracted — they are counted and
+        // skipped, and their targets are not read.
         if (entry.type === '5') continue;
-        throw new Error('Repository archive contains link or special entries; refusing to process.');
+        skippedLinks += 1;
+        continue;
       }
       const relative = safeEntryPath(entry.path, this.limits);
       if (!relative) continue;
@@ -201,7 +207,7 @@ export class RepositoryConnector {
       sourceFiles: files,
       discovery,
       dependencyIdentity,
-      skipped: { binary: skippedBinary, oversized: skippedOversized, nonSource: skippedNonSource }
+      skipped: { binary: skippedBinary, oversized: skippedOversized, nonSource: skippedNonSource, links: skippedLinks }
     };
   }
 }

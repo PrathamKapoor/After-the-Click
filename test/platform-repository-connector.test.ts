@@ -112,10 +112,14 @@ test('archive traversal, symlink entries and oversized files are refused or skip
   assert.equal(snapshot.identity.fileCount, 0, 'traversal entry is never extracted');
 
   const symlinked = tarOf([
-    { name: 'cooked-main/src/link', content: Buffer.from('/etc/passwd'), type: '2' }
+    { name: 'cooked-main/src/link', content: Buffer.from('/etc/passwd'), type: '2' },
+    { name: 'cooked-main/src/server.js', content: "app.get('/after-link', h);" }
   ]);
   const strictConnector = stubConnector({ archive: symlinked, callLog: [] });
-  await assert.rejects(() => strictConnector.snapshot(ref), /link or special entries/, 'symlink entries abort the snapshot');
+  const linkSnapshot = await strictConnector.snapshot(ref);
+  assert.equal(linkSnapshot.skipped.links, 1, 'symlink entries are skipped, never followed');
+  assert.equal(linkSnapshot.identity.fileCount, 1, 'regular files still processed');
+  assert.ok(!JSON.stringify(linkSnapshot).includes('/etc/passwd'), 'link targets are never read');
 
   const oversized = tarOf([{ name: 'cooked-main/src/big.js', content: 'x'.repeat(DEFAULT_CONNECTOR_LIMITS.maxFileBytes + 1) }]);
   const tolerantConnector = stubConnector({ archive: oversized, callLog: [] });
