@@ -12,6 +12,7 @@
 // blocks source-embedded prompt injection from re-entering the platform.
 
 import { createHash } from 'node:crypto';
+import { discoverWithAst, type RouterMount } from './ast-discovery.ts';
 
 export interface SourceFile {
   path: string;
@@ -356,6 +357,15 @@ export function discoverFromSource(files: SourceFile[]): DiscoveryResult {
   if (files.length > MAX_FILES) throw new Error('Source snapshot exceeds ' + MAX_FILES + ' files');
   const candidates: Candidate[] = [];
   const engines = new Set<string>();
+  // Phase A: collect router mounts across the whole snapshot (they may live
+  // in different files than the route definitions they prefix).
+  const mounts: RouterMount[] = [];
+  for (const file of files) {
+    if (!file.path.endsWith('.py') && /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(file.path)) {
+      try { discoverWithAst(file, [], mounts); } catch { /* phase B falls back */ }
+    }
+  }
+  // Phase B: discovery with mount knowledge available.
   for (const file of files) {
     const bytes = Buffer.byteLength(file.content, 'utf8');
     if (bytes > MAX_FILE_BYTES) throw new Error('File ' + file.path + ' exceeds the ' + MAX_FILE_BYTES + ' byte import limit');
@@ -364,8 +374,19 @@ export function discoverFromSource(files: SourceFile[]): DiscoveryResult {
       detectPythonCalls(tokens, file.path, candidates);
       if (candidates.some(candidate => candidate.file === file.path)) engines.add('python');
     } else if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(file.path)) {
-      const tokens = tokenizeJs(file.content);
-      detectJsCalls(tokens, file.path, candidates);
+      // AST-first for the TypeScript family; the token scanner stays as a
+      // fallback for files the parser cannot accept and for other languages.
+      let astSucceeded = false;
+      try {
+        discoverWithAst(file, candidates, mounts);
+        astSucceeded = true;
+      } catch { /* fall through to the scanner */ }
+      if (astSucceeded) {
+        engines.add('typescript-ast');
+      } else {
+        const tokens = tokenizeJs(file.content);
+        detectJsCalls(tokens, file.path, candidates);
+      }
       if (candidates.some(candidate => candidate.file === file.path)) engines.add('javascript-typescript');
     }
     if (candidates.length > MAX_CANDIDATES) break;

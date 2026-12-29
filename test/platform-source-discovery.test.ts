@@ -74,7 +74,7 @@ test('express routes, durable effects and queue operations are discovered as sta
   // The string contents must not surface as candidates.
   const fake = result.candidates.filter(candidate => candidate.path?.includes('fake-from-string'));
   assert.deepEqual(fake, [], 'string contents never become route facts');
-  assert.deepEqual(result.engines, ['express', 'javascript-typescript', 'prisma', 'queue', 'sql']);
+  assert.deepEqual(result.engines, ['express', 'javascript-typescript', 'prisma', 'queue', 'sql', 'typescript-ast']);
 });
 
 test('Next.js route handler exports and client fetches are discovered', () => {
