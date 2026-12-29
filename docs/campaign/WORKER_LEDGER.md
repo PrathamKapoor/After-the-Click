@@ -12,3 +12,6 @@
 | 2026-12-29 (final campaign) | Orchestrator | Build 24 correctness closure: 5 defects reproduced and fixed, atc-eval-5, atomic advancement, free polling (f736b76) | Done |
 | 2026-12-29 (final campaign) | Orchestrator | Build 25: real Cooked runtime investigation - 2 durable orders observed, retry-safety contradicted (11e1773) | Done |
 | 2026-12-29 (final campaign) | Orchestrator | Fresh-clone verification at 11e1773: 260 pass / 0 fail / 7 skipped | Done |
+| 2026-12-29 (integration/release) | Orchestrator | Build 29: Cooked attribution corrected - contamination reproduced, contract fixed, unmodified app supported, seeded mutant contradicted (549f4ad) | Done |
+| 2026-12-29 (integration/release) | Orchestrator | Builds 30+32: guidance registry + comparison workbench (API+UI), POSTGRES_URL precedence (1242596) | Done |
+| 2026-12-29 (integration/release) | Orchestrator | Verification: 270 tests (263 pass/0 fail/7 skip), browser 31 pass, smoke 7/7 | Done |
