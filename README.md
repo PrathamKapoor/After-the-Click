@@ -1,116 +1,272 @@
 <div align="center">
-  <img src="public/mark.svg" width="72" alt="After the Click mark" />
+  <img src="public/mark.svg" width="76" alt="After the Click logo" />
   <h1>After the Click</h1>
-  <p><strong>Same success. Different consequences.</strong></p>
-  <p>Verify what a retry actually did. Compare two releases against the promises made to users, using independently observed durable records.</p>
+  <p><strong>Know what happened before you tell a user to try again.</strong></p>
+  <p>A developer platform for investigating retries, verifying durable outcomes, and catching changes in user-facing guidance across software releases.</p>
 
-  [Open the public judge demo](https://aftertheclick.vercel.app/) · [Run locally](#run-locally) · [Evidence](#what-the-evidence-supports) · [Architecture](docs/ARCHITECTURE.md) · [Verification](docs/VERIFICATION.md)
+  <a href="https://aftertheclick.vercel.app/"><strong>Try the live demo</strong></a> ·
+  <a href="https://github.com/PrathamKapoor/After-the-Click/tree/product/next"><strong>Developer platform</strong></a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#architecture">Architecture</a>
+
+  <br />
+
+  <img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=node.js&logoColor=white" />
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white" />
+  <img alt="React" src="https://img.shields.io/badge/React-19-20232a?style=flat-square&logo=react" />
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-readback-003B57?style=flat-square&logo=sqlite" />
+  <a href="https://github.com/PrathamKapoor/After-the-Click/releases/tag/v1.0.0"><img alt="Stable release" src="https://img.shields.io/badge/Release-v1.0.0-43b995?style=flat-square" /></a>
+
+  <br /><br />
+
+  <a href="https://aftertheclick.vercel.app/"><img src="docs/media/judge-hero.webp" width="100%" alt="After the Click landing page with the live comparison entry" /></a>
+
+  <p><a href="#the-problem">The problem</a> · <a href="#product-tour">Product tour</a> · <a href="#core-capabilities">Capabilities</a> · <a href="#real-application-validation">Validation</a> · <a href="#technology-stack">Stack</a></p>
 </div>
 
-![Branch-local judge preview: animated orbital landing, captured with reduced motion at desktop size](docs/media/judge-hero.webp)
+---
 
-<sub>Local capture of the judge workbench. Check the public version at <a href="https://aftertheclick.vercel.app/api/version">/api/version</a>.</sub>
+## The problem
 
-## The screen is not the state
+A student is trying to reserve the last seat in a workshop. They click **Register**, the request times out, and the page asks them to try again.
 
-Both Workshop releases can report `Request processed` after a timeout and retry. Both retain one booking. The reference creates one confirmation job; the deliberately defective candidate can create two. The discrepancy refutes the reviewed promise of **at most one confirmation job**, without implying that either job delivered email.
+Did the first request fail? Or did the database save the booking and only the response get lost?
 
-![Evidence chapter in the new judge preview](docs/media/judge-chapter.webp)
+A retry could create a duplicate order, charge, booking or notification. Software updates can change the outcome without changing the screen. The application might report success in both releases, even when their effects differ.
 
-![Actual A→B comparison in the local judge workbench, with one extra confirmation job](docs/media/rc3-workbench.webp)
+After the Click lets developers reproduce that interaction, inspect what was actually persisted, and check the precise behaviour they promised their users.
 
-<details><summary>Mobile preview and original local engineer workspace</summary>
+## See the difference
 
-<img src="docs/media/judge-mobile.webp" width="320" alt="Responsive judge landing page" />
+In the controlled Workshop example, both releases report `Request processed` after a timeout and retry.
 
-![Original local engineer workbench showing the interactive Workshop demo and a recorded Cooked example](docs/media/workshop-demo.png)
+| Observed outcome | Reference A | Candidate B |
+| --- | :---: | :---: |
+| Visible response | Request processed | Request processed |
+| Bookings saved | 1 | 1 |
+| Confirmation jobs queued | 1 | **2** |
+| Email delivery | Unknown | Unknown |
 
-</details>
+The booking is still correct. The extra queued job contradicts the reviewed rule **“at most one confirmation job.”** The interface alone would not expose the difference, and a queued job does not establish email delivery.
 
-After the Click combines a reviewed user-facing promise, controlled release replay, independent persisted-state readback, clause-level findings and an explicit unresolved state. It complements test and observability tooling; [Playwright](https://playwright.dev/docs/api-testing) can already assert backend state, [Pact](https://docs.pact.io/) can test contracts, and [OpenTelemetry](https://opentelemetry.io/docs/concepts/signals/traces/) records spans and relationships. The contribution here is the scoped investigation workflow and visible evidence boundary, not a claim that existing tools cannot test durable effects.
+<p align="center">
+  <img src="docs/media/rc3-workbench.webp" width="100%" alt="Actual workshop release comparison showing one extra confirmation job and the exact contradicted rule" />
+</p>
 
-## One comparison, three honest answers
+[Run the live comparison](https://aftertheclick.vercel.app/) · [See the stable release](https://github.com/PrathamKapoor/After-the-Click/tree/alt)
 
-| Experiment | Observable outcome | Interpretation |
-| --- | --- | --- |
-| Same reference and candidate release | One booking and one job on each side in the tested case | No alert, bounded by the tested scope |
-| A→B after a saved response is lost | One booking on each side; one vs two queued jobs | Regression against the reviewed job-count clause |
-| Withhold trusted terminal evidence | HTTP response and retries remain observable | Unresolved comparison; insufficient evidence to decide |
+The releases in this example are deliberately seeded synthetic variants. The live public demonstration executes isolated Workshop comparisons on fresh disposable storage. Remove trusted readback to see the result become unresolved.
 
-The A, B and C releases are synthetic seeded Workshop variants. This is a controlled execution, not a discovered production incident or a claim of universal correctness. Use the failure schedule control to explore different fault boundaries. The source, configuration, executed choices and observation state matter; a comparison cannot be relabelled after its input changes.
+---
 
-## Choose the right workspace
+## Product tour
 
-| Workspace | Live synthetic execution | Persistence | External Cooked |
-| --- | --- | --- | --- |
-| [Public judge demo](https://aftertheclick.vercel.app/) | Workshop comparisons over an isolated, disposable ledger | No persistent operator workspace | Clearly labelled recording only |
-| Branch-local judge preview | Reproducible stateless wrapper and product UI | No persistent operator workspace | Clearly labelled recording only |
-| Full local engineer workspace | Workshop and equipment scenarios, review history, source and investigation workflows | Local SQLite, subject to evidence integrity and retention | Optional authorised pinned installation with fresh experiments |
+### 1. Explore the investigation
 
-The public alias may point to an earlier deployed candidate. Verify the exact deployment's version and source identity instead of assuming that a branch update changes production. The branch-local judge wrapper is kept distinct from the full operator application's storage and account namespace.
+The comparison shows the released behaviour, the candidate's behaviour, the reviewed rule, and the records behind the result.
 
-## Beyond the fixture
+<img src="docs/media/judge-chapter.webp" width="100%" alt="The After the Click product walkthrough with the evidence comparison" />
 
-The recorded **Cooked pickup** case comes from an isolated installation at exact source revision `9016008fe72f8beda0ceb06d33056025e92b8fb4`. The authentic route returned HTTP 503 before persistence; the independent read-only inspection found no ticket or receipt. Retrying the identical request produced one ticket, one receipt and one held credit. A separate deliberately seeded lost-success scenario produced two tickets in the mutated version. It is **recorded** in the hosted judge view and can be **reproduced locally** only with the authorised pinned checkout and dependencies. No live production payments or notifications are claimed.
+### 2. Connect an application
 
-[Cooked setup, provenance and evidence](docs/COOKED.md)
+On the feature-frozen developer candidate, import a public GitHub repository or source snapshot, inspect discovered interactions, review behavioural rules and confirm the relevant effects.
 
-The recorded library example uses a separate loopback reservation route and a read-only SQLite query. On the judge page, choose a schedule or scope, set the pickup notice maximum, then run the recorded investigation with a read budget. This is an internal transfer fixture. [Library capture and reproducible study](docs/BUILD-10-STUDY.md)
+<img src="https://raw.githubusercontent.com/PrathamKapoor/After-the-Click/8f2206da0ef3ab20f380b5b4b66d09a261a33081/docs/campaign/evidence/screenshots/journey-05-workspace.png" width="100%" alt="Build 33 developer workspace browser capture" />
 
-Use the [local CLI and receipt guide](docs/PORTABLE-CLI.md) to validate a reviewed input, compare evidence in CI, and verify an offline receipt against a separately trusted digest or signature. [Release checks and rollback](docs/JUDGE-DEPLOYMENT.md)
+### 3. Run an investigation
 
-## Run locally
+Approve an execution binding for the exact revision. The engine plans a bounded experiment, queues a local runner job, collects scoped evidence and evaluates the reviewed obligation.
 
-Use Node **24.21.0** and npm **11.19.0**. Install root dependencies from a fresh checkout, then build and launch either workspace.
+<img src="https://raw.githubusercontent.com/PrathamKapoor/After-the-Click/8f2206da0ef3ab20f380b5b4b66d09a261a33081/docs/campaign/evidence/screenshots/journey-09-investigation.png" width="100%" alt="Build 33 investigation workflow browser capture" />
 
-### Full local engineer workspace
+### 4. Use it on a smaller screen
 
-PowerShell:
+<p align="center">
+  <img src="docs/media/judge-mobile.webp" width="300" alt="Responsive public landing page" />
+  &nbsp;
+  <img src="https://raw.githubusercontent.com/PrathamKapoor/After-the-Click/8f2206da0ef3ab20f380b5b4b66d09a261a33081/docs/campaign/evidence/screenshots/journey-10-mobile.png" width="300" alt="Build 33 mobile workspace browser capture" />
+</p>
 
-```powershell
-npm.cmd ci --ignore-scripts --no-audit --no-fund
-$env:PORT = '4275'
-$env:DEMO_DIR = Join-Path $PWD '.local/publication-check'
-npm.cmd start
+Screenshots are actual local browser captures from the corresponding release and candidate, rather than mockups or claims about current hosted authentication.
+
+## Core capabilities
+
+| Capability | What it does |
+| --- | --- |
+| **Source intelligence** | Identifies routes, UI wording, handlers and potential writes using source analysis. Binds imports to revision identity. |
+| **Guidance registry** | Keeps actual user-facing messages alongside reviewed rules, source locations, verification status and staleness. |
+| **Reviewed obligations** | Expresses retry behaviour as typed predicates, including at-most-once, exactly-once, duplicate resources and jobs, and durable-state consistency. |
+| **Autonomous investigations** | Plans authorised experiments, queues execution, tracks progress and stops when evidence is sufficient, unavailable or the budget is exhausted. |
+| **Local runner** | Executes approved manifests with scoped credentials, leases, timeouts and cancellation. |
+| **Evidence collection** | Associates HTTP observations and independently read persisted records with the exact revision, operation, identity and execution scope. |
+| **Release comparisons** | Identifies newly contradicted promises, existing problems, possible fixes and unresolved results. Incompatible comparisons are flagged explicitly. |
+| **Reports and CI** | Exports reviewable JSON and Markdown reports. The portable verification CLI supports machine-readable release checks and receipts. |
+
+The extended capabilities above are implemented in the [Build 33 candidate](https://github.com/PrathamKapoor/After-the-Click/tree/product/next). The anonymous public demonstration is intentionally smaller.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A["Application source"] --> B["Source discovery"]
+    B --> C["Reviewed obligation"]
+    C --> D["Investigation engine"]
+    D --> E["Approved local runner"]
+    E --> F["Target application"]
+    F --> G["Evidence collectors"]
+    G --> H["Scoped evaluator"]
+    C --> H
+    H --> I["Verdict and findings"]
+    I --> J["Registry / release comparison"]
+    I --> K["JSON + Markdown report"]
 ```
 
-Bash:
+A developer reviews a rule, approves how it may be tested and selects the application revision. The deterministic investigation engine advances through authorised steps. It gathers evidence through the collector contract and checks the reviewed rule without relying on an LLM to decide correctness.
+
+| Evidence for an at-most-once booking rule | Verdict |
+| --- | --- |
+| A complete, correctly scoped read finds one booking | Supported in the tested scenario |
+| Two distinct attributed bookings are independently observed | Contradicted |
+| The request returned success, but durable readback is missing | Unresolved |
+
+A complete zero-record observation and an incomplete observation are not interchangeable. Evidence from another customer, operation or execution cannot decide this rule. Withdrawn evidence supersedes dependent findings.
+
+[Architecture and evidence boundaries](docs/ARCHITECTURE.md) · [Portable CLI](docs/PORTABLE-CLI.md)
+
+## Real application validation
+
+### Cooked — campus food ordering
+
+[Cooked](https://github.com/PrathamKapoor/Cooked) is a separate Swiggy-style food ordering application developed for campus dining. The extended candidate was used to investigate its actual pickup route in an isolated installation, reading its SQLite state independently.
+
+| Controlled experiment | Attributed persisted orders | Result |
+| --- | :---: | --- |
+| Unmodified application, initial request and retry under one device identity | **1** | Supported; both responses returned the same ticket |
+| Deliberately modified copy with deduplication bypassed | **2** | Contradicted |
+| Unrelated pre-existing orders | Excluded | Contamination does not create a false duplicate |
+
+An earlier experiment counted another customer's record in the global store. The corrected collector uses the investigated owner identity and a pre/post baseline. The original result is preserved and explicitly superseded in the [correction report](https://github.com/PrathamKapoor/After-the-Click/blob/product/next/docs/campaign/COOKED_EVIDENCE_CORRECTION.md).
+
+The public Cooked panel is a **recorded** demonstration, not a live call to another service. The latest generic product workflow has not repeated every fault-injection schedule; see the [acceptance report](https://github.com/PrathamKapoor/After-the-Click/blob/product/next/FINAL_ACCEPTANCE.md) for scope.
+
+### Where else can this help?
+
+- **Payments and refunds:** verify whether repeated requests create a second transaction record.
+- **Appointments and travel:** determine whether a failed response consumed a reservation.
+- **E-commerce:** check duplicate orders, receipts, notifications and background jobs.
+- **University systems:** verify registrations, submissions and seat allocation after a retry.
+
+These are potential integration domains, not claims of completed deployments in those industries.
+
+---
+
+## Technology stack
+
+| Layer | Technology |
+| --- | --- |
+| Web interface | React 19, TypeScript, Vite |
+| Local server and API | Node.js 24, TypeScript |
+| Source intelligence | TypeScript compiler AST, token scanning for supported fallback languages |
+| Evidence and workspace storage | Node SQLite, Kysely, PostgreSQL / Neon |
+| Authentication | Better Auth, Google OAuth configuration |
+| Verification | Node test runner, Playwright, GitHub Actions |
+| Hosting | Vercel; separate public demonstration and extended platform |
+
+## Quickstart
+
+Use Node.js **24.x**. The reference verification environment used Node 24.21.0.
+
+### Run the public demo locally
 
 ```bash
-npm ci --ignore-scripts --no-audit --no-fund
-PORT=4275 DEMO_DIR="$PWD/.local/publication-check" npm start
-```
-
-Open <http://127.0.0.1:4275/>. The app initializes an empty data directory. Stop the server and choose another empty directory for a fresh ledger. Retain the whole existing data directory for a restart test. Never expose the synthetic local account selection as production authentication.
-
-### Stateless judge preview
-
-```bash
+git clone --branch alt https://github.com/PrathamKapoor/After-the-Click.git
+cd After-the-Click
 npm ci --ignore-scripts --no-audit --no-fund
 npm --prefix judge-web ci --ignore-scripts --no-audit --no-fund
-npm --prefix judge-web run build
-node scripts/serve-judge.mjs
+npm run build:judge
+npm run dev:judge
 ```
 
-Open the loopback address printed by the server. This preview runs the same stateless wrapper contract as the branch's deployment configuration; the Workshop executes server-side. It does not require a Cooked installation or real customer data. Deployment is separate; never replace a verified public alias without checking the build and production smoke tests.
+Open the loopback URL printed by the server (normally `http://127.0.0.1:4174`). Compare releases, inspect the records and withdraw trusted evidence.
 
-## Verify
+### Run the extended investigation workflow
 
-From the repository root:
+Start from the [feature-frozen developer branch](https://github.com/PrathamKapoor/After-the-Click/tree/product/next):
+
+```bash
+git clone --branch product/next https://github.com/PrathamKapoor/After-the-Click.git atc-next
+cd atc-next
+npm ci --ignore-scripts --no-audit --no-fund
+node scripts/demo-investigation.mjs
+```
+
+The driver creates an isolated local workspace and executes a real controlled retry probe through an approved binding and local runner. No hosted OAuth credentials are necessary for this driver.
+
+For the browser workspace:
+
+```bash
+npm --prefix judge-web ci --ignore-scripts --no-audit --no-fund
+npm run build:judge
+ATC_LOCAL_DEMO=1 npm run dev:judge
+```
+
+On Windows PowerShell, set `$env:ATC_LOCAL_DEMO = '1'` before starting the preview. This is a loopback-only development session using an isolated in-memory database. It must never be exposed as hosted authentication.
+
+For the original local engineer workbench, see [the local server architecture](docs/ARCHITECTURE.md) and run `npm start` with a dedicated `DEMO_DIR`.
+
+## Verify from source
+
+From the checked-out branch:
 
 ```bash
 npm run typecheck
 npm run lint
 npm run build
-node --test --test-concurrency=2 test/*.test.ts test/*.test.mjs
+npm test
 npx --no-install playwright install chromium
-node scripts/verify-browser.mjs --timeout=120000 --workers=1 --trace=off --reporter=line
+npm run browser
 ```
 
-See [verification scope](docs/VERIFICATION.md) for browser, local judge, sealed/retained evidence, live Cooked opt-ins and release provenance. The deliberately seeded cases are not representative samples of arbitrary production failures. Report exact test counts, revision, environment and skipped checks; keep historical audit metrics separate from the current revision's reruns.
+See the [verification guide](docs/VERIFICATION.md) for opt-in tests and live Cooked setup. The [final acceptance report](https://github.com/PrathamKapoor/After-the-Click/blob/product/next/FINAL_ACCEPTANCE.md) records the candidate's test scope and historical results.
 
-## What the evidence supports
+## Project status
 
-An HTTP success establishes a response, not a durable effect. A reviewed obligation binds the claim to trace/readback records, scope and release. A finding applies only to its tested scenario and observed evidence. Incomplete collection or unavailable authorised readback is unresolved. The local store must distinguish a historical result from one whose raw evidence is still verifiable. The stateless public wrapper reports execution-time evidence and does not imply that a durable server-side archive remains available.
+| Area | Current state |
+| --- | --- |
+| Public interactive workshop demo | [Available](https://aftertheclick.vercel.app/) |
+| Stable release | [v1.0.0](https://github.com/PrathamKapoor/After-the-Click/releases/tag/v1.0.0) |
+| Extended developer platform | [Build 33 feature-frozen candidate](https://github.com/PrathamKapoor/After-the-Click/tree/product/next) |
+| Hosted developer workspace and sign-in | [Separate extended site](https://aftertheclick-next.vercel.app/); deployment revision, OAuth and live Neon acceptance remain separate gates |
+| External application support | Cooked retry experiment verified in isolation; additional fault schedules and independent integrations remain open |
+| Runner isolation | Local consent, environment allowlist and process limits; full container isolation remains future work |
 
-Version **1.0.0-rc.2** · [Third-party asset notices](docs/NOTICES.md) · [Design references](docs/design-reference.md)
+After the Click complements existing testing, tracing and contract tools. Its focus is linking a reviewed user-facing rule to scoped execution evidence, showing a precise contradiction when one exists and keeping incomplete evidence unresolved. It does not establish universal software correctness or replace complete backend assertions.
+
+## Documentation
+
+| Resource | Description |
+| --- | --- |
+| [Architecture](docs/ARCHITECTURE.md) | Runtime boundaries, demo and evidence model |
+| [Verification guide](docs/VERIFICATION.md) | Reproduction and verification commands |
+| [Cooked setup](docs/COOKED.md) | Historical isolated integration and recording provenance |
+| [Portable CLI](docs/PORTABLE-CLI.md) | Reviewed inputs, comparisons and receipts |
+| [Feature inventory](https://github.com/PrathamKapoor/After-the-Click/blob/product/next/FEATURE_MATRIX.md) | Current candidate capabilities and open work |
+| [Final acceptance](https://github.com/PrathamKapoor/After-the-Click/blob/product/next/FINAL_ACCEPTANCE.md) | Build 33 engineering acceptance and exact tested revision |
+| [Known limitations](https://github.com/PrathamKapoor/After-the-Click/blob/product/next/KNOWN_LIMITATIONS.md) | Security, evidence and deployment boundaries |
+| [Deployment handoff](https://github.com/PrathamKapoor/After-the-Click/blob/product/next/DEPLOYMENT_HANDOFF.md) | Extended workspace deployment prerequisites |
+| [Third-party notices](docs/NOTICES.md) | Asset and dependency attribution |
+
+---
+
+<div align="center">
+  <img src="public/mark.svg" width="40" alt="After the Click mark" />
+  <br />
+  <strong>After the Click</strong>
+  <br />
+  Built by <a href="https://github.com/PrathamKapoor">Pratham Kapoor</a>
+  <br />
+  <a href="https://aftertheclick.vercel.app/">Try the demo</a> ·
+  <a href="https://github.com/PrathamKapoor/After-the-Click/issues">Report an issue</a>
+</div>
