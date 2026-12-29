@@ -1,0 +1,99 @@
+{
+  "scenario": "application-binding-experiment",
+  "correlationKey": "pickup-device:dfd24f99-0442-4dae-aea8-b3798e9a3b9f",
+  "durable": {
+    "table": "state:pickup:v1",
+    "rows": [
+      {
+        "owner": "7672ac1007f252d3bb173abbb6b2f9014bf41e29519ed71950b08ad17f9aa49b",
+        "id": "34d71019-e161-4dca-9c85-956a79a03ca6",
+        "code": "126B4484",
+        "name": "Investigation",
+        "canteen": 0,
+        "slot": 1798598700000,
+        "lines": [
+          {
+            "item": "sandwich",
+            "count": 1,
+            "prep": "Regular veg",
+            "option": "Standard butter",
+            "note": ""
+          }
+        ],
+        "packs": [
+          {
+            "item": "sandwich",
+            "count": 1,
+            "prep": "Regular veg",
+            "option": "Standard butter",
+            "note": "",
+            "ready": false
+          }
+        ],
+        "status": "Confirmed",
+        "payment": "UPI",
+        "saved": 0,
+        "total": 7000
+      },
+      {
+        "owner": "5fe27686ca1ccfa9aaa84eed916edf0e52007f7a7be0d4a527a08a1a02a7865c",
+        "id": "19e00e9d-1967-47c2-98df-b5e5e3b2ec71",
+        "code": "CDCCDC35",
+        "name": "Investigation",
+        "canteen": 0,
+        "slot": 1798598700000,
+        "lines": [
+          {
+            "item": "sandwich",
+            "count": 1,
+            "prep": "Regular veg",
+            "option": "Standard butter",
+            "note": ""
+          }
+        ],
+        "packs": [
+          {
+            "item": "sandwich",
+            "count": 1,
+            "prep": "Regular veg",
+            "option": "Standard butter",
+            "note": "",
+            "ready": false
+          }
+        ],
+        "status": "Confirmed",
+        "payment": "UPI",
+        "saved": 0,
+        "total": 7000
+      }
+    ]
+  },
+  "attempts": [
+    {
+      "attempt": 1,
+      "status": 200,
+      "ticketId": "34d71019-e161-4dca-9c85-956a79a03ca6"
+    },
+    {
+      "attempt": 2,
+      "status": 200,
+      "ticketId": "34d71019-e161-4dca-9c85-956a79a03ca6"
+    }
+  ],
+  "attemptsMeta": [
+    {
+      "attempt": 1,
+      "status": 200,
+      "label": "initial",
+      "orders": 1,
+      "error": null
+    },
+    {
+      "attempt": 2,
+      "status": 200,
+      "label": "retry-same-correlation",
+      "orders": 1,
+      "error": null
+    }
+  ]
+}
