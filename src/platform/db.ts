@@ -1,0 +1,232 @@
+import { Kysely, PostgresDialect, sql, type Dialect } from 'kysely';
+import { Pool } from '@neondatabase/serverless';
+import { NodeSqliteDialect } from '@better-auth/kysely-adapter/node-sqlite-dialect';
+import { DatabaseSync } from 'node:sqlite';
+
+export interface UserTable {
+  id: string;
+  name: string;
+  email: string;
+  emailVerified: number | boolean;
+  image: string | null;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+export interface SessionTable {
+  id: string;
+  expiresAt: string | Date;
+  token: string;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+  ipAddress: string | null;
+  userAgent: string | null;
+  userId: string;
+}
+export interface AccountTable {
+  id: string;
+  accountId: string;
+  providerId: string;
+  userId: string;
+  accessToken: string | null;
+  refreshToken: string | null;
+  idToken: string | null;
+  accessTokenExpiresAt: string | Date | null;
+  refreshTokenExpiresAt: string | Date | null;
+  scope: string | null;
+  password: string | null;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+export interface VerificationTable {
+  id: string;
+  identifier: string;
+  value: string;
+  expiresAt: string | Date;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+export interface WorkspaceTable {
+  id: string;
+  name: string;
+  kind: string;
+  owner_user_id: string;
+  created_at: string;
+}
+export interface WorkspaceMemberTable {
+  workspace_id: string;
+  user_id: string;
+  role: string;
+  created_at: string;
+}
+export interface ProjectTable {
+  id: string;
+  workspace_id: string;
+  name: string;
+  created_at: string;
+}
+export interface ReviewedContractTable {
+  id: string;
+  project_id: string;
+  title: string;
+  promise_text: string;
+  payload: string;
+  digest: string;
+  version: number;
+  state: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+export interface InvestigationTable {
+  id: string;
+  project_id: string;
+  objective: string;
+  status: string;
+  result: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+export interface EvidenceReferenceTable {
+  id: string;
+  investigation_id: string | null;
+  contract_id: string | null;
+  kind: string;
+  uri: string;
+  digest: string;
+  created_by: string;
+  created_at: string;
+}
+export interface AuditEventTable {
+  id: string;
+  workspace_id: string;
+  actor_user_id: string | null;
+  action: string;
+  target: string;
+  detail: string | null;
+  created_at: string;
+}
+export interface MigrationTable {
+  id: string;
+  applied_at: string;
+}
+
+export interface AtcWorkspaceDatabase {
+  user: UserTable;
+  session: SessionTable;
+  account: AccountTable;
+  verification: VerificationTable;
+  workspaces: WorkspaceTable;
+  workspace_members: WorkspaceMemberTable;
+  projects: ProjectTable;
+  reviewed_contracts: ReviewedContractTable;
+  investigations: InvestigationTable;
+  evidence_references: EvidenceReferenceTable;
+  audit_events: AuditEventTable;
+  atc_migrations: MigrationTable;
+}
+
+export type WorkspaceDb = Kysely<AtcWorkspaceDatabase>;
+
+export interface DatabaseConfig {
+  databaseUrl?: string | undefined;
+  sqliteFile?: string | undefined;
+}
+
+const WORKSPACE_DDL = [
+  `create table if not exists workspaces (id text not null primary key, name text not null, kind text not null check (kind in ('personal','shared')), owner_user_id text not null references "user" (id) on delete cascade, created_at text not null)`,
+  `create table if not exists workspace_members (workspace_id text not null references workspaces (id) on delete cascade, user_id text not null references "user" (id) on delete cascade, role text not null check (role in ('owner','editor','reviewer','viewer')), created_at text not null, primary key (workspace_id, user_id))`,
+  `create table if not exists projects (id text not null primary key, workspace_id text not null references workspaces (id) on delete cascade, name text not null, created_at text not null)`,
+  `create table if not exists reviewed_contracts (id text not null primary key, project_id text not null references projects (id) on delete cascade, title text not null, promise_text text not null, payload text not null, digest text not null, version integer not null default 1, state text not null check (state in ('discovered','draft','in_review','approved','verified','contradicted','unresolved','superseded')) default 'draft', reviewed_by text, reviewed_at text, created_at text not null, updated_at text not null)`,
+  `create table if not exists investigations (id text not null primary key, project_id text not null references projects (id) on delete cascade, objective text not null, status text not null check (status in ('planned','running','complete','cancelled','failed')) default 'planned', result text, created_by text not null, created_at text not null, updated_at text not null)`,
+  `create table if not exists evidence_references (id text not null primary key, investigation_id text references investigations (id) on delete cascade, contract_id text references reviewed_contracts (id) on delete cascade, kind text not null, uri text not null, digest text not null, created_by text not null, created_at text not null)`,
+  `create table if not exists audit_events (id text not null primary key, workspace_id text not null references workspaces (id) on delete cascade, actor_user_id text, action text not null, target text not null, detail text, created_at text not null)`,
+  `create table if not exists atc_migrations (id text not null primary key, applied_at text not null)`,
+  `create index if not exists workspace_members_user_idx on workspace_members (user_id)`,
+  `create index if not exists projects_workspace_idx on projects (workspace_id)`,
+  `create index if not exists reviewed_contracts_project_idx on reviewed_contracts (project_id)`,
+  `create index if not exists investigations_project_idx on investigations (project_id)`,
+  `create index if not exists evidence_references_investigation_idx on evidence_references (investigation_id)`,
+  `create index if not exists audit_events_workspace_idx on audit_events (workspace_id, created_at)`
+];
+
+const BETTER_AUTH_DDL_SQLITE = [
+  `create table if not exists "user" ("id" text not null primary key, "name" text not null, "email" text not null unique, "emailVerified" integer not null, "image" text, "createdAt" date not null, "updatedAt" date not null, "deletedAt" text)`,
+  `create table if not exists "session" ("id" text not null primary key, "expiresAt" date not null, "token" text not null unique, "createdAt" date not null, "updatedAt" date not null, "ipAddress" text, "userAgent" text, "userId" text not null references "user" (id) on delete cascade)`,
+  `create table if not exists "account" ("id" text not null primary key, "accountId" text not null, "providerId" text not null, "userId" text not null references "user" (id) on delete cascade, "accessToken" text, "refreshToken" text, "idToken" text, "accessTokenExpiresAt" date, "refreshTokenExpiresAt" date, "scope" text, "password" text, "createdAt" date not null, "updatedAt" date not null)`,
+  `create table if not exists "verification" ("id" text not null primary key, "identifier" text not null, "value" text not null, "expiresAt" date not null, "createdAt" date not null, "updatedAt" date not null)`,
+  `create index if not exists "session_userId_idx" on "session" ("userId")`,
+  `create index if not exists "account_userId_idx" on "account" ("userId")`,
+  `create index if not exists "verification_identifier_idx" on "verification" ("identifier")`
+];
+
+export function workspaceDdlStatements(_engine: 'sqlite' | 'postgres'): string[] {
+  return WORKSPACE_DDL;
+}
+
+export function betterAuthDdlStatements(engine: 'sqlite' | 'postgres'): string[] {
+  if (engine === 'postgres') {
+    // In PostgreSQL deployments the better-auth core tables are created and
+    // versioned by the library's own migration runner (scripts/db-migrate.mjs)
+    // so column types match the adapter's expectations exactly.
+    return [];
+  }
+  return BETTER_AUTH_DDL_SQLITE;
+}
+
+export function isPostgresUrl(url: string): boolean {
+  return /^postgres(ql)?:\/\//i.test(url);
+}
+
+export function createWorkspaceDb(config: DatabaseConfig): { db: WorkspaceDb; engine: 'sqlite' | 'postgres' } {
+  if (config.databaseUrl && isPostgresUrl(config.databaseUrl)) {
+    if (/DO_NOT_CONNECT/i.test(config.databaseUrl)) {
+      throw new Error('Refusing to connect: placeholder database URL.');
+    }
+    return { db: createPostgresDb(config.databaseUrl), engine: 'postgres' };
+  }
+  const database = new DatabaseSync(config.sqliteFile ?? ':memory:');
+  const dialect = createSqliteDialect(database);
+  return { db: new Kysely<AtcWorkspaceDatabase>({ dialect }), engine: 'sqlite' };
+}
+
+function createPostgresDb(databaseUrl: string): WorkspaceDb {
+  // The Neon serverless Pool speaks the pg wire protocol, which Kysely's
+  // PostgresDialect consumes directly. The pool typing differs between the
+  // Neon driver and Kysely's pg view, so the assignment is explicit.
+  type PostgresDialectConfig = ConstructorParameters<typeof PostgresDialect>[0];
+  const pool = new Pool({ connectionString: databaseUrl }) as unknown as PostgresDialectConfig['pool'];
+  return new Kysely<AtcWorkspaceDatabase>({ dialect: new PostgresDialect({ pool }) });
+}
+
+function createSqliteDialect(database: DatabaseSync): Dialect {
+  return new NodeSqliteDialect({ database }) as unknown as Dialect;
+}
+
+export interface MigrationResult {
+  engine: 'sqlite' | 'postgres';
+  applied: string[];
+}
+
+export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'postgres'): Promise<MigrationResult> {
+  await db.schema.createTable('atc_migrations')
+    .addColumn('id', 'text', column => column.primaryKey())
+    .addColumn('applied_at', 'text', column => column.notNull())
+    .ifNotExists()
+    .execute();
+  const appliedRows = await db.selectFrom('atc_migrations').select('id').execute();
+  const applied = new Set(appliedRows.map(row => row.id));
+  const result: MigrationResult = { engine, applied: [] };
+  const run = async (id: string, statements: string[]) => {
+    if (applied.has(id)) return;
+    for (const statement of statements) {
+      await sql.raw(statement).execute(db);
+    }
+    await db.insertInto('atc_migrations').values({ id, applied_at: new Date().toISOString() }).execute();
+    result.applied.push(id);
+  };
+  await run('001-better-auth-core-sqlite', betterAuthDdlStatements(engine));
+  await run('002-workspace-entities', workspaceDdlStatements(engine));
+  return result;
+}

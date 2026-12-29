@@ -4,6 +4,8 @@ import { validateJudgeResponse } from '../../src/judge-response.ts';
 import Landing from './Landing';
 import ShinyText from './components/ShinyText';
 import { type Build, type Schedule, type Params, type Comparison, type Recorded, type Run, type Release, type Provenance, defaults, builds, schedules, sameParams, tone, formatTime, shortId } from './types';
+import { authClient, fetchWorkspaceOverview, signInWithGoogle, type WorkspaceOverview } from './platform/authClient';
+import WorkspacePanel from './WorkspacePanel';
 
 const LibraryReplayPanel=lazy(()=>import('./LibraryReplayPanel'));
 const repo='https://github.com/PrathamKapoor/After-the-Click';
@@ -92,6 +94,17 @@ function Architecture(){return <section className="section-block architecture" i
 export default function App(){
  const [params,setParams]=useState<Params>(defaults);const paramsRef=useRef<Params>(defaults);const [result,setResult]=useState<{data:Comparison;input:Params;exchange:JudgeRequest;context:JudgeContext}|null>(null);const [resultCurrent,setResultCurrent]=useState(false);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('Ready to run a controlled comparison.');const [failed,setFailed]=useState(false);const request=useRef<{id:number;controller?:AbortController}>({id:0});const [recorded,setRecorded]=useState<Recorded|null>(null);const [provenance,setProvenance]=useState<Provenance|null>(null);const [recordedError,setRecordedError]=useState(false);const [effect,setEffect]=useState<string|null>(null);
  const resultRef=useRef<HTMLDivElement>(null);
+ const {data:authData,isPending:authPending}=authClient.useSession();
+ const session=authData?.session&&authData.user?{user:authData.user,session:authData.session}:null;
+ const [authState,setAuthState]=useState<'loading'|'ready'|'unconfigured'>('loading');
+ const [signInNote,setSignInNote]=useState<string|null>(null);
+ const [overview,setOverview]=useState<WorkspaceOverview|null>(null);
+ useEffect(()=>{
+  if(authPending)return;
+  if(!session){setAuthState('ready');setOverview(null);return}
+  setAuthState('ready');
+  fetchWorkspaceOverview().then(setOverview).catch(()=>setOverview(null));
+ },[authPending,session]);
  useEffect(()=>{const controller=new AbortController();fetch('/api/compare',{signal:controller.signal}).then(async r=>{if(!r.ok)throw new Error('Unavailable');return r.json()}).then(d=>{if(!controller.signal.aborted){setRecorded(d.recorded??null);setProvenance(d.provenance??null)}}).catch(()=>{if(!controller.signal.aborted)setRecordedError(true)});return()=>{controller.abort();request.current.controller?.abort()}},[]);
  const explore=useCallback(()=>{
   const heading=document.getElementById('workbench-heading');
@@ -131,10 +144,22 @@ export default function App(){
   }
  }
  const stale=!!result&&(!resultCurrent||!sameParams(params,result.input));
+ async function handleSignIn(){
+  const outcome=await signInWithGoogle();
+  if(outcome.error){setSignInNote(outcome.error);setAuthState('unconfigured')}
+ }
+ async function handleSignOut(){
+  await authClient.signOut();
+  setOverview(null);
+ }
+ function openWorkspace(){
+  document.getElementById('workspace')?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+ }
  return <>
  <a href="#workbench" className="skip-link" onClick={event=>{event.preventDefault();explore()}}>Skip to live comparison</a>
- <Landing onRun={()=>void run(defaults)} onExplore={explore} busy={busy}/>
+ <Landing onRun={()=>void run(defaults)} onExplore={explore} busy={busy} session={session} authState={authState} onSignIn={()=>void handleSignIn()} onSignOut={()=>void handleSignOut()} onOpenWorkspace={openWorkspace} signInNote={signInNote}/>
  <main className="judge-main">
+ {session&&<WorkspacePanel session={session} overview={overview} onRefresh={()=>fetchWorkspaceOverview().then(setOverview).catch(()=>setOverview(null))}/>}
  <section id="workbench" className="section-block comparison-block" aria-labelledby="workbench-heading"><header className="section-heading"><div><div className="overline">01 / Live judge workbench</div><h2 id="workbench-heading" tabIndex={-1}>Look past the success screen.</h2></div><p>Run the same logical request twice under a controlled retry schedule. Both releases execute server-side; the ledger decides the verdict.</p></header>
  <div className="workbench-shell"><div className="workbench-top"><span className="live-indicator"><span aria-hidden="true"/> Live comparison</span><span>Stateless · synthetic Workshop</span></div>
  <FixtureFlow params={params}/>

@@ -217,3 +217,20 @@
   .atc-landing__proof-strip-head{font-size:12px}
 }
 @media(prefers-reduced-motion:reduce){.atc-landing__proof-strip{scroll-behavior:auto}}
+
+/* Signed-in affordances; anonymous demo flow is untouched. */
+.atc-landing__signin{display:inline-flex;align-items:center;gap:8px;color:var(--land-text);background:#0f1925;border:1px solid #34574b;border-radius:5px;padding:9px 13px;min-height:42px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.atc-landing__signin:hover{border-color:#71869c;color:#fff}
+.atc-landing__signin svg{width:15px;height:15px;flex:none}
+.atc-landing__auth-note{font-size:11px;color:var(--land-muted);white-space:nowrap}
+.atc-landing__auth-loading{display:inline-block;width:15px;height:15px;border:1.5px solid #34574b;border-top-color:var(--land-accent);border-radius:50%;animation:atc-auth-spin .8s linear infinite}
+@keyframes atc-auth-spin{to{transform:rotate(360deg)}}
+.atc-landing__account{position:relative}
+.atc-landing__account-trigger{display:inline-flex;align-items:center;gap:9px;background:transparent;border:1px solid transparent;border-radius:6px;padding:5px 9px 5px 5px;min-height:42px;cursor:pointer;color:var(--land-text)}
+.atc-landing__account-trigger:hover{border-color:#34574b}
+.atc-landing__avatar{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--land-accent);color:#0b1212;font:13px/1 Archivo,Inter,sans-serif;font-weight:700;flex:none}
+.atc-landing__account-name{font-size:13px;font-weight:600;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.atc-landing__account-menu{position:absolute;right:0;top:52px;width:min(270px,calc(100vw - 40px));border:1px solid #35564b;border-radius:7px;padding:13px;background:#111b1b;box-shadow:0 24px 60px #0009;z-index:20;display:grid;gap:2px;animation:atc-menu-in .18s ease-out}
+.atc-landing__account-menu button{color:#f0f7f3;text-align:left;border:0;border-radius:4px;background:transparent;padding:11px 9px;min-height:44px;font-size:14px!important;cursor:pointer}
+.atc-landing__account-menu button:hover{background:#213a30}
+.atc-landing__account-foot{font-size:11px;color:var(--land-muted);line-height:1.5;padding:8px 9px 4px;border-top:1px solid #2c4740;margin-top:6px}

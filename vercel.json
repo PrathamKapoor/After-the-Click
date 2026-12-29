@@ -11,6 +11,9 @@
     },
     "api/version.ts": {
       "includeFiles": "src/**/*.ts"
+    },
+    "api/**/*.ts": {
+      "includeFiles": "src/**/*.ts"
     }
   },
   "headers": [

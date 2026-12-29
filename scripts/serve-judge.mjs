@@ -8,6 +8,8 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import compare from '../api/compare.ts';
 import version from '../api/version.ts';
+import auth from '../api/auth/[...path].ts';
+import workspace from '../api/workspace/[...path].ts';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
 const dist = resolve(root,'judge-web/dist');
@@ -29,6 +31,7 @@ const mime={
 };
 
 const routes=new Map([['/api/compare',compare],['/api/version',version]]);
+const prefixRoutes=[['/api/auth/',auth],['/api/workspace/',workspace]];
 const server=createServer(async (req,res)=>{
   try {
     // Bound to loopback. Accept only a local host name to prevent DNS-rebinding
@@ -39,7 +42,8 @@ const server=createServer(async (req,res)=>{
     }
     const url=new URL(req.url ?? '/',`http://${host}`);
     if (url.origin!==`http://${host}`) {res.writeHead(400);res.end('Invalid local request target');return;}
-    const route=routes.get(url.pathname);
+    const route=routes.get(url.pathname)
+      ?? prefixRoutes.find(([prefix])=>url.pathname.startsWith(prefix))?.[1];
     if (route) {
       const controller=new AbortController();
       req.once('aborted',()=>controller.abort());

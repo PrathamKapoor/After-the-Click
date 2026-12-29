@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import LandingMagnet from './components/LandingMagnet';
+import { type AtcSession } from './platform/authClient';
 import './landing.css';
 
-type LandingProps = { onRun: () => void; onExplore: () => void; busy: boolean };
+type LandingProps = { onRun: () => void; onExplore: () => void; busy: boolean; session?: AtcSession | null; authState?: 'loading' | 'ready' | 'unconfigured'; onSignIn?: () => void; onSignOut?: () => void; onOpenWorkspace?: () => void; signInNote?: string | null };
 
 function IconArrow({ diagonal = false }: { diagonal?: boolean }) {
   return diagonal
@@ -107,7 +108,44 @@ function OrbitalScene() {
   </div>;
 }
 
-export default function Landing({onRun, onExplore, busy}: LandingProps) {
+function AccountChip({ session, onSignOut, onOpenWorkspace }: { session: AtcSession; onSignOut?: () => void; onOpenWorkspace?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const click = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', click); document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('pointerdown', click); document.removeEventListener('keydown', key); };
+  }, [open]);
+  const name = session.user.name || session.user.email || 'Signed in';
+  const initial = (name.trim()[0] ?? 'A').toUpperCase();
+  return <div className="atc-landing__account" ref={box}>
+    <button type="button" className="atc-landing__account-trigger" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(v => !v)}>
+      <span className="atc-landing__avatar" aria-hidden="true">{initial}</span>
+      <span className="atc-landing__account-name">{name}</span>
+    </button>
+    {open && <div className="atc-landing__account-menu" role="menu" aria-label="Account">
+      <span className="atc-landing__menu-label">WORKSPACE</span>
+      <button type="button" role="menuitem" onClick={() => { setOpen(false); onOpenWorkspace?.(); }}>Open my workspace</button>
+      <button type="button" role="menuitem" onClick={() => { setOpen(false); onSignOut?.(); }}>Sign out</button>
+      <span className="atc-landing__account-foot">Your data stays in your workspace and can be exported or deleted at any time.</span>
+    </div>}
+  </div>;
+}
+
+function AuthAffordance({ session, authState, onSignIn, signInNote }: { session?: AtcSession | null; authState?: 'loading' | 'ready' | 'unconfigured'; onSignIn?: () => void; signInNote?: string | null }) {
+  if (authState === 'loading') return <span className="atc-landing__auth-loading" aria-hidden="true"/>;
+  if (session) return null;
+  if (authState === 'unconfigured') {
+    return signInNote
+      ? <span className="atc-landing__auth-note" title={signInNote}>Sign in coming soon</span>
+      : null;
+  }
+  return <button type="button" className="atc-landing__signin" onClick={onSignIn}>Sign in with Google<svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M2.5 8h10M8.5 4l4 4-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg></button>;
+}
+
+export default function Landing({onRun, onExplore, busy, session, authState, onSignIn, onSignOut, onOpenWorkspace, signInNote}: LandingProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -160,6 +198,9 @@ export default function Landing({onRun, onExplore, busy}: LandingProps) {
           <a href="#method" onClick={() => setMenuOpen(false)}>Method</a>
           <a href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source <IconArrow diagonal/></a>
         </nav>
+        {session
+          ? <AccountChip session={session} onSignOut={onSignOut} onOpenWorkspace={onOpenWorkspace}/>
+          : <AuthAffordance session={session} authState={authState} onSignIn={onSignIn} signInNote={signInNote}/>}
         <button className="atc-landing__menu-trigger" ref={trigger} type="button" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="atc-landing-menu" onClick={() => setMenuOpen(v => !v)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d={menuOpen ? 'M6 6l12 12M18 6 6 18' : 'M4 9h16M4 15h16'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg></button>
         { menuOpen && <nav id="atc-landing-menu" className="atc-landing__menu" ref={menu} aria-label="Main navigation"><span className="atc-landing__menu-label">01 / NAVIGATION</span><a href="#workbench" onClick={() => { setMenuOpen(false); explore(); }}>Demo<IconArrow/></a><a href="#atc-landing-chapter-heading" onClick={scrollToChapter}>Evidence<IconArrow/></a><a href="#method" onClick={() => setMenuOpen(false)}>Method<IconArrow/></a><a href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source<IconArrow diagonal/></a></nav> }
       </div>

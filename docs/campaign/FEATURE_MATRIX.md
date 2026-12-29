@@ -1,0 +1,44 @@
+# Feature matrix
+
+Statuses: **verified** (implemented with passing checks), **unverified**
+(implemented, checks pending), **partial**, **planned**, **blocked**.
+
+## Stable v1.0.0 contract (re-verified on product/next @ Build 13)
+
+| Capability | Status | Evidence |
+|---|---|---|
+| Anonymous judge demo (Workshop comparison) | verified | browser smoke: anonymous comparison executes; 31/31 engineer browser tests pass |
+| Recorded Cooked gallery | verified | browser suite (workspace.spec) |
+| Library replay | verified | browser suite + Node suite |
+| Evaluator v1/v2 archives | verified | 188 baseline Node tests |
+| Portable CLI + receipts | verified | baseline Node tests (unmodified) |
+| Evidence withdrawal/export | verified | baseline Node tests |
+| Linux/Windows/judge CI | verified | GitHub Actions on stable branch (unchanged) |
+
+## Build 13 · Google Sign-In + persistent workspaces
+
+| Capability | Status | Evidence |
+|---|---|---|
+| Better Auth + Google provider (PKCE enforced) | verified | test/platform-oauth.test.ts (full handshake) |
+| Server-side ID token verification (issuer, audience, RS256, max-age, nonce) | verified | client-submitted-token tests: forged rejected fail-closed; valid accepted |
+| Scopes limited to openid/email/profile | verified | scope assertions in OAuth test |
+| HttpOnly SameSite=Lax session cookies, `atc.` prefix | verified | cookie assertions in platform-auth tests |
+| Session expiry enforcement | verified | expired-session test |
+| Sign-out + session revocation | verified | sign-out test |
+| Password auth disabled in production config | verified | rejected when flag unset |
+| Personal workspace auto-provisioning | verified | first sign-in provisions owner workspace + audit event |
+| Workspaces / memberships / projects / reviewed contracts / investigations / evidence references / audit events | verified | schema test + lifecycle test |
+| Server-side membership authorization (cross-user 404) | verified | cross-user isolation tests |
+| Origin check on workspace mutations | verified | origin-mismatch test |
+| Data export (user-scoped) | verified | export test |
+| Account deletion with cascade + session revocation | verified | deletion test |
+| Unconfigured deployment answers 503 without fake login | verified | config tests + browser smoke |
+| Vercel functions: /api/auth/*, /api/workspace/* | unverified on Vercel | local preview exercises identical handlers; preview deploy is an owner action |
+| Neon Postgres data plane | unverified on Neon | Kysely PostgresDialect wired; migration script ready; needs DATABASE_URL |
+| Real Google OAuth in browser | blocked (owner action) | requires GOOGLE_CLIENT_ID/SECRET + registered callback; guide: docs/campaign/GOOGLE-OAUTH-SETUP.md |
+| UI: sign-in affordance, account chip, workspace panel | verified | smoke-workspace.mjs (7 checks) |
+| UI: sign-in gracefully degrades when unconfigured | verified | browser smoke check |
+
+## Build 14–22
+
+Planned. See docs/campaign/MASTER_PLAN.md.

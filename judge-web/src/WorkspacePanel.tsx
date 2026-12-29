@@ -1,0 +1,186 @@
+import { useEffect, useState } from 'react';
+import { type WorkspaceOverview, type AtcSession } from './platform/authClient';
+
+interface Project { id: string; name: string; created_at: string }
+interface Contract { id: string; title: string; promise_text: string; state: string; version: number; created_at: string }
+interface Investigation { id: string; objective: string; status: string; created_at: string }
+interface AuditEvent { id: string; action: string; target: string; created_at: string }
+
+interface WorkspacePanelProps {
+  session: AtcSession;
+  overview: WorkspaceOverview | null;
+  onRefresh: () => void;
+}
+
+export default function WorkspacePanel({ session, overview, onRefresh }: WorkspacePanelProps) {
+  const personal = overview?.workspaces.find(space => space.kind === 'personal');
+  const workspaceId = personal?.id;
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [contracts, setContracts] = useState<Contract[] | null>(null);
+  const [investigations, setInvestigations] = useState<Investigation[] | null>(null);
+  const [audit, setAudit] = useState<AuditEvent[] | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [newProject, setNewProject] = useState('');
+  const [selectedProject, setSelectedProject] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!workspaceId) { setProjects(null); setAudit(null); return; }
+    let cancelled = false;
+    fetch(`/api/workspace/workspaces/${workspaceId}/projects`, { cache: 'no-store' })
+      .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(data => { if (!cancelled) setProjects(data.projects ?? []); })
+      .catch(() => { if (!cancelled) setProjects(null); });
+    fetch(`/api/workspace/workspaces/${workspaceId}/audit`, { cache: 'no-store' })
+      .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(data => { if (!cancelled) setAudit(data.events ?? []); })
+      .catch(() => { if (!cancelled) setAudit(null); });
+    return () => { cancelled = true; };
+  }, [workspaceId]);
+
+  useEffect(() => {
+    if (!selectedProject) { setContracts(null); setInvestigations(null); return; }
+    let cancelled = false;
+    fetch(`/api/workspace/projects/${selectedProject}/contracts`, { cache: 'no-store' })
+      .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(data => { if (!cancelled) setContracts(data.contracts ?? []); })
+      .catch(() => { if (!cancelled) setContracts(null); });
+    fetch(`/api/workspace/projects/${selectedProject}/investigations`, { cache: 'no-store' })
+      .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(data => { if (!cancelled) setInvestigations(data.investigations ?? []); })
+      .catch(() => { if (!cancelled) setInvestigations(null); });
+    return () => { cancelled = true; };
+  }, [selectedProject]);
+
+  async function createProject() {
+    if (!workspaceId || !newProject.trim()) return;
+    const response = await fetch(`/api/workspace/workspaces/${workspaceId}/projects`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: newProject.trim() })
+    });
+    if (response.ok) {
+      setNewProject('');
+      setNotice('Project created.');
+      onRefresh();
+      const data = await response.json();
+      if (data?.id) setSelectedProject(data.id);
+      fetch(`/api/workspace/workspaces/${workspaceId}/projects`, { cache: 'no-store' })
+        .then(r => r.json()).then(d => setProjects(d.projects ?? []));
+    } else {
+      setNotice(response.status === 401 ? 'Signed out. Sign in again.' : 'Project creation failed.');
+    }
+  }
+
+  async function saveContract() {
+    if (!selectedProject) return;
+    const title = document.getElementById('contract-title') as HTMLInputElement | null;
+    const promise = document.getElementById('contract-promise') as HTMLTextAreaElement | null;
+    if (!title?.value.trim() || !promise?.value.trim()) return;
+    const response = await fetch(`/api/workspace/projects/${selectedProject}/contracts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: title.value.trim(), promiseText: promise.value.trim(), payload: {} })
+    });
+    if (response.ok) {
+      title.value = ''; promise.value = '';
+      setNotice('Draft contract saved. It stays in draft until it is reviewed and approved.');
+      fetch(`/api/workspace/projects/${selectedProject}/contracts`, { cache: 'no-store' })
+        .then(r => r.json()).then(d => setContracts(d.contracts ?? []));
+    } else {
+      setNotice(response.status === 401 ? 'Signed out. Sign in again.' : 'Contract save failed.');
+    }
+  }
+
+  async function saveInvestigation() {
+    if (!selectedProject) return;
+    const objective = document.getElementById('investigation-objective') as HTMLTextAreaElement | null;
+    if (!objective?.value.trim()) return;
+    const response = await fetch(`/api/workspace/projects/${selectedProject}/investigations`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ objective: objective.value.trim() })
+    });
+    if (response.ok) {
+      objective.value = '';
+      setNotice('Investigation recorded. Execution arrives with the runner integration.');
+      fetch(`/api/workspace/projects/${selectedProject}/investigations`, { cache: 'no-store' })
+        .then(r => r.json()).then(d => setInvestigations(d.investigations ?? []));
+    } else {
+      setNotice(response.status === 401 ? 'Signed out. Sign in again.' : 'Investigation save failed.');
+    }
+  }
+
+  async function deleteAccount() {
+    if (!confirm('Delete your account and all workspace data? This cannot be undone.')) return;
+    const response = await fetch('/api/workspace/account', { method: 'DELETE' });
+    if (response.ok) {
+      window.location.reload();
+    } else {
+      setNotice('Account deletion failed. Try again.');
+    }
+  }
+
+  const name = session.user.name || session.user.email || 'Signed in';
+
+  return <section id="workspace" className="section-block workspace-block" aria-labelledby="workspace-heading">
+    <header className="section-heading"><div><div className="overline">00 / Your workspace</div><h2 id="workspace-heading" tabIndex={-1}>Signed in as {name}</h2></div>
+      <div className="workspace-actions">
+        <a className="secondary-button workspace-export" href="/api/workspace/export" download>Export my data</a>
+        <button type="button" className="text-button workspace-delete" onClick={() => void deleteAccount()}>Delete account</button>
+      </div>
+    </header>
+    <p className="workspace-intro">A persistent personal workspace keeps reviewed promises and investigations across visits. The public demo below stays anonymous and disposable either way.</p>
+    {notice && <p role="status" className="workspace-notice">{notice}</p>}
+    <div className="workspace-grid">
+      <div className="workspace-card">
+        <h3>Projects</h3>
+        {projects === null ? <p className="workspace-empty">Projects unavailable.</p> : projects.length === 0 ? <p className="workspace-empty">No projects yet.</p> : (
+          <ul className="workspace-list">{projects.map(project =>
+            <li key={project.id}><button type="button" className={selectedProject === project.id ? 'selected' : ''} onClick={() => setSelectedProject(project.id)}>{project.name}</button></li>
+          )}</ul>
+        )}
+        <form className="workspace-inline-form" onSubmit={e => { e.preventDefault(); void createProject(); }}>
+          <label htmlFor="new-project-name">New project</label>
+          <input id="new-project-name" value={newProject} onChange={e => setNewProject(e.target.value)} maxLength={120} placeholder="Application name" autoComplete="off"/>
+          <button type="submit" className="secondary-button" disabled={!workspaceId}>Create</button>
+        </form>
+      </div>
+      <div className="workspace-card">
+        <h3>Reviewed contracts{selectedProject ? '' : ' · select a project'}</h3>
+        {contracts === null ? <p className="workspace-empty">{selectedProject ? 'Contracts unavailable.' : 'Select a project to see its contracts.'}</p> : contracts.length === 0 ? <p className="workspace-empty">No contracts in this project yet.</p> : (
+          <ul className="workspace-list workspace-rows">{contracts.map(contract =>
+            <li key={contract.id}><span><strong>{contract.title}</strong><small>{contract.promise_text}</small></span><span className={'workspace-state state-' + contract.state}>{contract.state}</span></li>
+          )}</ul>
+        )}
+        {selectedProject && <div className="workspace-form">
+          <label htmlFor="contract-title">Contract title</label>
+          <input id="contract-title" maxLength={120} placeholder="Booking is created at most once" autoComplete="off"/>
+          <label htmlFor="contract-promise">Promise text</label>
+          <textarea id="contract-promise" rows={3} maxLength={8192} placeholder="The reviewed user-facing promise, in the product's own words."/>
+          <button type="button" className="secondary-button" onClick={() => void saveContract()}>Save draft contract</button>
+        </div>}
+      </div>
+      <div className="workspace-card">
+        <h3>Investigations</h3>
+        {investigations === null ? <p className="workspace-empty">{selectedProject ? 'Investigations unavailable.' : 'Select a project to see its investigations.'}</p> : investigations.length === 0 ? <p className="workspace-empty">No investigations in this project yet.</p> : (
+          <ul className="workspace-list workspace-rows">{investigations.map(item =>
+            <li key={item.id}><span><strong>{item.objective}</strong><small>{new Date(item.created_at).toLocaleString()}</small></span><span className={'workspace-state state-' + item.status}>{item.status}</span></li>
+          )}</ul>
+        )}
+        {selectedProject && <div className="workspace-form">
+          <label htmlFor="investigation-objective">Objective</label>
+          <textarea id="investigation-objective" rows={2} maxLength={8192} placeholder="What should the investigation determine?" autoComplete="off"/>
+          <button type="button" className="secondary-button" onClick={() => void saveInvestigation()}>Record investigation</button>
+        </div>}
+      </div>
+      <div className="workspace-card workspace-card-wide">
+        <h3>Workspace audit trail</h3>
+        {audit === null ? <p className="workspace-empty">Audit events unavailable.</p> : audit.length === 0 ? <p className="workspace-empty">No audit events yet.</p> : (
+          <ul className="workspace-list workspace-rows workspace-audit">{audit.slice(0, 10).map(event =>
+            <li key={event.id}><span><strong>{event.action}</strong><small>{event.target}</small></span><small>{new Date(event.created_at).toLocaleString()}</small></li>
+          )}</ul>
+        )}
+      </div>
+    </div>
+  </section>;
+}
