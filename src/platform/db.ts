@@ -132,6 +132,74 @@ export interface DiscoveredCandidateTable {
   detail: string;
   created_at: string;
 }
+export interface ExecutionMappingTable {
+  id: string;
+  project_id: string;
+  snapshot_id: string;
+  interaction_id: string;
+  user_interaction: string;
+  frontend_handler: string | null;
+  http_request: string | null;
+  server_route: string | null;
+  service_call: string | null;
+  effect_site: string | null;
+  effect_kind: string | null;
+  provenance: string;
+  source_file: string | null;
+  source_line: number | null;
+  revision_digest: string;
+  state: string;
+  confirmed_by: string | null;
+  confirmed_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+export interface RunnerRegistrationTable {
+  id: string;
+  project_id: string;
+  credential_hash: string;
+  capabilities: string;
+  status: string;
+  expires_at: string;
+  created_by: string;
+  created_at: string;
+  last_seen_at: string | null;
+}
+export interface ExecutionJobTable {
+  id: string;
+  project_id: string;
+  runner_id: string | null;
+  kind: string;
+  manifest: string;
+  manifest_digest: string;
+  status: string;
+  requested_by: string;
+  requested_at: string;
+  leased_at: string | null;
+  heartbeat_at: string | null;
+  completed_at: string | null;
+  result_digest: string | null;
+  result: string | null;
+  failure: string | null;
+}
+export interface EvidenceRecordTable {
+  id: string;
+  job_id: string;
+  collector: string;
+  collector_version: string;
+  scope: string;
+  authority: string;
+  completeness: string;
+  source_identity: string | null;
+  run_id: string | null;
+  recorded_at: string;
+  payload_digest: string;
+  payload: string;
+  withdrawn_at: string | null;
+  withdrawn_by: string | null;
+  withdrawal_reason: string | null;
+}
 export interface MigrationTable {
   id: string;
   applied_at: string;
@@ -152,6 +220,10 @@ export interface AtcWorkspaceDatabase {
   atc_migrations: MigrationTable;
   source_snapshots: SourceSnapshotTable;
   discovered_candidates: DiscoveredCandidateTable;
+  execution_mappings: ExecutionMappingTable;
+  runner_registrations: RunnerRegistrationTable;
+  execution_jobs: ExecutionJobTable;
+  evidence_records: EvidenceRecordTable;
 }
 
 export type WorkspaceDb = Kysely<AtcWorkspaceDatabase>;
@@ -167,6 +239,17 @@ const SOURCE_INTELLIGENCE_DDL = [
   `create index if not exists source_snapshots_project_idx on source_snapshots (project_id)`,
   `create index if not exists discovered_candidates_snapshot_idx on discovered_candidates (snapshot_id)`,
   `alter table projects add column onboarding_step text not null default 'source'`
+];
+
+const EXECUTION_DDL = [
+  `create table if not exists execution_mappings (id text not null primary key, project_id text not null references projects (id) on delete cascade, snapshot_id text not null references source_snapshots (id) on delete cascade, interaction_id text not null, user_interaction text not null, frontend_handler text, http_request text, server_route text, service_call text, effect_site text, effect_kind text, provenance text not null check (provenance in ('static','inferred','observed','verified','unknown')), source_file text, source_line integer, revision_digest text not null, state text not null check (state in ('draft','confirmed','rejected','stale')) default 'draft', confirmed_by text, confirmed_at text, created_by text not null, created_at text not null, updated_at text not null)`,
+  `create index if not exists execution_mappings_project_idx on execution_mappings (project_id)`,
+  `create table if not exists runner_registrations (id text not null primary key, project_id text not null references projects (id) on delete cascade, credential_hash text not null unique, capabilities text not null, status text not null check (status in ('active','revoked','expired')) default 'active', expires_at text not null, created_by text not null, created_at text not null, last_seen_at text)`,
+  `create index if not exists runner_registrations_project_idx on runner_registrations (project_id)`,
+  `create table if not exists execution_jobs (id text not null primary key, project_id text not null references projects (id) on delete cascade, runner_id text references runner_registrations (id) on delete set null, kind text not null check (kind in ('comparison','scenario','collect_only')), manifest text not null, manifest_digest text not null, status text not null check (status in ('queued','leased','running','complete','failed','cancelled')) default 'queued', requested_by text not null, requested_at text not null, leased_at text, heartbeat_at text, completed_at text, result_digest text, result text, failure text)`,
+  `create index if not exists execution_jobs_project_idx on execution_jobs (project_id)`,
+  `create table if not exists evidence_records (id text not null primary key, job_id text not null references execution_jobs (id) on delete cascade, collector text not null, collector_version text not null, scope text not null, authority text not null check (authority in ('primary-record','telemetry','response','derived')), completeness text not null check (completeness in ('full','partial','unknown')) default 'partial', source_identity text, run_id text, recorded_at text not null, payload_digest text not null, payload text not null, withdrawn_at text, withdrawn_by text, withdrawal_reason text)`,
+  `create index if not exists evidence_records_job_idx on evidence_records (job_id)`
 ];
 
 const WORKSPACE_CORE_DDL = [
@@ -264,5 +347,6 @@ export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'po
   await run('001-better-auth-core-sqlite', betterAuthDdlStatements(engine));
   await run('002-workspace-entities', WORKSPACE_CORE_DDL);
   await run('003-source-intelligence', SOURCE_INTELLIGENCE_DDL);
+  await run('004-execution-layer', EXECUTION_DDL);
   return result;
 }

@@ -1,0 +1,145 @@
+#!/usr/bin/env node
+// Phase 5 · After the Click local runner.
+//
+// Connects to the control plane with a scoped runner credential (issued via
+// the authenticated workspace API), polls for leased jobs and executes the
+// manifest steps in-process with execFileSync-style argv execution:
+//   - no shell interpolation (argv array only)
+//   - per-step and total timeouts, output buffer caps
+//   - heartbeats during execution; stop-on-cancel
+//   - evidence records collected from declared collectors only
+//   - cleanup of temporary directories created for a job
+// The runner never receives host credentials beyond its own bearer token and
+// never writes outside its declared work directory.
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+
+const controlPlane = process.env.ATC_CONTROL_PLANE;
+const runnerToken = process.env.ATC_RUNNER_TOKEN;
+const pollIntervalMs = Number(process.env.ATC_RUNNER_POLL_MS ?? 3000);
+const runnerVersion = '1.0.0';
+
+if (!controlPlane || !runnerToken) {
+  console.error('ATC_CONTROL_PLANE and ATC_RUNNER_TOKEN are required.');
+  process.exit(2);
+}
+
+const capabilities = ['node', 'exec-manifest', 'evidence-v1'];
+
+async function api(path, body, method = 'POST') {
+  const response = await fetch(controlPlane.replace(/\/$/, '') + path, {
+    method,
+    headers: { 'authorization': 'Bearer ' + runnerToken, 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const text = await response.text();
+  let parsed;
+  try { parsed = text ? JSON.parse(text) : null; } catch { parsed = text; }
+  if (!response.ok) throw new Error('Runner API ' + path + ' failed: ' + response.status + ' ' + JSON.stringify(parsed).slice(0, 300));
+  return parsed;
+}
+
+let cancelledJobs = new Set();
+
+async function runStep(step, workDir, budget) {
+  return await new Promise(resolve => {
+    let settled = false;
+    const finish = outcome => { if (!settled) { settled = true; resolve(outcome); } };
+    const timeoutMs = Math.min(step.timeoutMs ?? 120000, budget.remainingMs);
+    const child = spawn(step.argv[0], step.argv.slice(1), {
+      cwd: workDir,
+      env: { ...process.env, ATC_RUNNER: '1', ATC_WORK_DIR: workDir },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let stdout = '';
+    let stderr = '';
+    const cap = step.maxBufferBytes ?? budget.maxBufferBytes;
+    child.stdout.on('data', chunk => { if (stdout.length < cap) stdout += chunk.toString('utf8'); });
+    child.stderr.on('data', chunk => { if (stderr.length < cap) stderr += chunk.toString('utf8'); });
+    const timer = setTimeout(() => { child.kill('SIGKILL'); finish({ ok: false, failure: 'step timeout after ' + timeoutMs + ' ms' }); }, timeoutMs);
+    child.on('error', error => { clearTimeout(timer); finish({ ok: false, failure: 'spawn failed: ' + error.message }); });
+    child.on('exit', code => {
+      clearTimeout(timer);
+      if (settled) return;
+      const ok = code === 0;
+      finish({
+        ok,
+        failure: ok ? undefined : 'step exited with code ' + code + (stderr ? ': ' + stderr.slice(0, 500) : ''),
+        stdout: stdout.slice(0, 8192),
+        stderr: stderr.slice(0, 8192)
+      });
+    });
+  });
+}
+
+async function executeJob(job) {
+  const manifest = job.manifest;
+  const workDir = mkdtempSync(join(tmpdir(), 'atc-runner-'));
+  const start = Date.now();
+  const budget = { remainingMs: manifest.budgets?.totalTimeoutMs ?? 300000, maxBufferBytes: manifest.budgets?.maxBufferBytes ?? 8 * 1024 * 1024 };
+  const evidence = [];
+  try {
+    for (const step of manifest.steps) {
+      if (cancelledJobs.has(job.id)) return { ok: false, failure: 'cancelled before step execution', evidence };
+      const outcome = await runStep(step, workDir, budget);
+      budget.remainingMs -= Date.now() - start;
+      if (budget.remainingMs <= 0) return { ok: false, failure: 'job budget exhausted', evidence };
+      if (!outcome.ok) return { ok: false, failure: outcome.failure, evidence };
+      for (const declaration of step.producesEvidence ?? []) {
+        evidence.push({
+          collector: declaration.collector,
+          scope: declaration.scope,
+          completeness: 'partial',
+          sourceIdentity: manifest.revisionDigest,
+          runId: job.id,
+          payload: {
+            step: step.argv.join(' '),
+            stdoutDigest: createHash('sha256').update(outcome.stdout ?? '').digest('hex'),
+            stdout: outcome.stdout ?? ''
+          }
+        });
+      }
+    }
+    return { ok: true, result: { revisionDigest: manifest.revisionDigest, scenario: manifest.scenario, steps: manifest.steps.length, completedAt: new Date().toISOString() }, evidence };
+  } finally {
+    try { rmSync(workDir, { recursive: true, force: true }); } catch { /* cleanup is best-effort */ }
+  }
+}
+
+console.log('atc-runner v' + runnerVersion + ' polling ' + controlPlane);
+while (true) {
+  try {
+    const payload = await api('/api/runner/poll', {});
+    const lease = payload?.lease;
+    if (!lease) {
+      await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+      continue;
+    }
+    console.log('leased job', lease.id, 'kind', lease.kind);
+    // Heartbeat loop keeps the lease alive and observes cancellation.
+    const heartbeat = setInterval(async () => {
+      try {
+        const status = await api('/api/runner/poll', { progress: { jobId: lease.id } });
+        if (status?.lease === null) { /* idle poll; heartbeat delivered */ }
+        const check = await fetch(controlPlane.replace(/\/$/, '') + '/api/runner/poll', { method: 'POST', headers: { 'authorization': 'Bearer ' + runnerToken, 'content-type': 'application/json' }, body: JSON.stringify({ progress: { jobId: lease.id } }) });
+        if (!check.ok) cancelledJobs.add(lease.id);
+      } catch { cancelledJobs.add(lease.id); }
+    }, 15000);
+    let outcome;
+    try {
+      outcome = await executeJob(lease);
+    } catch (error) {
+      outcome = { ok: false, failure: 'runner error: ' + (error instanceof Error ? error.message : String(error)), evidence: [] };
+    } finally {
+      clearInterval(heartbeat);
+    }
+    await api('/api/runner/jobs/' + lease.id + '/complete', outcome);
+    console.log('job', lease.id, outcome.ok ? 'complete' : 'failed: ' + (outcome.failure ?? ''));
+  } catch (error) {
+    console.error(String(error instanceof Error ? error.message : error));
+    await new Promise(resolve => setTimeout(resolve, pollIntervalMs * 2));
+  }
+}

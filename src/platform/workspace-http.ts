@@ -1,6 +1,7 @@
 import type { Auth } from 'better-auth';
 import { WorkspaceError, appendAudit, createContract, createInvestigation, createProject, deleteAccount, exportUserData, getInvestigation, listAuditEvents, listContracts, listInvestigations, listProjects, userOverview, type AuthenticatedRequest } from './workspace.ts';
 import { importSourceSnapshot, importRepositorySnapshot, latestSourceSnapshot, type ImportedSnapshot } from './source-intel.ts';
+import { createMapping, listMappings, reviewMapping, createJob, cancelJob, getJob, listEvidence, withdrawEvidence, registerRunner, revokeRunner, authenticateRunner, leaseNextJob, heartbeatJob, completeJob, COLLECTOR_REGISTRY } from './execution.ts';
 import type { AuthSetup } from './auth.ts';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
@@ -51,7 +52,7 @@ async function readOptionalJsonBody(request: Request): Promise<Record<string, un
   return readJsonBody(request);
 }
 
-const SEGMENTS = /^\/api\/workspace\/(?<first>[a-z-]+)(?:\/(?<second>[a-z0-9-]+)(?:\/(?<third>[a-z-]+))?(?:\/(?<fourth>[a-z0-9-]+))?)?\/?$/;
+const SEGMENTS = /^\/api\/workspace\/(?<first>[a-z-]+)(?:\/(?<second>[a-z0-9-]+)(?:\/(?<third>[a-z-]+))?(?:\/(?<fourth>[a-z0-9-]+))?(?:\/(?<leaf>[a-z-]+))?)?\/?$/;
 
 // Defence in depth beyond SameSite=Lax cookies: state-changing requests that
 // carry an Origin header must match the serving host. Absent Origin (curl,
@@ -77,6 +78,12 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
   if (path === '/api/workspace/overview' && method === 'GET') {
     return withSession(setup, request, async actor => jsonResponse(200, await userOverview(setup.db, actor)));
   }
+
+  // Phase 5 · runner data plane: Bearer runner credentials, never sessions.
+  if (path.startsWith('/api/runner/')) {
+    return handleRunnerRequest(setup, request);
+  }
+
   if (path === '/api/workspace/export' && method === 'GET') {
     return withSession(setup, request, async actor => {
       const data = await exportUserData(setup.db, actor);
@@ -141,9 +148,103 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     if (third === 'investigations' && fourth && method === 'GET') {
       return withSession(setup, request, actor => getInvestigation(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
     }
+    if (third === 'runners' && !fourth && method === 'POST') {
+      return withSession(setup, request, async actor => jsonResponse(201, await registerRunner(setup.db, actor, second, (await readJsonBody(request)).capabilities)));
+    }
+    if (third === 'runners' && fourth && method === 'DELETE') {
+      return withSession(setup, request, async actor => {
+        await revokeRunner(setup.db, actor, second, fourth);
+        return jsonResponse(200, { revoked: true });
+      });
+    }
+    // Phase 4 · execution mappings (maps + review lifecycle).
+    if (third === 'mappings' && !fourth) {
+      if (method === 'GET') return withSession(setup, request, actor => listMappings(setup.db, actor, second).then(data => jsonResponse(200, { mappings: data })));
+      if (method === 'POST') return withSession(setup, request, async actor => {
+        const body = await readJsonBody(request);
+        const snapshotId = typeof body.snapshotId === 'string' ? body.snapshotId : '';
+        return jsonResponse(201, await createMapping(setup.db, actor, second, snapshotId, body as never));
+      });
+    }
+    if (third === 'mappings' && fourth && method === 'POST') {
+      return withSession(setup, request, async actor => {
+        const body = await readJsonBody(request);
+        const decision = body.decision === 'rejected' ? 'rejected' : 'confirmed';
+        return jsonResponse(200, await reviewMapping(setup.db, actor, second, fourth, decision));
+      });
+    }
+    // Phase 5 · execution jobs.
+    if (third === 'jobs' && !fourth && method === 'POST') {
+      return withSession(setup, request, async actor => {
+        const body = await readJsonBody(request);
+        const kind = body.kind === 'comparison' || body.kind === 'collect_only' ? body.kind : 'scenario';
+        return jsonResponse(201, await createJob(setup.db, actor, second, body.manifest, kind));
+      });
+    }
+    // Phase 6 · evidence for a job must match before the generic job view.
+    if (third === 'jobs' && fourth && fifthSegment(path) === 'evidence') {
+      const jobId = fourth;
+      if (method === 'GET') return withSession(setup, request, actor => listEvidence(setup.db, actor, second, jobId).then(data => jsonResponse(200, { evidence: data })));
+      if (method === 'POST') return withSession(setup, request, async actor => {
+        const body = await readJsonBody(request);
+        const evidenceId = typeof body.evidenceId === 'string' ? body.evidenceId : '';
+        return jsonResponse(200, await withdrawEvidence(setup.db, actor, second, jobId, evidenceId, String(body.reason ?? '')));
+      });
+    }
+    if (third === 'jobs' && fourth && method === 'GET') {
+      return withSession(setup, request, actor => getJob(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
+    }
+    if (third === 'jobs' && fourth && method === 'DELETE') {
+      return withSession(setup, request, actor => cancelJob(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
+    }
+    // Phase 6 · collector catalogue.
+    if (third === 'collectors' && !fourth && method === 'GET') {
+      return withSession(setup, request, async actor => {
+        void actor;
+        return jsonResponse(200, { collectors: COLLECTOR_REGISTRY });
+      });
+    }
   }
 
   return errorResponse(new WorkspaceError('not-found', 'Unknown workspace route', 404));
+}
+
+function fifthSegment(pathname: string): string | undefined {
+  // /api/workspace/projects/:id/jobs/:jobId/<leaf> → index 6.
+  const parts = pathname.split('/').filter(Boolean);
+  return parts.length >= 7 ? parts[6] : undefined;
+}
+
+// Phase 5 · runner data plane handlers (Bearer runner credentials only).
+export async function handleRunnerRequest(setup: AuthAvailableSetup, request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  try {
+    const identity = await authenticateRunner(setup.db, request.headers.get('authorization'));
+    if (path === '/api/runner/poll' && request.method === 'POST') {
+      const body = await readOptionalJsonBody(request) as { progress?: { jobId?: string } };
+      if (body?.progress?.jobId) {
+        await heartbeatJob(setup.db, identity, body.progress.jobId, body.progress);
+      }
+      const lease = await leaseNextJob(setup.db, identity);
+      return jsonResponse(200, { lease });
+    }
+    const completeMatch = /^\/api\/runner\/jobs\/([a-z0-9-]+)\/complete$/.exec(path);
+    if (completeMatch && request.method === 'POST') {
+      const body = await readJsonBody(request, SOURCE_BODY_LIMIT);
+      const outcome = {
+        ok: body.ok === true,
+        result: body.result,
+        failure: typeof body.failure === 'string' ? body.failure : undefined,
+        evidence: Array.isArray(body.evidence) ? body.evidence : []
+      };
+      const accepted = await completeJob(setup.db, identity, completeMatch[1], outcome);
+      return jsonResponse(200, accepted);
+    }
+    return jsonResponse(404, { error: 'not-found', message: 'Unknown runner route' });
+  } catch (error) {
+    return errorResponse(error);
+  }
 }
 
 

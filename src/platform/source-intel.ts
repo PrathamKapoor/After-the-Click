@@ -63,8 +63,11 @@ export async function persistSourceSnapshot(db: WorkspaceDb, actor: Authenticate
     }).execute();
   }
   await db.updateTable('projects').set({ onboarding_step: 'review_candidates' }).where('id', '=', projectId).execute();
+  // Source changes invalidate reviewed mappings against the previous tree.
+  const { invalidateMappingsForNewSnapshot } = await import('./execution.ts');
+  const invalidated = await invalidateMappingsForNewSnapshot(db, projectId, identity.digest);
   const membership = await requireProjectMembership(db, actor.user.id, projectId);
-  await appendAudit(db, membership.workspaceId, actor.user.id, 'source.imported', snapshotId, JSON.stringify({ projectId, digest: identity.digest, fileCount: identity.fileCount, origin: meta.origin, repositoryRef: meta.repositoryRef ?? null }));
+  await appendAudit(db, membership.workspaceId, actor.user.id, 'source.imported', snapshotId, JSON.stringify({ projectId, digest: identity.digest, fileCount: identity.fileCount, origin: meta.origin, repositoryRef: meta.repositoryRef ?? null, invalidatedMappings: invalidated }));
   return { snapshotId, digest: identity.digest, fileCount: identity.fileCount, byteCount: identity.byteCount, candidates: discovery.candidates, onboardingStep: 'review_candidates' };
 }
 
