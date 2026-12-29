@@ -93,3 +93,12 @@
 .cand-route{color:var(--blue);border-color:#3e6a58}
 .cand-durable_effect{color:var(--accent);border-color:#4d7a68}
 .cand-client_call,.cand-ui_handler{color:var(--muted)}
+
+/* Mapping + runner lifecycle (phases 4-8) */
+.workspace-subheading{font-size:13px;font-weight:600;margin:8px 0}
+.workspace-select{border:1px solid #517468;border-radius:6px;background:#182524;color:var(--text);padding:10px;min-height:42px;max-width:520px}
+.workspace-actions-cell{display:grid;gap:4px;justify-items:end}
+.prov-static{color:var(--green);border-color:#55764a}
+.prov-inferred{color:var(--yellow);border-color:#6a542f}
+.prov-verified,.prov-observed{color:var(--accent);border-color:#4d7a68}
+.prov-unknown{color:var(--muted)}

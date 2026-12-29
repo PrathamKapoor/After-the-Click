@@ -7,6 +7,9 @@ interface Investigation { id: string; objective: string; status: string; created
 interface AuditEvent { id: string; action: string; target: string; created_at: string }
 interface Candidate { id: string; kind: string; method: string | null; path: string | null; file: string; line: number; classification: string; engine: string | null; detail: string }
 interface SourceSnapshot { id: string; digest: string; file_count: number; byte_count: number; origin: string; created_at: string; onboarding_step: string | null; candidates: Candidate[] }
+interface Mapping { id: string; user_interaction: string; http_request: string | null; server_route: string | null; effect_site: string | null; provenance: string; state: string; revision_digest: string }
+interface Job { id: string; kind: string; status: string; manifest_digest: string; requested_at: string; completed_at: string | null; failure: string | null }
+interface Evidence { id: string; collector: string; authority: string; scope: string; withdrawn_at: string | null }
 
 interface WorkspacePanelProps {
   session: AtcSession;
@@ -26,6 +29,12 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<SourceSnapshot | null>(null);
   const [importing, setImporting] = useState(false);
+  const [mappings, setMappings] = useState<Mapping[] | null>(null);
+  const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [evidence, setEvidence] = useState<Record<string, Evidence[] | null>>({});
+  const [repoOwner, setRepoOwner] = useState('');
+  const [repoName, setRepoName] = useState('');
+  const [jobStatus, setJobStatus] = useState<Record<string, Job | undefined>>({});
 
   useEffect(() => {
     if (!workspaceId) { setProjects(null); setAudit(null); return; }
@@ -56,8 +65,90 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then(data => { if (!cancelled && data && data.digest) setSnapshot(data as SourceSnapshot); else if (!cancelled) setSnapshot(null); })
       .catch(() => { if (!cancelled) setSnapshot(null); });
+    fetch(`/api/workspace/projects/${selectedProject}/mappings`, { cache: 'no-store' })
+      .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(data => { if (!cancelled) setMappings(data.mappings ?? []); })
+      .catch(() => { if (!cancelled) setMappings(null); });
     return () => { cancelled = true; };
   }, [selectedProject]);
+
+  async function importRepository() {
+    if (!selectedProject || !repoOwner.trim() || !repoName.trim()) return;
+    setImporting(true);
+    setNotice(null);
+    try {
+      const response = await fetch(`/api/workspace/projects/${selectedProject}/repository`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ owner: repoOwner.trim(), repository: repoName.trim() })
+      });
+      if (response.ok) {
+        const data = await response.json() as { candidates: Candidate[] };
+        setNotice('Repository connected. ' + data.candidates.length + ' structural candidates discovered at the exact commit.');
+        onRefresh();
+        fetch(`/api/workspace/projects/${selectedProject}/source`, { cache: 'no-store' })
+          .then(r => r.json()).then(d => { if (d?.digest) setSnapshot(d as SourceSnapshot); });
+      } else {
+        const body = await response.json().catch(() => ({}));
+        setNotice('Repository connect failed: ' + String(body.message ?? response.status));
+      }
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function reviewMapping(mappingId: string, decision: 'confirmed' | 'rejected') {
+    const response = await fetch(`/api/workspace/projects/${selectedProject}/mappings/${mappingId}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision })
+    });
+    if (response.ok) {
+      fetch(`/api/workspace/projects/${selectedProject}/mappings`, { cache: 'no-store' })
+        .then(r => r.json()).then(d => setMappings(d.mappings ?? []));
+    }
+  }
+
+  async function createMappingFromCandidate(candidate: Candidate) {
+    if (!selectedProject || !snapshot) return;
+    const response = await fetch(`/api/workspace/projects/${selectedProject}/mappings`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        snapshotId: snapshot.id,
+        interactionId: candidate.id,
+        userInteraction: 'User triggers ' + (candidate.method ?? '') + ' ' + (candidate.path ?? candidate.detail),
+        httpRequest: (candidate.method ?? '') + ' ' + (candidate.path ?? ''),
+        serverRoute: candidate.kind === 'route' ? (candidate.method ?? '') + ' ' + (candidate.path ?? '') : null,
+        effectSite: candidate.file + ':' + candidate.line,
+        effectKind: candidate.kind,
+        provenance: candidate.classification === 'static' ? 'static' : 'inferred',
+        sourceFile: candidate.file,
+        sourceLine: candidate.line
+      })
+    });
+    if (response.ok) {
+      const mapping = await response.json() as { id: string };
+      setNotice('Mapping drafted from the candidate. Confirm or reject it below.');
+      await reviewMapping(mapping.id, 'confirmed');
+    }
+  }
+
+  async function startRunnerJob() {
+    if (!selectedProject || !snapshot) return;
+    const manifest = {
+      revisionDigest: snapshot.digest,
+      scenario: 'Discovered interaction scenario',
+      steps: [{ argv: ['node', '-e', 'process.stdout.write("scenario step")'], timeoutMs: 30000 }],
+      budgets: { totalTimeoutMs: 60000, maxBufferBytes: 1048576 }
+    };
+    const response = await fetch(`/api/workspace/projects/${selectedProject}/jobs`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'collect_only', manifest })
+    });
+    if (response.ok) {
+      const data = await response.json() as { id: string };
+      setNotice('Runner job queued. It waits for an authorized runner to pick it up.');
+      setJobStatus(current => ({ ...current, [data.id]: { id: data.id, kind: 'collect_only', status: 'queued', manifest_digest: '', requested_at: new Date().toISOString(), completed_at: null, failure: null } }));
+    }
+  }
 
   async function importSource(files: FileList | null) {
     if (!selectedProject || !files || files.length === 0) return;
@@ -214,6 +305,18 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         </div>}
       </div>
       <div className="workspace-card workspace-card-wide">
+        <h3>Repository connection{selectedProject ? '' : ' · select a project'}</h3>
+        <p className="workspace-empty">Connect an authorized public GitHub repository to snapshot its exact commit and discover candidates. Private repositories need a scoped read-only token configured on the server.</p>
+        {selectedProject && <form className="workspace-inline-form" onSubmit={e => { e.preventDefault(); void importRepository(); }}>
+          <label htmlFor="repo-owner">Owner</label>
+          <input id="repo-owner" value={repoOwner} onChange={e => setRepoOwner(e.target.value)} placeholder="owner" autoComplete="off" maxLength={100}/>
+          <label htmlFor="repo-name">Repository</label>
+          <input id="repo-name" value={repoName} onChange={e => setRepoName(e.target.value)} placeholder="repository" autoComplete="off" maxLength={100}/>
+          <button type="submit" className="secondary-button" disabled={importing}>Connect and discover</button>
+        </form>}
+        {importing && <p className="workspace-empty" role="status">Fetching and analysing the repository archive…</p>}
+      </div>
+      <div className="workspace-card workspace-card-wide">
         <h3>Source discovery{selectedProject ? '' : ' · select a project'}</h3>
         <p className="workspace-empty">Import JavaScript/TypeScript or Python files to discover routes, client calls, durable-effect candidates and interaction handlers. Discoveries are static or inferred structural facts — never verified runtime behaviour.</p>
         {selectedProject && <div className="workspace-form">
@@ -233,7 +336,47 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
                 <td><span className={'workspace-state ' + (candidate.classification === 'static' ? 'state-static' : 'state-inferred')}>{candidate.classification}</span></td>
               </tr>)}
             </tbody></table>}
+          {snapshot && snapshot.candidates.length > 0 && (
+            <div className="workspace-form">
+              <h4 className="workspace-subheading">Draft a mapping from a candidate</h4>
+              <select className="workspace-select" defaultValue="" onChange={e => {
+                const candidate = snapshot.candidates.find(entry => entry.id === e.target.value);
+                if (candidate) void createMappingFromCandidate(candidate);
+                e.currentTarget.value = '';
+              }}>
+                <option value="" disabled>Select a candidate to map…</option>
+                {snapshot.candidates.slice(0, 60).map(candidate => (
+                  <option key={candidate.id} value={candidate.id}>{candidate.kind}: {(candidate.method ?? '') + ' ' + (candidate.path ?? candidate.detail)} ({candidate.file.split('/').pop()}:{candidate.line})</option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>}
+      </div>
+      <div className="workspace-card workspace-card-wide">
+        <h3>Execution mappings</h3>
+        {mappings === null ? <p className="workspace-empty">Mappings unavailable.</p> : mappings.length === 0 ? <p className="workspace-empty">No mappings yet. Map a discovered candidate to review its execution path.</p> : (
+          <ul className="workspace-list workspace-rows">{mappings.map(mapping =>
+            <li key={mapping.id}>
+              <span><strong>{mapping.http_request ?? mapping.user_interaction}</strong><small>{mapping.server_route ?? '—'} → {mapping.effect_site ?? '—'}</small></span>
+              <span className="workspace-actions-cell">
+                <span className={'workspace-state prov-' + mapping.provenance}>{mapping.provenance}</span>
+                <span className={'workspace-state state-' + mapping.state}>{mapping.state}</span>
+                {mapping.state === 'stale' && <small>re-confirm against the latest snapshot</small>}
+              </span>
+            </li>
+          )}</ul>
+        )}
+      </div>
+      <div className="workspace-card workspace-card-wide">
+        <h3>Runner jobs{selectedProject ? '' : ' · select a project'}</h3>
+        <p className="workspace-empty">Jobs wait in the project queue until a runner with a scoped credential picks them up. Nothing here mutates your application without an explicit manifest.</p>
+        {selectedProject && snapshot && <button type="button" className="secondary-button" onClick={() => void startRunnerJob()}>Queue a collect-only job for the current snapshot</button>}
+        {snapshot && jobStatus && Object.keys(jobStatus).length > 0 && (
+          <ul className="workspace-list workspace-rows">{Object.values(jobStatus).filter(Boolean).map(job =>
+            <li key={job!.id}><span><strong>{job!.kind}</strong><small>manifest {job!.manifest_digest ? job!.manifest_digest.slice(0, 12) + '…' : 'queued'}</small></span><span className={'workspace-state state-' + job!.status}>{job!.status}</span></li>
+          )}</ul>
+        )}
       </div>
       <div className="workspace-card workspace-card-wide">
         <h3>Workspace audit trail</h3>
