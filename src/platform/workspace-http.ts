@@ -1,7 +1,7 @@
 import type { Auth } from 'better-auth';
 import { WorkspaceError, appendAudit, createContract, createInvestigation, createProject, deleteAccount, exportUserData, getInvestigation, listAuditEvents, listContracts, listInvestigations, listProjects, userOverview, type AuthenticatedRequest } from './workspace.ts';
 import { importSourceSnapshot, importRepositorySnapshot, latestSourceSnapshot, type ImportedSnapshot } from './source-intel.ts';
-import { createMapping, listMappings, reviewMapping, createJob, cancelJob, getJob, listEvidence, withdrawEvidence, registerRunner, revokeRunner, authenticateRunner, leaseNextJob, heartbeatJob, completeJob, COLLECTOR_REGISTRY } from './execution.ts';
+import { createMapping, listMappings, reviewMapping, createJob, cancelJob, getJob, listEvidence, withdrawEvidence, registerRunner, revokeRunner, authenticateRunner, leaseNextJob, heartbeatJob, completeJob, COLLECTOR_REGISTRY, createExecutionBinding, listExecutionBindings } from './execution.ts';
 import { proposeObligations, listObligations, reviewObligation } from './obligations.ts';
 import { planInvestigation, advanceInvestigation, cancelInvestigation, getInvestigationDetail, listInvestigationsExt, exportInvestigationReport } from './investigation.ts';
 import type { AuthSetup } from './auth.ts';
@@ -158,6 +158,13 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
         await revokeRunner(setup.db, actor, second, fourth);
         return jsonResponse(200, { revoked: true });
       });
+    }
+    // Build 19 · application-bound execution bindings.
+    if (third === 'bindings' && !fourth && method === 'POST') {
+      return withSession(setup, request, async actor => jsonResponse(201, await createExecutionBinding(setup.db, actor, second, await readJsonBody(request) as never)));
+    }
+    if (third === 'bindings' && !fourth && method === 'GET') {
+      return withSession(setup, request, actor => listExecutionBindings(setup.db, actor, second).then(data => jsonResponse(200, { bindings: data })));
     }
     // Phase 4 · execution mappings (maps + review lifecycle).
     if (third === 'mappings' && !fourth) {

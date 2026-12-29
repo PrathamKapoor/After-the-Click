@@ -62,8 +62,20 @@ const obligations = await api(`/api/workspace/projects/${project.id}/obligations
 const target = obligations.obligations.find(o => o.kind === 'at_most_once');
 await api(`/api/workspace/projects/${project.id}/obligations/${target.id}`, 'POST', { decision: 'approved' });
 console.log('4. obligation reviewed and approved:', target.title);
+console.log('5a. execution binding created and approved for this exact revision (Build 19)');
+await api(`/api/workspace/projects/${project.id}/bindings`, 'POST', {
+  revisionDigest: snapshot.digest,
+  repositoryRef: 'local/sample-target',
+  runnerSelection: 'local',
+  startupManifest: JSON.stringify(['node', 'fixtures/retry-probe-target.mjs']),
+  readinessCheck: 'process-exit-after-evidence',
+  authorizedEndpoints: JSON.stringify(['POST /bookings', 'GET /bookings']),
+  collectorConfig: JSON.stringify(['sqlite', 'http']),
+  runtimeBudgetMs: 90000,
+  consent: true
+});
 const run = await api(`/api/workspace/projects/${project.id}/investigation-runs`, 'POST', { obligationId: target.id, budgetCents: 200 });
-console.log('5. investigation planned:', run.id.slice(0, 14) + '…');
+console.log('5b. investigation planned:', run.id.slice(0, 14) + '…');
 console.log('   known:', run.plan.known.length, 'items; needsVerification:', run.plan.needsVerification.length, 'items');
 await api(`/api/workspace/projects/${project.id}/investigation-runs/${run.id}/advance`, 'POST');
 console.log('6. repetition experiment queued; starting the local runner…');

@@ -103,6 +103,7 @@ async function executeJob(job) {
             completeness: 'full',
             sourceIdentity: manifest.revisionDigest,
             runId: job.id,
+            effectId: declaration.effectId,
             payload: { table: parsedOutput.durable.table, rows: parsedOutput.durable.rows, correlationKey: parsedOutput.correlationKey, operation: parsedOutput.scenario }
           });
         } else if (declaration.collector === 'http' && parsedOutput && Array.isArray(parsedOutput.attempts)) {
@@ -112,6 +113,7 @@ async function executeJob(job) {
             completeness: 'partial',
             sourceIdentity: manifest.revisionDigest,
             runId: job.id,
+            effectId: declaration.effectId,
             payload: { attempts: parsedOutput.attempts, attemptsMeta: parsedOutput.attemptsMeta ?? [], correlationKey: parsedOutput.correlationKey }
           });
         } else {

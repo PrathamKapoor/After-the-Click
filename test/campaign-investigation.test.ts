@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { resolve } from 'node:path';
 import { createAuthSetup, initializeAuthStorage } from '../src/platform/auth.ts';
 import { handleWorkspaceRequest, resolveSession, handleRunnerRequest } from '../src/platform/workspace-http.ts';
 import { evaluateObligation, EVALUATOR_VERSION, type EvidenceRecordView } from '../src/platform/obligations.ts';
@@ -41,37 +42,42 @@ function authed(user: { cookies: string }, path: string, init?: { method?: strin
   });
 }
 
-function record(id: string, authority: EvidenceRecordView['authority'], completeness: EvidenceRecordView['completeness'], payload: Record<string, unknown>, withdrawn = false): EvidenceRecordView {
-  return { id, collector: authority === 'primary-record' ? 'sqlite' : authority === 'response' ? 'http' : 'otel', authority, completeness, scope: 'test', payloadDigest: '0'.repeat(64), withdrawn, payload, recordedAt: new Date().toISOString() };
+const BOUND_EFFECT = 'route:POST /bookings';
+const boundCtx = { effectId: BOUND_EFFECT, correlationScope: 'test' };
+
+function record(id: string, payload: Record<string, unknown>, opts?: { authority?: EvidenceRecordView['authority']; completeness?: EvidenceRecordView['completeness']; withdrawn?: boolean; effectId?: string }): EvidenceRecordView {
+  const authority = opts?.authority ?? 'primary-record';
+  return { id, collector: authority === 'primary-record' ? 'sqlite' : authority === 'response' ? 'http' : 'otel', authority, completeness: opts?.completeness ?? 'full', scope: 'test', payloadDigest: '0'.repeat(64), withdrawn: opts?.withdrawn ?? false, payload, recordedAt: new Date().toISOString(), effectId: opts?.effectId ?? BOUND_EFFECT };
 }
 
 const AT_MOST_ONCE = JSON.stringify({ effect: '/bookings', expectation: 'count_at_most_one' });
 
-test('evaluator: durable rows, completeness and withdrawal drive four-valued verdicts', () => {
+test('evaluator: bound evidence, completeness and withdrawal drive four-valued verdicts', () => {
+  const predicate = JSON.stringify({ effect: '/bookings', expectation: 'count_at_most_one' });
   // One durable row after both attempts → supported.
-  const supported = evaluateObligation(AT_MOST_ONCE, [record('e1', 'primary-record', 'full', { table: 'bookings', rows: [{ id: 'b1' }] })], {});
+  const supported = evaluateObligation(predicate, [record('e1', { table: 'bookings', rows: [{ id: 'b1' }] })], boundCtx);
   assert.equal(supported.verdict, 'supported');
   assert.equal(supported.evaluatorVersion, EVALUATOR_VERSION);
   // Two durable rows → contradicted regardless of completeness.
-  const contradicted = evaluateObligation(AT_MOST_ONCE, [record('e1', 'primary-record', 'partial', { table: 'bookings', rows: [{ id: 'b1' }, { id: 'b2' }] })], {});
+  const contradicted = evaluateObligation(predicate, [record('e1', { table: 'bookings', rows: [{ id: 'b1' }, { id: 'b2' }] }, { completeness: 'partial' })], boundCtx);
   assert.equal(contradicted.verdict, 'contradicted');
   // HTTP responses alone never prove durability.
-  const responsesOnly = evaluateObligation(AT_MOT_ONCE_SAFE(), [record('h1', 'response', 'full', { attempts: [{ attempt: 1 }, { attempt: 2 }] })], {});
+  const responsesOnly = evaluateObligation(predicate, [record('h1', { attempts: [{ attempt: 1 }, { attempt: 2 }] }, { authority: 'response' })], boundCtx);
   assert.equal(responsesOnly.verdict, 'unresolved');
   assert.match(responsesOnly.reason, /Durable readback/);
   // Incomplete read with zero rows stays unresolved — absence is not proof.
-  const incomplete = evaluateObligation(AT_MOST_ONCE, [record('e1', 'primary-record', 'partial', { table: 'bookings', rows: [] })], {});
+  const incomplete = evaluateObligation(predicate, [record('e1', { table: 'bookings', rows: [] }, { completeness: 'partial' })], boundCtx);
   assert.equal(incomplete.verdict, 'unresolved');
   assert.match(incomplete.reason, /absence is not proof/i);
   // Withdrawn evidence removes itself from the verdict.
-  const withdrawn = evaluateObligation(AT_MOST_ONCE, [record('e1', 'primary-record', 'full', { table: 'bookings', rows: [{ id: 'b1' }] }, true)], {});
+  const withdrawn = evaluateObligation(predicate, [record('e1', { table: 'bookings', rows: [{ id: 'b1' }] }, { withdrawn: true })], boundCtx);
   assert.equal(withdrawn.verdict, 'unresolved');
   // Exactly-once requires a complete read even when one row is seen.
-  const exactlyOnce = evaluateObligation(JSON.stringify({ effect: 'bookings', expectation: 'count_exactly_one' }), [record('e1', 'primary-record', 'partial', { table: 'bookings', rows: [{ id: 'b1' }] })], {});
+  const exactlyOnce = evaluateObligation(JSON.stringify({ effect: 'bookings', expectation: 'count_exactly_one' }), [record('e1', { table: 'bookings', rows: [{ id: 'b1' }] }, { completeness: 'partial' })], boundCtx);
   assert.equal(exactlyOnce.verdict, 'unresolved');
-  assert.match(exactlyOnce.reason, /lower bound/);
+  assert.match(exactlyOnce.reason, /lower bound|partial read/);
   // No evidence at all.
-  const none = evaluateObligation(AT_MOST_ONCE, [], {});
+  const none = evaluateObligation(predicate, [], boundCtx);
   assert.equal(none.verdict, 'unresolved');
 });
 
@@ -129,6 +135,30 @@ async function startRunnerBridge(user: { setup: Available; cookies: string }, to
   return { server, url: 'http://127.0.0.1:' + port };
 }
 
+/** Build 19: investigations bind to an approved execution binding for the
+ *  exact revision. The helper creates and approves one whose startup manifest
+ *  runs the bundled demonstration target — used only by tests exercising the
+ *  labelled sample path. */
+async function approveBinding(user: { setup: Available; cookies: string }, projectId: string, revisionDigest: string): Promise<string> {
+  const created = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${projectId}/bindings`, {
+    method: 'POST',
+    body: {
+      revisionDigest,
+      repositoryRef: 'local/sample-target',
+      runnerSelection: 'local',
+      startupManifest: JSON.stringify(['node', 'fixtures/retry-probe-target.mjs']),
+      readinessCheck: 'process-exit-after-evidence',
+      authorizedEndpoints: JSON.stringify(['POST /bookings', 'GET /bookings']),
+      collectorConfig: JSON.stringify(['sqlite', 'http']),
+      cleanupProcedure: 'remove the disposable work directory',
+      runtimeBudgetMs: 90000,
+      consent: true
+    }
+  }))).json() as { id: string };
+  assert.ok(created.id, 'binding must be created');
+  return created.id;
+}
+
 test('full investigation lifecycle: plan → real runner execution → evidence → verdict → finding → report', { concurrency: false, timeout: 120000 }, async t => {
   const user = await createUser('investigator');
   const overview = await (await handleWorkspaceRequest(user.setup, authed(user, '/api/workspace/overview'))).json() as { workspaces: { id: string }[] };
@@ -138,12 +168,17 @@ test('full investigation lifecycle: plan → real runner execution → evidence 
     method: 'POST',
     body: { origin: 'upload', files: [{ path: 'server.js', content: "app.post('/bookings', h);\n" }] }
   }));
-  const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { id: string };
+  const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { id: string; digest: string };
   await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`, { method: 'POST', body: { snapshotId: snapshot.id } }));
   const obligations = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`))).json() as { obligations: { id: string; kind: string }[] };
   const target = obligations.obligations.find(obligation => obligation.kind === 'at_most_once');
   assert.ok(target, 'an at-most-once obligation exists');
   const approved = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations/${target.id}`, { method: 'POST', body: { decision: 'approved' } }))).json();
+
+  // Build 19: approve an execution binding for the exact revision before
+  // investigating. The binding's startup manifest runs the labelled sample
+  // target; the investigation must refuse to run without it.
+  await approveBinding(user, project.id, snapshot.digest);
 
   // Start the investigation.
   const started = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs`, { method: 'POST', body: { obligationId: target.id, budgetCents: 500 } }))) .json() as { id: string; plan: { experiments: { name: string }[]; needsVerification: string[] } };
@@ -184,7 +219,7 @@ test('full investigation lifecycle: plan → real runner execution → evidence 
   assert.equal(report.machine.reportVersion, 'atc-report-1');
   assert.equal(report.machine.investigation.verdict, 'supported');
   assert.match(report.human, /# After the Click investigation report/);
-  assert.match(report.human, /atc-eval-3/);
+  assert.match(report.human, /atc-eval-4/);
 });
 
 test('the engine detects a seeded duplicate mutant: real run contradicts the obligation', { concurrency: false, timeout: 120000 }, async t => {
@@ -199,19 +234,22 @@ test('the engine detects a seeded duplicate mutant: real run contradicts the obl
   await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`, {
     method: 'POST', body: { origin: 'upload', files: [{ path: 'server.js', content: "app.post('/bookings', h);\n" }] }
   }));
-  const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { id: string };
+  const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { id: string; digest: string };
   await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`, { method: 'POST', body: { snapshotId: snapshot.id } }));
   const obligations = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`))).json() as { obligations: { id: string; kind: string }[] };
   const target = obligations.obligations.find(obligation => obligation.kind === 'at_most_once');
   // Queue a mutant-mode experiment directly through the job API (the same
-  // manifest shape the engine builds, with the duplicate behaviour flag).
+  // manifest shape the engine builds, with the duplicate behaviour flag and
+  // the obligation's effect binding).
+  const obligationsFull = await user.setup.db.selectFrom('obligations').where('id', '=', (target as { id: string }).id).select(['effect_id']).executeTakeFirst();
+  const mutantEffectId = obligationsFull?.effect_id ?? undefined;
   const mutantManifest = {
     revisionDigest: 'c'.repeat(64),
     scenario: 'repetition-experiment',
     steps: [{
-      argv: ['node', 'fixtures/retry-probe-target.mjs'.replace('fixtures/', new URL('file://' + process.cwd().replaceAll('\\', '/') + '/fixtures/').pathname.replace(/^\//, '')), '--behavior', 'duplicate'],
+      argv: ['node', resolve('fixtures/retry-probe-target.mjs'), '--behavior', 'duplicate'],
       timeoutMs: 60000,
-      producesEvidence: [{ collector: 'sqlite', scope: 'durable readback after both attempts', authority: 'primary-record', uri: '' }]
+      producesEvidence: [{ collector: 'sqlite', scope: 'durable readback after both attempts', authority: 'primary-record', uri: '', effectId: mutantEffectId }]
     }],
     budgets: { totalTimeoutMs: 90000, maxBufferBytes: 4194304 }
   };
@@ -229,20 +267,88 @@ test('the engine detects a seeded duplicate mutant: real run contradicts the obl
     jobStatus = ((await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/jobs/${job.id}`))).json()) as { status: string }).status;
   }
   assert.equal(jobStatus, 'complete');
-  // Evaluate the collected evidence through atc-eval-3 against the obligation.
+  // Evaluate the collected evidence through atc-eval-4 against the obligation.
   const evidence = (await user.setup.db.selectFrom('evidence_records').where('job_id', '=', job.id).selectAll().execute()) as unknown as Array<Record<string, unknown>>;
   const views: EvidenceRecordView[] = evidence.map(record => ({
     id: String(record.id), collector: String(record.collector),
     authority: record.authority as EvidenceRecordView['authority'],
     completeness: record.completeness as EvidenceRecordView['completeness'],
-    scope: String(record.scope), payloadDigest: String(record.payload_digest),
+    scope: record.run_id ? String(record.run_id) : String(record.scope), payloadDigest: String(record.payload_digest),
     withdrawn: record.withdrawn_at !== null,
     payload: JSON.parse(String(record.payload)) as Record<string, unknown>,
-    recordedAt: String(record.recorded_at)
+    recordedAt: String(record.recorded_at),
+    effectId: record.effect_id === null || record.effect_id === undefined ? undefined : String(record.effect_id)
   }));
-  const evaluation = evaluateObligation(JSON.stringify({ effect: '/bookings', expectation: 'count_at_most_one' }), views, {});
+  const evaluation = evaluateObligation(JSON.stringify({ effect: '/bookings', expectation: 'count_at_most_one' }), views, { effectId: mutantEffectId, correlationScope: String(evidence[0]?.run_id ?? job.id) });
+  const storedJob = await user.setup.db.selectFrom('execution_jobs').where('id', '=', job.id).select(['manifest']).executeTakeFirst();
   assert.equal(evaluation.verdict, 'contradicted', 'the seeded duplicate must be caught from real evidence');
   assert.equal(evaluation.countedRows, 2);
+});
+
+test('evidence withdrawal invalidates dependent findings (Build 18F)', { concurrency: false }, async () => {
+  const user = await createUser('withdrawal-invalidator');
+  const overview = await (await handleWorkspaceRequest(user.setup, authed(user, '/api/workspace/overview'))).json() as { workspaces: { id: string }[] };
+  const workspaceId = overview.workspaces[0].id;
+  const project = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/workspaces/${workspaceId}/projects`, { method: 'POST', body: { name: 'Withdrawal' } }))).json() as { id: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`, {
+    method: 'POST', body: { origin: 'upload', files: [{ path: 'server.js', content: "app.post('/bookings', h);\n" }] }
+  }));
+  const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { id: string; digest: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`, { method: 'POST', body: { snapshotId: snapshot.id } }));
+  const obligations = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`))).json() as { obligations: { id: string; kind: string }[] };
+  await approveBinding(user, project.id, snapshot.digest);
+  const started = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs`, { method: 'POST', body: { obligationId: obligations.obligations.find(o => o.kind === 'at_most_once')?.id } }))).json() as { id: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}/advance`, { method: 'POST' }));
+  const detail = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}`))).json() as { checkpoint: string | null };
+  const jobId = (JSON.parse(detail.checkpoint ?? '{}') as { jobId?: string }).jobId;
+  assert.ok(jobId);
+  // Lease the queued experiment with this runner, then complete it with
+  // supporting evidence; afterwards the evidence is withdrawn.
+  const runnerToken = ((await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/runners`, { method: 'POST', body: {} }))).json() as { token: string }).token);
+  const boundEffectId = (await user.setup.db.selectFrom('obligations').where('id', '=', obligations.obligations.find(o => o.kind === 'at_most_once')?.id ?? '').select(['effect_id']).executeTakeFirst())?.effect_id ?? undefined;
+  assert.ok(boundEffectId, 'the obligation must have an effect binding');
+  const lease = await handleRunnerRequest(user.setup, new Request(ORIGIN + '/api/runner/poll', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + runnerToken }, body: '{}' }));
+  assert.equal(lease.status, 200);
+  const completion = await handleRunnerRequest(user.setup, new Request(ORIGIN + `/api/runner/jobs/${jobId}/complete`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + runnerToken },
+    body: JSON.stringify({ ok: true, result: { scenario: 'x' }, evidence: [{ collector: 'sqlite', scope: 'bookings', effectId: boundEffectId, payload: { table: 'bookings', rows: [{ id: 'b1' }] } }] })
+  }));
+  assert.equal(completion.status, 200);
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}/advance`, { method: 'POST' }));
+  let runDetail = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}`))).json() as { status: string; verdict: string | null; findings: { verdict: string }[] };
+  assert.equal(runDetail.status, 'complete');
+  // Withdraw the supporting evidence; the finding must be superseded.
+  const evidence = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/jobs/${jobId}/evidence`))).json() as { evidence: { id: string }[] };
+  assert.ok(evidence.evidence.length >= 1);
+  const withdrawn = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/jobs/${jobId}/evidence`, {
+    method: 'POST', body: { evidenceId: evidence.evidence[0].id, reason: 'collector window exceeded the run' }
+  }))).json() as { withdrawn_at: string | null };
+  assert.ok(withdrawn.withdrawn_at);
+  runDetail = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}`))).json() as typeof runDetail;
+  assert.ok(runDetail.findings.length >= 1, 'a finding was recorded before withdrawal');
+  const findings = await user.setup.db.selectFrom('findings').where('investigation_id', '=', started.id).selectAll().execute();
+  assert.ok(findings.every(finding => finding.superseded_at !== null), 'dependent findings must be marked superseded after withdrawal');
+});
+
+test('investigations without an execution binding stop with an explicit diagnostic (Build 19)', { concurrency: false }, async () => {
+  const user = await createUser('binding-guard');
+  const overview = await (await handleWorkspaceRequest(user.setup, authed(user, '/api/workspace/overview'))).json() as { workspaces: { id: string }[] };
+  const workspaceId = overview.workspaces[0].id;
+  const project = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/workspaces/${workspaceId}/projects`, { method: 'POST', body: { name: 'Unbound' } }))).json() as { id: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`, {
+    method: 'POST', body: { origin: 'upload', files: [{ path: 'server.js', content: "app.post('/bookings', h);\n" }] }
+  }));
+  const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { id: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`, { method: 'POST', body: { snapshotId: snapshot.id } }));
+  const obligations = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`))).json() as { obligations: { id: string }[] };
+  const started = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs`, { method: 'POST', body: { obligationId: obligations.obligations[0].id } }))).json() as { id: string };
+  const outcome = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}/advance`, { method: 'POST' }))).json() as { status: string; message: string };
+  assert.equal(outcome.status, 'complete');
+  assert.match(outcome.message, /execution binding/i, 'the engine must explain the missing binding instead of substituting a sample');
+  const detail = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}`))).json() as { conclusion: string | null; verdict: string | null };
+  assert.match(detail.conclusion ?? '', /execution binding/i);
+  assert.equal(detail.verdict, 'unresolved');
 });
 
 test('cancellation stops an in-flight investigation and cancels its queued experiment', async () => {
@@ -255,6 +361,7 @@ test('cancellation stops an in-flight investigation and cancels its queued exper
   }));
   const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { id: string };
   await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`, { method: 'POST', body: { snapshotId: snapshot.id } }));
+  await approveBinding(user, project.id, (await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { digest: string }).digest);
   const obligations = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`))).json() as { obligations: { id: string }[] };
   const started = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs`, { method: 'POST', body: { obligationId: obligations.obligations[0].id } }))).json() as { id: string };
   await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}/advance`, { method: 'POST' }));
@@ -275,6 +382,7 @@ test('a failed experiment yields an explicit unresolved result, never a false sa
   }));
   const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { id: string };
   await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`, { method: 'POST', body: { snapshotId: snapshot.id } }));
+  await approveBinding(user, project.id, (await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { digest: string }).digest);
   const obligations = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`))).json() as { obligations: { id: string }[] };
   const started = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs`, { method: 'POST', body: { obligationId: obligations.obligations[0].id } }))).json() as { id: string };
   await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}/advance`, { method: 'POST' }));

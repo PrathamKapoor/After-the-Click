@@ -186,6 +186,7 @@ export interface ExecutionJobTable {
 export interface EvidenceRecordTable {
   id: string;
   job_id: string;
+  effect_id: string | null;
   collector: string;
   collector_version: string;
   scope: string;
@@ -210,6 +211,7 @@ export interface ObligationTable {
   description: string;
   entity: string | null;
   operation: string | null;
+  effect_id: string | null;
   required_evidence: string;
   limitations: string;
   review_state: string;
@@ -249,6 +251,8 @@ export interface InvestigationStepTable {
 export interface FindingTable {
   id: string;
   investigation_id: string;
+  superseded_at: string | null;
+  superseded_reason: string | null;
   project_id: string;
   title: string;
   severity: string;
@@ -262,6 +266,25 @@ export interface FindingTable {
   remediation: string;
   remediation_verified: number;
   created_at: string;
+}
+export interface ExecutionBindingTable {
+  id: string;
+  project_id: string;
+  revision_digest: string;
+  repository_ref: string | null;
+  runner_selection: string;
+  startup_manifest: string;
+  readiness_check: string;
+  authorized_endpoints: string;
+  collector_config: string;
+  cleanup_procedure: string;
+  runtime_budget_ms: number;
+  consent: number;
+  approved_by: string | null;
+  approved_at: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
 }
 export interface MigrationTable {
   id: string;
@@ -288,6 +311,7 @@ export interface AtcWorkspaceDatabase {
   execution_jobs: ExecutionJobTable;
   evidence_records: EvidenceRecordTable;
   obligations: ObligationTable;
+  execution_bindings: ExecutionBindingTable;
   investigations_ext: InvestigationExtTable;
   investigation_steps: InvestigationStepTable;
   findings: FindingTable;
@@ -317,6 +341,14 @@ const EXECUTION_DDL = [
   `create index if not exists execution_jobs_project_idx on execution_jobs (project_id)`,
   `create table if not exists evidence_records (id text not null primary key, job_id text not null references execution_jobs (id) on delete cascade, collector text not null, collector_version text not null, scope text not null, authority text not null check (authority in ('primary-record','telemetry','response','derived')), completeness text not null check (completeness in ('full','partial','unknown')) default 'partial', source_identity text, run_id text, recorded_at text not null, payload_digest text not null, payload text not null, withdrawn_at text, withdrawn_by text, withdrawal_reason text)`,
   `create index if not exists evidence_records_job_idx on evidence_records (job_id)`
+];
+
+const CAMPAIGN_DDL = [
+  `alter table evidence_records add column effect_id text`,
+  `alter table obligations add column effect_id text`,
+  `alter table findings add column superseded_at text`,
+  `alter table findings add column superseded_reason text`,
+  `create table if not exists execution_bindings (id text not null primary key, project_id text not null references projects (id) on delete cascade, revision_digest text not null, repository_ref text, runner_selection text not null, startup_manifest text not null, readiness_check text not null, authorized_endpoints text not null, collector_config text not null, cleanup_procedure text not null, runtime_budget_ms integer not null default 300000, consent integer not null default 0, approved_by text, approved_at text, status text not null check (status in ('draft','approved','superseded')) default 'draft', created_at text not null, updated_at text not null)`
 ];
 
 const INVESTIGATION_DDL = [
@@ -427,5 +459,6 @@ export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'po
   await run('003-source-intelligence', SOURCE_INTELLIGENCE_DDL);
   await run('004-execution-layer', EXECUTION_DDL);
   await run('005-investigation-layer', INVESTIGATION_DDL);
+  await run('006-campaign-integrity', CAMPAIGN_DDL);
   return result;
 }

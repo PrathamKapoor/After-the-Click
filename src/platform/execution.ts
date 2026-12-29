@@ -170,7 +170,7 @@ export interface ManifestStep {
   argv: string[];
   timeoutMs?: number;
   maxBufferBytes?: number;
-  producesEvidence?: { collector: string; scope: string; authority: string; uri: string }[];
+  producesEvidence?: { collector: string; scope: string; authority: string; uri: string; effectId?: string | undefined }[];
 }
 
 export interface ExecutionManifest {
@@ -207,7 +207,8 @@ export function parseManifest(raw: unknown): ExecutionManifest {
       maxBufferBytes: typeof record.maxBufferBytes === 'number' && record.maxBufferBytes > 0 ? Math.min(record.maxBufferBytes, 8 * 1024 * 1024) : 1024 * 1024,
       producesEvidence: Array.isArray(record.producesEvidence)
         ? (record.producesEvidence as Record<string, unknown>[]).filter(entry => entry && typeof entry.collector === 'string' && typeof entry.scope === 'string' && typeof entry.authority === 'string').slice(0, 10).map(entry => ({
-            collector: String(entry.collector), scope: String(entry.scope), authority: String(entry.authority), uri: String(entry.uri ?? '')
+            collector: String(entry.collector), scope: String(entry.scope), authority: String(entry.authority), uri: String(entry.uri ?? ''),
+            effectId: typeof entry.effectId === 'string' && entry.effectId.trim() !== '' ? entry.effectId.slice(0, 256) : undefined
           }))
         : undefined
     };
@@ -344,10 +345,11 @@ export async function storeEvidence(db: WorkspaceDb, jobId: string, record: unkn
   const descriptor = COLLECTOR_REGISTRY.find(item => item.name === collector);
   if (!descriptor) return 0;
   const payload = typeof entry.payload === 'object' && entry.payload !== null ? JSON.stringify(entry.payload) : null;
+  const effectId = typeof entry.effectId === 'string' && entry.effectId.trim() !== '' ? entry.effectId.slice(0, 256) : null;
   if (!payload || payload.length > 1024 * 1024) return 0;
   const id = 'evd-' + randomUUID();
   await db.insertInto('evidence_records').values({
-    id, job_id: jobId, collector: descriptor.name, collector_version: descriptor.version,
+    id, job_id: jobId, effect_id: effectId, collector: descriptor.name, collector_version: descriptor.version,
     scope: typeof entry.scope === 'string' ? entry.scope.slice(0, 256) : 'run',
     authority: descriptor.authority,
     completeness: entry.completeness === 'full' || entry.completeness === 'partial' || entry.completeness === 'unknown' ? entry.completeness : descriptor.completeness,
@@ -367,7 +369,7 @@ export async function listEvidence(db: WorkspaceDb, actor: AuthenticatedRequest,
   return (await db.selectFrom('evidence_records')
     .where('job_id', '=', jobId)
     .orderBy('recorded_at', 'asc')
-    .select(['id', 'collector', 'collector_version', 'scope', 'authority', 'completeness', 'source_identity', 'run_id', 'recorded_at', 'payload_digest', 'payload', 'withdrawn_at', 'withdrawn_by', 'withdrawal_reason'])
+    .select(['id', 'collector', 'collector_version', 'scope', 'authority', 'completeness', 'source_identity', 'run_id', 'recorded_at', 'payload_digest', 'payload', 'withdrawn_at', 'withdrawn_by', 'withdrawal_reason', 'effect_id'])
     .limit(500)
     .execute()) as unknown as Record<string, unknown>[];}
 
@@ -388,8 +390,114 @@ export async function withdrawEvidence(db: WorkspaceDb, actor: AuthenticatedRequ
     withdrawal_reason: assertText(reason, 'withdrawal reason')
   }).where('id', '=', evidenceId).execute();
   await appendAudit(db, project.workspaceId, actor.user.id, 'evidence.withdrawn', evidenceId, JSON.stringify({ projectId, jobId, reason: assertText(reason, 'withdrawal reason') }));
+  await supersedeFindingsForEvidence(db, jobId, evidenceId, assertText(reason, 'withdrawal reason'));
   const updated = await db.selectFrom('evidence_records').where('id', '=', evidenceId).selectAll().executeTakeFirst();
   return updated as unknown as Record<string, unknown>;
+}
+
+/** Material modification of evidence invalidates dependent current
+ *  findings: their conclusions were derived from evidence that no longer
+ *  stands. Historical reports keep the superseded finding visible and
+ *  clearly marked. */
+export async function supersedeFindingsForEvidence(db: WorkspaceDb, jobId: string, evidenceId: string, reason: string): Promise<number> {
+  const dependent = await db.selectFrom('investigation_steps')
+    .where('job_id', '=', jobId)
+    .select(['investigation_id'])
+    .execute();
+  const investigationIds = [...new Set(dependent.map(row => row.investigation_id))];
+  let count = 0;
+  for (const investigationId of investigationIds) {
+    const findings = await db.selectFrom('findings')
+      .where('investigation_id', '=', investigationId)
+      .where('superseded_at', 'is', null)
+      .select(['id'])
+      .execute();
+    for (const finding of findings) {
+      await db.updateTable('findings').set({
+        superseded_at: new Date().toISOString(),
+        superseded_reason: 'Superseded: supporting evidence ' + evidenceId.slice(0, 12) + '… was withdrawn (' + reason.slice(0, 120) + ').'
+      }).where('id', '=', finding.id).execute();
+      count += 1;
+    }
+  }
+  return count;
+}
+
+// ---------------------------------------------------------------------------
+// Build 19 · application-bound execution
+// ---------------------------------------------------------------------------
+
+export interface BindingInput {
+  revisionDigest: unknown;
+  repositoryRef?: unknown;
+  runnerSelection?: unknown;
+  startupManifest: unknown;      // argv array of the application's own start command
+  readinessCheck: unknown;       // URL or command the runner polls before experiments
+  authorizedEndpoints: unknown;  // explicit list of endpoints experiments may touch
+  collectorConfig: unknown;      // collectors to attach
+  cleanupProcedure?: unknown;
+  runtimeBudgetMs?: unknown;
+  consent: unknown;              // explicit human consent for executing THIS app
+}
+
+function assertBindingText(value: unknown, field: string, max = 4096): string {
+  if (typeof value !== 'string' || value.trim() === '') throw new WorkspaceError('invalid-input', field + ' is required', 400);
+  if (value.length > max) throw new WorkspaceError('invalid-input', field + ' too large', 413);
+  return value.trim();
+}
+
+export async function createExecutionBinding(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, input: BindingInput): Promise<{ id: string }> {
+  const project = await requireProjectMembership(db, actor.user.id, projectId);
+  if (!['owner', 'editor'].includes(project.role)) throw new WorkspaceError('forbidden', 'Only owners and editors may create execution bindings', 403);
+  const revisionDigest = assertBindingText(input.revisionDigest, 'revisionDigest', 64);
+  if (!/^[a-f0-9]{64}$/.test(revisionDigest)) throw new WorkspaceError('invalid-input', 'revisionDigest must be a sha256 hex digest', 400);
+  const startupManifest = assertBindingText(input.startupManifest, 'startupManifest');
+  // Startup manifests are argv arrays; shell interpreters are refused here
+  // exactly as they are in experiment manifests.
+  let argv: string[] = [];
+  try {
+    const parsed = JSON.parse(startupManifest) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 64 || parsed.some(part => typeof part !== 'string' || part.length > 512)) {
+      throw new Error('shape');
+    }
+    argv = parsed as string[];
+  } catch {
+    throw new WorkspaceError('invalid-input', 'startupManifest must be a JSON array of 1-64 argv strings', 400);
+  }
+  if (/^(sh|bash|zsh|dash|ksh|fish|csh|tcsh|cmd|cmd\.exe|powershell|powershell\.exe|pwsh|pwsh\.exe)$/i.test(argv[0])) {
+    throw new WorkspaceError('invalid-input', 'Shell interpreters are not permitted in startup manifests', 400);
+  }
+  const consent = input.consent === true;
+  const id = 'bnd-' + randomUUID();
+  const now = new Date().toISOString();
+  await db.insertInto('execution_bindings').values({
+    id, project_id: projectId, revision_digest: revisionDigest,
+    repository_ref: typeof input.repositoryRef === 'string' ? input.repositoryRef.slice(0, 256) : null,
+    runner_selection: assertBindingText(input.runnerSelection ?? 'local', 'runnerSelection', 128),
+    startup_manifest: JSON.stringify(argv),
+    readiness_check: assertBindingText(input.readinessCheck, 'readinessCheck', 1024),
+    authorized_endpoints: assertBindingText(input.authorizedEndpoints, 'authorizedEndpoints', 4096),
+    collector_config: assertBindingText(input.collectorConfig, 'collectorConfig', 4096),
+    cleanup_procedure: typeof input.cleanupProcedure === 'string' ? input.cleanupProcedure.slice(0, 2048) : 'remove the disposable work directory',
+    runtime_budget_ms: typeof input.runtimeBudgetMs === 'number' && input.runtimeBudgetMs > 0 ? Math.min(input.runtimeBudgetMs, 900000) : 300000,
+    consent: consent ? 1 : 0,
+    approved_by: consent ? actor.user.id : null,
+    approved_at: consent ? now : null,
+    status: consent ? 'approved' : 'draft',
+    created_at: now, updated_at: now
+  }).execute();
+  await appendAudit(db, project.workspaceId, actor.user.id, 'binding.created', id, JSON.stringify({ projectId, revisionDigest: revisionDigest.slice(0, 12), consent }));
+  return { id };
+}
+
+export async function listExecutionBindings(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string): Promise<Record<string, unknown>[]> {
+  await requireProjectMembership(db, actor.user.id, projectId);
+  return (await db.selectFrom('execution_bindings')
+    .where('project_id', '=', projectId)
+    .orderBy('updated_at', 'desc')
+    .select(['id', 'revision_digest', 'repository_ref', 'runner_selection', 'readiness_check', 'authorized_endpoints', 'runtime_budget_ms', 'consent', 'status', 'approved_by', 'approved_at', 'created_at', 'updated_at'])
+    .limit(50)
+    .execute()) as unknown as Record<string, unknown>[];
 }
 
 export async function getJob(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, jobId: string): Promise<Record<string, unknown>> {

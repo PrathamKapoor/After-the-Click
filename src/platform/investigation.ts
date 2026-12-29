@@ -7,7 +7,7 @@
 // Inference providers may assist hypothesis generation elsewhere; this
 // engine itself is deterministic and never treats model output as evidence.
 import { randomUUID, createHash } from 'node:crypto';
-import { resolve as resolvePath } from 'node:path';
+import * as path from 'node:path';
 import type { WorkspaceDb } from './db.ts';
 import { WorkspaceError, appendAudit, requireProjectMembership, type AuthenticatedRequest } from './workspace.ts';
 import { evaluateObligation, type EvidenceRecordView, type Evaluation, type Verdict } from './obligations.ts';
@@ -94,7 +94,7 @@ export interface ExperimentSpec {
   manifest: {
     revisionDigest: string;
     scenario: string;
-    steps: { argv: string[]; timeoutMs?: number; maxBufferBytes?: number; producesEvidence?: { collector: string; scope: string; authority: string; uri: string }[] }[];
+    steps: { argv: string[]; timeoutMs?: number; maxBufferBytes?: number; producesEvidence?: { collector: string; scope: string; authority: string; uri: string; effectId?: string | undefined }[] }[];
     budgets: { totalTimeoutMs: number; maxBufferBytes: number };
   };
 }
@@ -104,8 +104,9 @@ export interface ExperimentSpec {
  *  responses and durable SQLite readback. This is generic: the fixture
  *  target is an authorized local demonstration application, not baked-in
  *  logic for any specific customer app. `behavior` selects the fixture's
- *  idempotent (default) or duplicate (seeded mutant) mode. */
-export function buildRepetitionExperiment(snapshotDigest: string, target: { argv: string[] }, correlationKey: string, behavior?: 'idempotent' | 'duplicate'): ExperimentSpec {
+ *  idempotent (default) or duplicate (seeded mutant) mode. `effectId` binds
+ *  every collected evidence record to the obligation's explicit effect. */
+export function buildRepetitionExperiment(snapshotDigest: string, target: { argv: string[] }, correlationKey: string, behavior?: 'idempotent' | 'duplicate', effectId?: string): ExperimentSpec {
   const argv = behavior === 'duplicate' ? [...target.argv, '--behavior', 'duplicate'] : [...target.argv];
   return {
     manifest: {
@@ -116,8 +117,8 @@ export function buildRepetitionExperiment(snapshotDigest: string, target: { argv
           argv: [...argv, '--correlation-key', correlationKey],
           timeoutMs: 60000,
           producesEvidence: [
-            { collector: 'sqlite', scope: 'durable readback after both attempts', authority: 'primary-record', uri: '' },
-            { collector: 'http', scope: 'attempt responses', authority: 'response', uri: '' }
+            { collector: 'sqlite', scope: 'durable readback after both attempts', authority: 'primary-record', uri: '', effectId },
+            { collector: 'http', scope: 'attempt responses', authority: 'response', uri: '', effectId }
           ]
         }
       ],
@@ -149,17 +150,63 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
     return { status: 'complete', verdict: 'unresolved', message: 'Step budget exhausted; the investigation stopped without a verdict.' };
   }
   const seq = investigation.spent_steps;
+  // Compare-and-swap guard: a concurrent advance call sees the same
+  // spent_steps and only one of them may claim the next step. The loser
+  // re-reads state and reports it instead of creating duplicate jobs.
+  const claim = await db.updateTable('investigations_ext')
+    .set({ spent_steps: seq + 1, updated_at: new Date().toISOString() })
+    .where('id', '=', investigation.id)
+    .where('spent_steps', '=', seq)
+    .where('status', '=', investigation.status)
+    .execute();
+  const claimedRows = Array.isArray(claim) ? claim.length : 0;
+  if (claimedRows === 0) {
+    const current = await db.selectFrom('investigations_ext').where('id', '=', investigation.id).select(['status', 'verdict', 'conclusion', 'checkpoint']).executeTakeFirst();
+    return { status: (current?.status ?? investigation.status) as StepOutcome['status'], verdict: (current?.verdict ?? undefined) as Verdict | undefined, message: 'Another advance call claimed this step; current state: ' + (current?.conclusion ?? current?.status ?? 'unchanged') + '.' };
+  }
   const checkpoint = investigation.checkpoint ? JSON.parse(investigation.checkpoint) as { phase: string; jobId?: string } : { phase: 'start' };
 
   if (checkpoint.phase === 'start') {
     // Build and queue the repetition experiment.
-    const obligation = await db.selectFrom('obligations').where('id', '=', investigation.obligation_id).select(['predicate', 'revision_digest']).executeTakeFirst();
+    const obligation = await db.selectFrom('obligations').where('id', '=', investigation.obligation_id).select(['predicate', 'revision_digest', 'effect_id']).executeTakeFirst();
     if (!obligation) { await finish(db, investigation.id, 'unresolved', 'Obligation vanished before the experiment could run; stopping as unresolved.', project.workspaceId, actor.user.id); return { status: 'failed', message: 'Obligation missing.' }; }
-    const target = process.env.ATC_PROBE_TARGET
-      ? process.env.ATC_PROBE_TARGET.split(' ').filter(Boolean)
-      : ['node', resolveProbeTarget()];
+    if (!obligation.effect_id) {
+      await finish(db, investigation.id, 'unresolved', 'The obligation has no reviewed effect binding; the investigation refuses to guess which evidence would apply. Approve the obligation so an explicit effect identity is bound, then restart.', project.workspaceId, actor.user.id);
+      return { status: 'complete', verdict: 'unresolved', message: 'Missing effect binding; evaluation would refuse the evidence anyway.' };
+    }
+    // Build 19: the experiment binds to the approved execution binding for
+    // this exact revision. Without one, the investigation stops and explains
+    // what is missing — the bundled sample target is never a silent
+    // substitute for an authorized application binding. The sample target is
+    // permitted only when this project is explicitly flagged as the sample
+    // project (ATC_SAMPLE_PROJECT matches the project id).
+    const binding = await db.selectFrom('execution_bindings')
+      .where('project_id', '=', projectId)
+      .where('revision_digest', '=', obligation.revision_digest)
+      .where('status', '=', 'approved')
+      .where('consent', '=', 1)
+      .orderBy('updated_at', 'desc')
+      .selectAll()
+      .executeTakeFirst();
+    const sampleAllowed = process.env.ATC_SAMPLE_PROJECT === projectId;
+    // The runner executes from a disposable work directory, so the binding's
+    // startup manifest is resolved to absolute paths here, by the platform.
+    // Bare executable names (node, python) stay untouched for PATH lookup;
+    // only path-like arguments are anchored to the platform's checkout.
+    const target = binding
+      ? (JSON.parse(binding.startup_manifest) as string[]).map((part, index) => {
+          if (index !== 1 || !/[\\/]/.test(part)) return part;
+          return path.isAbsolute(part) ? part : path.resolve(process.cwd(), part);
+        })
+      : sampleAllowed
+        ? (process.env.ATC_PROBE_TARGET ? process.env.ATC_PROBE_TARGET.split(' ').filter(Boolean) : ['node', resolveProbeTarget()])
+        : null;
+    if (!target) {
+      await finish(db, investigation.id, 'unresolved', 'No approved execution binding exists for this project at revision ' + obligation.revision_digest.slice(0, 12) + '… and this project is not the labelled sample project. Create and approve an execution binding (startup manifest, readiness check, collector configuration, consent) before investigating; the bundled sample target is never substituted silently.', project.workspaceId, actor.user.id);
+      return { status: 'complete', verdict: 'unresolved', message: 'Missing execution binding for this exact application revision.' };
+    }
     const correlationKey = 'inv-' + investigation.id.slice(-8);
-    const experiment = buildRepetitionExperiment(obligation.revision_digest, { argv: target }, correlationKey);
+    const experiment = buildRepetitionExperiment(obligation.revision_digest, { argv: target }, correlationKey, undefined, obligation.effect_id);
     const manifestDigest = JSON.stringify(experiment.manifest);
     const jobId = 'job-' + randomUUID();
     const manifestJson = JSON.stringify(experiment.manifest);
@@ -199,13 +246,17 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
       collector: String(record.collector),
       authority: record.authority as EvidenceRecordView['authority'],
       completeness: record.completeness as EvidenceRecordView['completeness'],
-      scope: String(record.scope),
+      // The execution scope is the run identity; collector declaration text
+      // is descriptive, not a scope boundary.
+      scope: record.run_id ? String(record.run_id) : String(record.scope),
       payloadDigest: String(record.payload_digest),
       withdrawn: record.withdrawn_at !== null,
       payload: JSON.parse(String(record.payload)) as Record<string, unknown>,
-      recordedAt: String(record.recorded_at)
+      recordedAt: String(record.recorded_at),
+      effectId: record.effect_id === null || record.effect_id === undefined ? undefined : String(record.effect_id)
     }));
-    const evaluation = evaluateObligation((await db.selectFrom('obligations').where('id', '=', investigation.obligation_id).select(['predicate']).executeTakeFirst())?.predicate ?? '{}', views, {});
+    const obligationRow = await db.selectFrom('obligations').where('id', '=', investigation.obligation_id).select(['predicate', 'effect_id']).executeTakeFirst();
+    const evaluation = evaluateObligation(obligationRow?.predicate ?? '{}', views, { effectId: obligationRow?.effect_id ?? undefined, correlationScope: jobId });
     await addStep(db, investigation.id, seq, 'evaluation', JSON.stringify({ evaluatorVersion: evaluation.evaluatorVersion, verdict: evaluation.verdict, reason: evaluation.reason, countedRows: evaluation.countedRows, usedEvidence: evaluation.usedEvidence, limitations: evaluation.limitations }), jobId, evaluation.usedEvidence);
     if (evaluation.verdict === 'contradicted') {
       await finish(db, investigation.id, 'contradicted', evaluation.reason, project.workspaceId, actor.user.id, evaluation, jobId);
@@ -241,7 +292,7 @@ function hashOf(value: string): string {
  *  pins its absolute path so runners can execute it from any work directory. */
 function resolveProbeTarget(): string {
   
-  return resolvePath(process.cwd(), 'fixtures', 'retry-probe-target.mjs');
+  return path.resolve(process.cwd(), 'fixtures', 'retry-probe-target.mjs');
 }
 
 async function finish(db: WorkspaceDb, investigationId: string, verdict: Verdict, conclusion: string, workspaceId: string, actorId: string, evaluation?: Evaluation, jobId?: string): Promise<void> {
@@ -359,7 +410,7 @@ export async function exportInvestigationReport(db: WorkspaceDb, actor: Authenti
     lines.push('- Suggested remediation (hypothesis, unverified): ' + String(finding.remediation));
   }
   lines.push('');
-  lines.push('_Verdicts are produced by ' + 'atc-eval-3 from independently collected evidence; this report explains, it does not assert._');
+  lines.push('_Verdicts are produced by ' + 'atc-eval-4 from independently collected evidence; this report explains, it does not assert._');
   return { machine, human: lines.join('\n') };
 }
 
