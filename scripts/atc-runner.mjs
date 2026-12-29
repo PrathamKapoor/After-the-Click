@@ -49,9 +49,20 @@ async function runStep(step, workDir, budget) {
     let settled = false;
     const finish = outcome => { if (!settled) { settled = true; resolve(outcome); } };
     const timeoutMs = Math.min(step.timeoutMs ?? 120000, budget.remainingMs);
+    // Build 22 · least-privilege execution environment: the manifest process
+    // receives only an explicit allowlist plus runner-scoped variables — never
+    // the runner's own credentials, platform tokens or host secrets.
+    const allowlist = (process.env.RUNNER_ENVIRONMENT_ALLOWLIST ?? 'PATH,SYSTEMROOT,SYSTEMDRIVE,COMSPEC,TEMP,TMP,APPDATA,LOCALAPPDATA,NODE_OPTIONS')
+      .split(',').map(name => name.trim()).filter(Boolean);
+    const sanitizedEnv = {};
+    for (const name of allowlist) {
+      if (process.env[name] !== undefined) sanitizedEnv[name] = process.env[name];
+    }
+    sanitizedEnv.ATC_RUNNER = '1';
+    sanitizedEnv.ATC_WORK_DIR = workDir;
     const child = spawn(step.argv[0], step.argv.slice(1), {
       cwd: workDir,
-      env: { ...process.env, ATC_RUNNER: '1', ATC_WORK_DIR: workDir },
+      env: sanitizedEnv,
       stdio: ['ignore', 'pipe', 'pipe']
     });
     let stdout = '';

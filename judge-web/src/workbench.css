@@ -124,3 +124,5 @@
 .step-detail{font:11px var(--mono);color:var(--muted);overflow-wrap:anywhere;min-width:0}
 .workspace-report-link{color:var(--blue);font-size:12px}
 @media(max-width:760px){.investigation-plan{grid-template-columns:1fr}}
+
+.workspace-finding-superseded{opacity:.62;border-left-color:#6a373b}

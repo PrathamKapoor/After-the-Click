@@ -13,7 +13,7 @@ interface Evidence { id: string; collector: string; authority: string; scope: st
 interface Obligation { id: string; kind: string; title: string; review_state: string; limitations: string; revision_digest: string }
 interface InvestigationRun { id: string; obligation_id: string; status: string; verdict: string | null; conclusion: string | null; spent_steps: number; created_at: string }
 interface InvestigationStep { seq: number; kind: string; detail: string; state: string; created_at: string }
-interface InvestigationDetail extends InvestigationRun { steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
+interface InvestigationDetail extends InvestigationRun { steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string; superseded_at: string | null; superseded_reason: string | null }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
 
 interface WorkspacePanelProps {
   session: AtcSession;
@@ -493,8 +493,9 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           {openRun.status === 'awaiting_runner' && <p className="workspace-empty" role="status">Waiting for an authorized runner to pick up the experiment. Start one locally with <code>node scripts/atc-runner.mjs</code>.</p>}
           {openRun.conclusion && <p className="workspace-notice">{openRun.conclusion}</p>}
           {openRun.findings.length > 0 && openRun.findings.map(finding =>
-            <div key={finding.title} className="workspace-notice">
-              <strong>{finding.title}</strong> ({finding.severity})<br/>
+            <div key={finding.title} className={finding.superseded_at ? 'workspace-notice workspace-finding-superseded' : 'workspace-notice'}>
+              <strong>{finding.title}</strong> ({finding.severity}){finding.superseded_at ? <> · <em>superseded — no longer current</em></> : null}<br/>
+              {finding.superseded_reason ? <small>{finding.superseded_reason}<br/></small> : null}
               <small>Suggested remediation (hypothesis, unverified): {finding.remediation}</small><br/>
               <a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report`} download>Download reproducible report</a>
             </div>
