@@ -39,6 +39,20 @@ Statuses: **verified** (implemented with passing checks), **unverified**
 | UI: sign-in affordance, account chip, workspace panel | verified | smoke-workspace.mjs (7 checks) |
 | UI: sign-in gracefully degrades when unconfigured | verified | browser smoke check |
 
-## Build 14–22
+## Build 14 · Source intelligence (slice 1)
+
+| Capability | Status | Evidence |
+|---|---|---|
+| Lexer-based discovery (express, nextjs, react, sql, prisma, drizzle, queue, fastapi, flask engines) | verified | test/platform-source-discovery.test.ts (8 tests) |
+| Comments/string contents never become candidates | verified | string-isolation + injection tests |
+| Source-embedded prompt injection cannot echo into output | verified | injection fixture test |
+| Source snapshot identity (path-normalized SHA-256) | verified | identity stability test |
+| Import endpoint: budgets, traversal rejection, cross-user denial | verified | test/platform-source-intel.test.ts |
+| Onboarding step advances to review_candidates on import | verified | integration test |
+| Discovery UI with classification badges | verified | frontend build + smoke |
+| GitHub App repository connector (branches/tags/PR context) | blocked (owner action) | needs GitHub App authorization; upload path works today |
+| Execution-mapping confirmation flow | planned | Build 14 slice 2 |
+
+## Build 15–22
 
 Planned. See docs/campaign/MASTER_PLAN.md.

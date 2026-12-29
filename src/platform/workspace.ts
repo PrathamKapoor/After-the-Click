@@ -74,14 +74,14 @@ export async function createProject(db: WorkspaceDb, actor: AuthenticatedRequest
   return { id };
 }
 
-export async function listProjects(db: WorkspaceDb, actor: AuthenticatedRequest, workspaceId: string): Promise<{ id: string; name: string; created_at: string }[]> {
+export async function listProjects(db: WorkspaceDb, actor: AuthenticatedRequest, workspaceId: string): Promise<{ id: string; name: string; created_at: string; onboarding_step: string | null }[]> {
   await requireMembership(db, actor.user.id, workspaceId);
-  return await db.selectFrom('projects')
+  return (await db.selectFrom('projects')
     .where('workspace_id', '=', workspaceId)
     .orderBy('created_at', 'desc')
-    .select(['id', 'name', 'created_at'])
+    .select(['id', 'name', 'created_at', 'onboarding_step'])
     .limit(200)
-    .execute();
+    .execute()).map(row => ({ id: row.id, name: row.name, created_at: row.created_at, onboarding_step: row.onboarding_step ?? null }));
 }
 
 export async function createContract(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, input: Record<string, unknown>): Promise<{ id: string }> {

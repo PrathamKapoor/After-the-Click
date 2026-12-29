@@ -1,0 +1,102 @@
+// Build 14 · source snapshot import + discovery persistence.
+import { randomUUID } from 'node:crypto';
+import type { WorkspaceDb } from './db.ts';
+import { WorkspaceError, assertText, appendAudit, requireProjectMembership, type AuthenticatedRequest } from './workspace.ts';
+import { discoverFromSource, snapshotIdentity, type Candidate, type SourceFile } from './source-discovery.ts';
+
+export const IMPORT_LIMITS = {
+  maxFiles: 400,
+  maxFileBytes: 512 * 1024,
+  maxTotalBytes: 4 * 1024 * 1024
+};
+
+export interface SourceImport {
+  origin: 'upload' | 'repository';
+  repositoryRef?: string | undefined;
+  files: { path: string; content: string }[];
+}
+
+export interface ImportedSnapshot {
+  snapshotId: string;
+  digest: string;
+  fileCount: number;
+  byteCount: number;
+  candidates: Candidate[];
+  onboardingStep: string;
+}
+
+function normalizePath(raw: string): string {
+  const cleaned = raw.replaceAll('\\', '/').replace(/^\.?\//, '');
+  if (cleaned.includes('..') || cleaned.startsWith('/') || cleaned.length > 256 || cleaned.trim() === '') {
+    throw new WorkspaceError('invalid-input', 'Invalid source path: ' + JSON.stringify(cleaned.slice(0, 40)), 400);
+  }
+  return cleaned;
+}
+
+export async function importSourceSnapshot(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, input: unknown): Promise<ImportedSnapshot> {
+  await requireProjectMembership(db, actor.user.id, projectId);
+  const body = input as Record<string, unknown>;
+  if (!body || typeof body !== 'object') throw new WorkspaceError('invalid-input', 'Expected a JSON import body', 400);
+  const origin = body.origin === 'repository' ? 'repository' : 'upload';
+  const repositoryRef = origin === 'repository' ? assertText(body.repositoryRef ?? '', 'repositoryRef', 200) : undefined;
+  if (!Array.isArray(body.files)) throw new WorkspaceError('invalid-input', 'files must be an array', 400);
+  if (body.files.length > IMPORT_LIMITS.maxFiles) throw new WorkspaceError('invalid-input', 'Too many files (limit ' + IMPORT_LIMITS.maxFiles + ')', 413);
+  const files: SourceFile[] = body.files.map((entry: unknown) => {
+    if (!entry || typeof entry !== 'object') throw new WorkspaceError('invalid-input', 'Each file needs path and content', 400);
+    const record = entry as Record<string, unknown>;
+    if (typeof record.content !== 'string') throw new WorkspaceError('invalid-input', 'File content must be a string', 400);
+    const content = record.content;
+    if (Buffer.byteLength(content, 'utf8') > IMPORT_LIMITS.maxFileBytes) {
+      throw new WorkspaceError('invalid-input', 'File ' + String(record.path ?? '').slice(0, 60) + ' exceeds the per-file import limit', 413);
+    }
+    return { path: normalizePath(String(record.path ?? '')), content };
+  });
+  const totalBytes = files.reduce((total, file) => total + Buffer.byteLength(file.content, 'utf8'), 0);
+  if (totalBytes > IMPORT_LIMITS.maxTotalBytes) throw new WorkspaceError('invalid-input', 'Import exceeds ' + IMPORT_LIMITS.maxTotalBytes + ' bytes', 413);
+
+  let discovery;
+  try {
+    discovery = discoverFromSource(files);
+  } catch (error) {
+    throw new WorkspaceError('invalid-input', error instanceof Error ? error.message : 'Source could not be analysed', 400);
+  }
+  const identity = snapshotIdentity(files);
+  const now = new Date().toISOString();
+  const snapshotId = 'snap-' + randomUUID();
+  await db.insertInto('source_snapshots').values({
+    id: snapshotId, project_id: projectId, digest: identity.digest,
+    file_count: identity.fileCount, byte_count: identity.byteCount,
+    origin, repository_ref: repositoryRef ?? null,
+    created_by: actor.user.id, created_at: now
+  }).execute();
+  for (const candidate of discovery.candidates) {
+    await db.insertInto('discovered_candidates').values({
+      id: 'cnd-' + randomUUID(), snapshot_id: snapshotId,
+      kind: candidate.kind, method: candidate.method ?? null, path: candidate.path ?? null,
+      file: candidate.file, line: candidate.line, classification: candidate.classification,
+      engine: candidate.engine ?? null, detail: candidate.detail, created_at: now
+    }).execute();
+  }
+  await db.updateTable('projects').set({ onboarding_step: 'review_candidates' }).where('id', '=', projectId).execute();
+  await appendAudit(db, (await requireProjectMembership(db, actor.user.id, projectId)).workspaceId, actor.user.id, 'source.imported', snapshotId, JSON.stringify({ projectId, digest: identity.digest, fileCount: identity.fileCount, origin }));
+  return { snapshotId, digest: identity.digest, fileCount: identity.fileCount, byteCount: identity.byteCount, candidates: discovery.candidates, onboardingStep: 'review_candidates' };
+}
+
+export async function latestSourceSnapshot(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string): Promise<Record<string, unknown> | null> {
+  await requireProjectMembership(db, actor.user.id, projectId);
+  const snapshot = await db.selectFrom('source_snapshots')
+    .where('project_id', '=', projectId)
+    .orderBy('created_at', 'desc')
+    .select(['id', 'digest', 'file_count', 'byte_count', 'origin', 'repository_ref', 'created_at'])
+    .executeTakeFirst();
+  if (!snapshot) return null;
+  const candidates = (await db.selectFrom('discovered_candidates')
+    .where('snapshot_id', '=', snapshot.id)
+    .orderBy('file', 'asc')
+    .orderBy('line', 'asc')
+    .select(['id', 'kind', 'method', 'path', 'file', 'line', 'classification', 'engine', 'detail'])
+    .limit(500)
+    .execute()) as unknown as Record<string, unknown>[];
+  const project = await db.selectFrom('projects').where('id', '=', projectId).select(['onboarding_step']).executeTakeFirst();
+  return { ...snapshot, onboarding_step: project?.onboarding_step ?? null, candidates };
+}

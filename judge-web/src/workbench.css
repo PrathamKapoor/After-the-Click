@@ -77,3 +77,19 @@
 .workspace-form .secondary-button{justify-self:start}
 .workspace-audit li small:last-child{margin-left:auto;flex:none}
 @media(max-width:760px){.workspace-grid{grid-template-columns:1fr}.workspace-actions{justify-content:flex-start}}
+
+/* Source discovery (Build 14) */
+.workspace-meta{font:11px var(--mono);color:var(--muted);margin:0 0 12px}
+.workspace-meta code{color:var(--blue)}
+.workspace-candidates{border-collapse:collapse;width:100%;border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:12px}
+.workspace-candidates th,.workspace-candidates td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.workspace-candidates thead{background:#192c28}
+.workspace-candidates thead th{font-size:11px;color:var(--muted);font-weight:550}
+.workspace-candidates code{font:10px var(--mono);color:var(--blue)}
+.workspace-candidates strong{font-size:12px}
+.workspace-candidates td:last-child,.workspace-candidates th:last-child{white-space:nowrap}
+.state-static{color:var(--green);border-color:#55764a}
+.state-inferred{color:var(--yellow);border-color:#6a542f}
+.cand-route{color:var(--blue);border-color:#3e6a58}
+.cand-durable_effect{color:var(--accent);border-color:#4d7a68}
+.cand-client_call,.cand-ui_handler{color:var(--muted)}

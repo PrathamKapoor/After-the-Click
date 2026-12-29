@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { type WorkspaceOverview, type AtcSession } from './platform/authClient';
 
-interface Project { id: string; name: string; created_at: string }
+interface Project { id: string; name: string; created_at: string; onboarding_step?: string }
 interface Contract { id: string; title: string; promise_text: string; state: string; version: number; created_at: string }
 interface Investigation { id: string; objective: string; status: string; created_at: string }
 interface AuditEvent { id: string; action: string; target: string; created_at: string }
+interface Candidate { id: string; kind: string; method: string | null; path: string | null; file: string; line: number; classification: string; engine: string | null; detail: string }
+interface SourceSnapshot { id: string; digest: string; file_count: number; byte_count: number; origin: string; created_at: string; onboarding_step: string | null; candidates: Candidate[] }
 
 interface WorkspacePanelProps {
   session: AtcSession;
@@ -22,6 +24,8 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   const [notice, setNotice] = useState<string | null>(null);
   const [newProject, setNewProject] = useState('');
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<SourceSnapshot | null>(null);
+  const [importing, setImporting] = useState(false);
 
   useEffect(() => {
     if (!workspaceId) { setProjects(null); setAudit(null); return; }
@@ -38,7 +42,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   }, [workspaceId]);
 
   useEffect(() => {
-    if (!selectedProject) { setContracts(null); setInvestigations(null); return; }
+    if (!selectedProject) { setContracts(null); setInvestigations(null); setSnapshot(null); return; }
     let cancelled = false;
     fetch(`/api/workspace/projects/${selectedProject}/contracts`, { cache: 'no-store' })
       .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
@@ -48,8 +52,44 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then(data => { if (!cancelled) setInvestigations(data.investigations ?? []); })
       .catch(() => { if (!cancelled) setInvestigations(null); });
+    fetch(`/api/workspace/projects/${selectedProject}/source`, { cache: 'no-store' })
+      .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(data => { if (!cancelled && data && data.digest) setSnapshot(data as SourceSnapshot); else if (!cancelled) setSnapshot(null); })
+      .catch(() => { if (!cancelled) setSnapshot(null); });
     return () => { cancelled = true; };
   }, [selectedProject]);
+
+  async function importSource(files: FileList | null) {
+    if (!selectedProject || !files || files.length === 0) return;
+    setImporting(true);
+    setNotice(null);
+    try {
+      const payload: { path: string; content: string }[] = [];
+      let total = 0;
+      for (const file of Array.from(files).slice(0, 400)) {
+        if (total + file.size > 3 * 1024 * 1024) { setNotice('Selection exceeds the 4 MB import budget.'); setImporting(false); return; }
+        total += file.size;
+        payload.push({ path: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name, content: await file.text() });
+      }
+      const response = await fetch(`/api/workspace/projects/${selectedProject}/source`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ origin: 'upload', files: payload })
+      });
+      if (response.ok) {
+        const data = await response.json() as { digest: string; candidates: Candidate[] };
+        setNotice('Source imported. ' + data.candidates.length + ' structural candidates found. Nothing here is verified runtime truth yet.');
+        onRefresh();
+        fetch(`/api/workspace/projects/${selectedProject}/source`, { cache: 'no-store' })
+          .then(r => r.json()).then(d => { if (d?.digest) setSnapshot(d as SourceSnapshot); });
+      } else {
+        const body = await response.json().catch(() => ({}));
+        setNotice(response.status === 413 ? 'Import too large.' : 'Source import failed: ' + String(body.message ?? response.status));
+      }
+    } finally {
+      setImporting(false);
+    }
+  }
 
   async function createProject() {
     if (!workspaceId || !newProject.trim()) return;
@@ -171,6 +211,28 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           <label htmlFor="investigation-objective">Objective</label>
           <textarea id="investigation-objective" rows={2} maxLength={8192} placeholder="What should the investigation determine?" autoComplete="off"/>
           <button type="button" className="secondary-button" onClick={() => void saveInvestigation()}>Record investigation</button>
+        </div>}
+      </div>
+      <div className="workspace-card workspace-card-wide">
+        <h3>Source discovery{selectedProject ? '' : ' · select a project'}</h3>
+        <p className="workspace-empty">Import JavaScript/TypeScript or Python files to discover routes, client calls, durable-effect candidates and interaction handlers. Discoveries are static or inferred structural facts — never verified runtime behaviour.</p>
+        {selectedProject && <div className="workspace-form">
+          <label htmlFor="source-files">Source files</label>
+          <input id="source-files" type="file" multiple onChange={e => void importSource(e.target.files)} disabled={importing} />
+          {importing && <p className="workspace-empty" role="status">Importing and analysing…</p>}
+        </div>}
+        {snapshot && <div>
+          <p className="workspace-meta">Snapshot <code>{snapshot.digest.slice(0, 16)}…</code> · {snapshot.file_count} files · {snapshot.byte_count} bytes · {snapshot.origin} · {new Date(snapshot.created_at).toLocaleString()}</p>
+          {snapshot.candidates.length === 0
+            ? <p className="workspace-empty">No candidates discovered in this snapshot yet.</p>
+            : <table className="workspace-candidates"><caption className="sr-only">Discovered structural candidates</caption><thead><tr><th scope="col">Kind</th><th scope="col">Where</th><th scope="col">What</th><th scope="col">Basis</th></tr></thead><tbody>
+              {snapshot.candidates.slice(0, 50).map(candidate => <tr key={candidate.id}>
+                <td><span className={'workspace-state cand-' + candidate.kind}>{candidate.kind.replace('_', ' ')}</span></td>
+                <td><code>{candidate.file}:{candidate.line}</code></td>
+                <td>{candidate.method ? <strong>{candidate.method} </strong> : null}{candidate.path ?? candidate.detail}</td>
+                <td><span className={'workspace-state ' + (candidate.classification === 'static' ? 'state-static' : 'state-inferred')}>{candidate.classification}</span></td>
+              </tr>)}
+            </tbody></table>}
         </div>}
       </div>
       <div className="workspace-card workspace-card-wide">

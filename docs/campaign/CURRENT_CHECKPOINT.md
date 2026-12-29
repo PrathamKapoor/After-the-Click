@@ -1,6 +1,6 @@
 # Current checkpoint
 
-Last updated: 2026-12-29 (UTC), Build 13 implemented and verified locally.
+Last updated: 2026-12-29 (UTC), Build 13 delivered; Build 14 slice 1 (source intelligence) implemented and verified locally.
 
 ## Branch state
 

@@ -7,12 +7,12 @@ test('workspace migrations apply once and are idempotent', async () => {
   try {
     const first = await migrateWorkspaceDb(db, engine);
     assert.equal(engine, 'sqlite');
-    assert.deepEqual(first.applied.sort(), ['001-better-auth-core-sqlite', '002-workspace-entities']);
+    assert.deepEqual(first.applied.sort(), ['001-better-auth-core-sqlite', '002-workspace-entities', '003-source-intelligence']);
     const second = await migrateWorkspaceDb(db, engine);
     assert.deepEqual(second.applied, []);
     const tables = await db.selectFrom('atc_migrations').select('id').execute();
-    assert.deepEqual(tables.map(row => row.id).sort(), ['001-better-auth-core-sqlite', '002-workspace-entities']);
-    for (const table of ['workspaces', 'workspace_members', 'projects', 'reviewed_contracts', 'investigations', 'evidence_references', 'audit_events']) {
+    assert.deepEqual(tables.map(row => row.id).sort(), ['001-better-auth-core-sqlite', '002-workspace-entities', '003-source-intelligence']);
+    for (const table of ['workspaces', 'workspace_members', 'projects', 'reviewed_contracts', 'investigations', 'evidence_references', 'audit_events', 'source_snapshots', 'discovered_candidates']) {
       const probe = await db.selectFrom(table as never).selectAll().limit(0).execute();
       assert.deepEqual(probe, []);
     }
@@ -21,9 +21,9 @@ test('workspace migrations apply once and are idempotent', async () => {
   }
 });
 
-test('platform DDL covers the build-13 entity set', () => {
+test('platform DDL covers the build-13 entity set and build-14 source intelligence', () => {
   const workspace = workspaceDdlStatements('sqlite').join('\n');
-  for (const entity of ['workspaces', 'workspace_members', 'projects', 'reviewed_contracts', 'investigations', 'evidence_references', 'audit_events']) {
+  for (const entity of ['workspaces', 'workspace_members', 'projects', 'reviewed_contracts', 'investigations', 'evidence_references', 'audit_events', 'source_snapshots', 'discovered_candidates']) {
     assert.match(workspace, new RegExp('create table if not exists ' + entity), entity + ' table must exist in DDL');
   }
   const core = betterAuthDdlStatements('sqlite').join('\n');

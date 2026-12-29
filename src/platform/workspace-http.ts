@@ -1,5 +1,6 @@
 import type { Auth } from 'better-auth';
-import { WorkspaceError, createContract, createInvestigation, createProject, deleteAccount, exportUserData, getInvestigation, listAuditEvents, listContracts, listInvestigations, listProjects, userOverview, type AuthenticatedRequest } from './workspace.ts';
+import { WorkspaceError, appendAudit, createContract, createInvestigation, createProject, deleteAccount, exportUserData, getInvestigation, listAuditEvents, listContracts, listInvestigations, listProjects, userOverview, type AuthenticatedRequest } from './workspace.ts';
+import { importSourceSnapshot, latestSourceSnapshot } from './source-intel.ts';
 import type { AuthSetup } from './auth.ts';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
@@ -32,10 +33,11 @@ export async function resolveSession(setup: AuthAvailableSetup, request: Request
 type AuthAvailableSetup = Extract<AuthSetup, { available: true }>;
 
 const BODY_LIMIT = 65536;
+const SOURCE_BODY_LIMIT = 5 * 1024 * 1024;
 
-async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
+async function readJsonBody(request: Request, limit: number = BODY_LIMIT): Promise<Record<string, unknown>> {
   const text = await request.text();
-  if (text.length > BODY_LIMIT) throw new WorkspaceError('invalid-input', 'Body too large', 413);
+  if (text.length > limit) throw new WorkspaceError('invalid-input', 'Body too large', 413);
   try {
     const parsed: unknown = JSON.parse(text);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
@@ -120,6 +122,10 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
       // The workspace id is part of the resource path; authorization happens
       // inside listProjects through the membership check.
       return withSession(setup, request, actor => listProjects(setup.db, actor, second).then(data => jsonResponse(200, { projects: data })));
+    }
+    if (third === 'source' && !fourth) {
+      if (method === 'GET') return withSession(setup, request, actor => latestSourceSnapshot(setup.db, actor, second).then(data => jsonResponse(200, data ?? { snapshot: null })));
+      if (method === 'POST') return withSession(setup, request, async actor => jsonResponse(201, await importSourceSnapshot(setup.db, actor, second, await readJsonBody(request, SOURCE_BODY_LIMIT))));
     }
     if (third === 'contracts' && !fourth) {
       if (method === 'GET') return withSession(setup, request, actor => listContracts(setup.db, actor, second).then(data => jsonResponse(200, { contracts: data })));

@@ -63,6 +63,7 @@ export interface ProjectTable {
   workspace_id: string;
   name: string;
   created_at: string;
+  onboarding_step?: string;
 }
 export interface ReviewedContractTable {
   id: string;
@@ -107,6 +108,30 @@ export interface AuditEventTable {
   detail: string | null;
   created_at: string;
 }
+export interface SourceSnapshotTable {
+  id: string;
+  project_id: string;
+  digest: string;
+  file_count: number;
+  byte_count: number;
+  origin: string;
+  repository_ref: string | null;
+  created_by: string;
+  created_at: string;
+}
+export interface DiscoveredCandidateTable {
+  id: string;
+  snapshot_id: string;
+  kind: string;
+  method: string | null;
+  path: string | null;
+  file: string;
+  line: number;
+  classification: string;
+  engine: string | null;
+  detail: string;
+  created_at: string;
+}
 export interface MigrationTable {
   id: string;
   applied_at: string;
@@ -125,6 +150,8 @@ export interface AtcWorkspaceDatabase {
   evidence_references: EvidenceReferenceTable;
   audit_events: AuditEventTable;
   atc_migrations: MigrationTable;
+  source_snapshots: SourceSnapshotTable;
+  discovered_candidates: DiscoveredCandidateTable;
 }
 
 export type WorkspaceDb = Kysely<AtcWorkspaceDatabase>;
@@ -134,7 +161,15 @@ export interface DatabaseConfig {
   sqliteFile?: string | undefined;
 }
 
-const WORKSPACE_DDL = [
+const SOURCE_INTELLIGENCE_DDL = [
+  `create table if not exists source_snapshots (id text not null primary key, project_id text not null references projects (id) on delete cascade, digest text not null, file_count integer not null, byte_count integer not null, origin text not null check (origin in ('upload','repository')), repository_ref text, created_by text not null, created_at text not null)`,
+  `create table if not exists discovered_candidates (id text not null primary key, snapshot_id text not null references source_snapshots (id) on delete cascade, kind text not null check (kind in ('route','client_call','durable_effect','ui_handler','queue_operation','external_call')), method text, path text, file text, line integer, classification text not null check (classification in ('static','inferred')), engine text, detail text not null, created_at text not null)`,
+  `create index if not exists source_snapshots_project_idx on source_snapshots (project_id)`,
+  `create index if not exists discovered_candidates_snapshot_idx on discovered_candidates (snapshot_id)`,
+  `alter table projects add column onboarding_step text not null default 'source'`
+];
+
+const WORKSPACE_CORE_DDL = [
   `create table if not exists workspaces (id text not null primary key, name text not null, kind text not null check (kind in ('personal','shared')), owner_user_id text not null references "user" (id) on delete cascade, created_at text not null)`,
   `create table if not exists workspace_members (workspace_id text not null references workspaces (id) on delete cascade, user_id text not null references "user" (id) on delete cascade, role text not null check (role in ('owner','editor','reviewer','viewer')), created_at text not null, primary key (workspace_id, user_id))`,
   `create table if not exists projects (id text not null primary key, workspace_id text not null references workspaces (id) on delete cascade, name text not null, created_at text not null)`,
@@ -162,7 +197,7 @@ const BETTER_AUTH_DDL_SQLITE = [
 ];
 
 export function workspaceDdlStatements(_engine: 'sqlite' | 'postgres'): string[] {
-  return WORKSPACE_DDL;
+  return WORKSPACE_CORE_DDL.concat(SOURCE_INTELLIGENCE_DDL);
 }
 
 export function betterAuthDdlStatements(engine: 'sqlite' | 'postgres'): string[] {
@@ -227,6 +262,7 @@ export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'po
     result.applied.push(id);
   };
   await run('001-better-auth-core-sqlite', betterAuthDdlStatements(engine));
-  await run('002-workspace-entities', workspaceDdlStatements(engine));
+  await run('002-workspace-entities', WORKSPACE_CORE_DDL);
+  await run('003-source-intelligence', SOURCE_INTELLIGENCE_DDL);
   return result;
 }
