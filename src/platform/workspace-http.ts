@@ -2,6 +2,8 @@ import type { Auth } from 'better-auth';
 import { WorkspaceError, appendAudit, createContract, createInvestigation, createProject, deleteAccount, exportUserData, getInvestigation, listAuditEvents, listContracts, listInvestigations, listProjects, userOverview, type AuthenticatedRequest } from './workspace.ts';
 import { importSourceSnapshot, importRepositorySnapshot, latestSourceSnapshot, type ImportedSnapshot } from './source-intel.ts';
 import { createMapping, listMappings, reviewMapping, createJob, cancelJob, getJob, listEvidence, withdrawEvidence, registerRunner, revokeRunner, authenticateRunner, leaseNextJob, heartbeatJob, completeJob, COLLECTOR_REGISTRY } from './execution.ts';
+import { proposeObligations, listObligations, reviewObligation } from './obligations.ts';
+import { planInvestigation, advanceInvestigation, cancelInvestigation, getInvestigationDetail, listInvestigationsExt, exportInvestigationReport } from './investigation.ts';
 import type { AuthSetup } from './auth.ts';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
@@ -196,6 +198,50 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     }
     if (third === 'jobs' && fourth && method === 'DELETE') {
       return withSession(setup, request, actor => cancelJob(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
+    }
+    // Campaign · obligations.
+    if (third === 'obligations' && !fourth && method === 'POST') {
+      return withSession(setup, request, async actor => {
+        const body = await readJsonBody(request);
+        return jsonResponse(201, await proposeObligations(setup.db, actor, second, String(body.snapshotId ?? '')));
+      });
+    }
+    if (third === 'obligations' && !fourth && method === 'GET') {
+      return withSession(setup, request, actor => listObligations(setup.db, actor, second).then(data => jsonResponse(200, { obligations: data })));
+    }
+    if (third === 'obligations' && fourth && method === 'POST') {
+      return withSession(setup, request, async actor => {
+        const body = await readJsonBody(request);
+        const decision = body.decision === 'superseded' ? 'superseded' : 'approved';
+        return jsonResponse(200, await reviewObligation(setup.db, actor, second, fourth, decision));
+      });
+    }
+    // Campaign · investigations (new engine under /investigation-runs; the
+    // legacy objective-only recorder stays on /investigations).
+    if (third === 'investigation-runs' && !fourth && method === 'POST') {
+      return withSession(setup, request, async actor => {
+        const body = await readJsonBody(request);
+        return jsonResponse(201, await planInvestigation(setup.db, actor, second, String(body.obligationId ?? ''), Number(body.budgetCents ?? 100)));
+      });
+    }
+    if (third === 'investigation-runs' && !fourth && method === 'GET') {
+      return withSession(setup, request, actor => listInvestigationsExt(setup.db, actor, second).then(data => jsonResponse(200, { investigations: data })));
+    }
+    // The report and advance routes must match before the generic detail view.
+    if (third === 'investigation-runs' && fourth && fifthSegment(path) === 'report' && method === 'GET') {
+      return withSession(setup, request, actor => exportInvestigationReport(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
+    }
+    if (third === 'investigation-runs' && fourth && method === 'GET') {
+      return withSession(setup, request, actor => getInvestigationDetail(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
+    }
+    if (third === 'investigation-runs' && fourth && fifthSegment(path) === 'advance' && method === 'POST') {
+      return withSession(setup, request, actor => advanceInvestigation(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
+    }
+    if (third === 'investigation-runs' && fourth && method === 'DELETE') {
+      return withSession(setup, request, actor => cancelInvestigation(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
+    }
+    if (third === 'investigation-runs' && fourth && fifthSegment(path) === 'report' && method === 'GET') {
+      return withSession(setup, request, actor => exportInvestigationReport(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
     }
     // Phase 6 · collector catalogue.
     if (third === 'collectors' && !fourth && method === 'GET') {

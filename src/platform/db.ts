@@ -200,6 +200,69 @@ export interface EvidenceRecordTable {
   withdrawn_by: string | null;
   withdrawal_reason: string | null;
 }
+export interface ObligationTable {
+  id: string;
+  project_id: string;
+  snapshot_id: string;
+  kind: string;
+  predicate: string;
+  title: string;
+  description: string;
+  entity: string | null;
+  operation: string | null;
+  required_evidence: string;
+  limitations: string;
+  review_state: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  revision_digest: string;
+  candidate_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+export interface InvestigationExtTable {
+  id: string;
+  project_id: string;
+  obligation_id: string;
+  status: string;
+  budget_cents: number;
+  spent_steps: number;
+  plan: string | null;
+  checkpoint: string | null;
+  conclusion: string | null;
+  verdict: string | null;
+  requested_by: string;
+  created_at: string;
+  updated_at: string;
+}
+export interface InvestigationStepTable {
+  id: string;
+  investigation_id: string;
+  seq: number;
+  kind: string;
+  detail: string;
+  job_id: string | null;
+  evidence_ids: string | null;
+  state: string;
+  created_at: string;
+}
+export interface FindingTable {
+  id: string;
+  investigation_id: string;
+  project_id: string;
+  title: string;
+  severity: string;
+  verdict: string;
+  obligation_id: string;
+  expected_behavior: string;
+  observed_behavior: string;
+  evidence_refs: string;
+  revision_digest: string;
+  limitations: string;
+  remediation: string;
+  remediation_verified: number;
+  created_at: string;
+}
 export interface MigrationTable {
   id: string;
   applied_at: string;
@@ -224,6 +287,10 @@ export interface AtcWorkspaceDatabase {
   runner_registrations: RunnerRegistrationTable;
   execution_jobs: ExecutionJobTable;
   evidence_records: EvidenceRecordTable;
+  obligations: ObligationTable;
+  investigations_ext: InvestigationExtTable;
+  investigation_steps: InvestigationStepTable;
+  findings: FindingTable;
 }
 
 export type WorkspaceDb = Kysely<AtcWorkspaceDatabase>;
@@ -250,6 +317,17 @@ const EXECUTION_DDL = [
   `create index if not exists execution_jobs_project_idx on execution_jobs (project_id)`,
   `create table if not exists evidence_records (id text not null primary key, job_id text not null references execution_jobs (id) on delete cascade, collector text not null, collector_version text not null, scope text not null, authority text not null check (authority in ('primary-record','telemetry','response','derived')), completeness text not null check (completeness in ('full','partial','unknown')) default 'partial', source_identity text, run_id text, recorded_at text not null, payload_digest text not null, payload text not null, withdrawn_at text, withdrawn_by text, withdrawal_reason text)`,
   `create index if not exists evidence_records_job_idx on evidence_records (job_id)`
+];
+
+const INVESTIGATION_DDL = [
+  `create table if not exists obligations (id text not null primary key, project_id text not null references projects (id) on delete cascade, snapshot_id text not null references source_snapshots (id) on delete cascade, kind text not null check (kind in ('at_most_once','exactly_once','idempotent_retry','duplicate_resource','duplicate_job','durable_state','unsafe_retry_guidance')), predicate text not null, title text not null, description text not null, entity text, operation text, required_evidence text not null, limitations text not null, review_state text not null check (review_state in ('discovered','draft','in_review','approved','superseded')) default 'discovered', reviewed_by text, reviewed_at text, revision_digest text not null, candidate_id text, created_at text not null, updated_at text not null)`,
+  `create index if not exists obligations_project_idx on obligations (project_id)`,
+  `create table if not exists investigations_ext (id text not null primary key, project_id text not null references projects (id) on delete cascade, obligation_id text not null references obligations (id) on delete cascade, status text not null check (status in ('planning','running','awaiting_runner','complete','cancelled','failed')) default 'planning', budget_cents integer not null default 0, spent_steps integer not null default 0, plan text, checkpoint text, conclusion text, verdict text check (verdict in ('supported','contradicted','unresolved','not_applicable')), requested_by text not null, created_at text not null, updated_at text not null)`,
+  `create index if not exists investigations_ext_project_idx on investigations_ext (project_id)`,
+  `create table if not exists investigation_steps (id text not null primary key, investigation_id text not null references investigations_ext (id) on delete cascade, seq integer not null, kind text not null check (kind in ('plan','experiment','evaluation','revision','stop')), detail text not null, job_id text, evidence_ids text, state text not null check (state in ('done','pending','failed')) default 'done', created_at text not null)`,
+  `create index if not exists investigation_steps_investigation_idx on investigation_steps (investigation_id)`,
+  `create table if not exists findings (id text not null primary key, investigation_id text not null references investigations_ext (id) on delete cascade, project_id text not null references projects (id) on delete cascade, title text not null, severity text not null check (severity in ('critical','major','minor','informational')), verdict text not null, obligation_id text not null, expected_behavior text not null, observed_behavior text not null, evidence_refs text not null, revision_digest text not null, limitations text not null, remediation text not null, remediation_verified integer not null default 0, created_at text not null)`,
+  `create index if not exists findings_project_idx on findings (project_id)`
 ];
 
 const WORKSPACE_CORE_DDL = [
@@ -348,5 +426,6 @@ export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'po
   await run('002-workspace-entities', WORKSPACE_CORE_DDL);
   await run('003-source-intelligence', SOURCE_INTELLIGENCE_DDL);
   await run('004-execution-layer', EXECUTION_DDL);
+  await run('005-investigation-layer', INVESTIGATION_DDL);
   return result;
 }

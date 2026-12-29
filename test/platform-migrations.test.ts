@@ -7,12 +7,12 @@ test('workspace migrations apply once and are idempotent', async () => {
   try {
     const first = await migrateWorkspaceDb(db, engine);
     assert.equal(engine, 'sqlite');
-    assert.deepEqual(first.applied.sort(), ['001-better-auth-core-sqlite', '002-workspace-entities', '003-source-intelligence', '004-execution-layer']);
+    assert.deepEqual(first.applied.sort(), ['001-better-auth-core-sqlite', '002-workspace-entities', '003-source-intelligence', '004-execution-layer', '005-investigation-layer']);
     const second = await migrateWorkspaceDb(db, engine);
     assert.deepEqual(second.applied, []);
     const tables = await db.selectFrom('atc_migrations').select('id').execute();
-    assert.deepEqual(tables.map(row => row.id).sort(), ['001-better-auth-core-sqlite', '002-workspace-entities', '003-source-intelligence', '004-execution-layer']);
-    for (const table of ['workspaces', 'workspace_members', 'projects', 'reviewed_contracts', 'investigations', 'evidence_references', 'audit_events', 'source_snapshots', 'discovered_candidates', 'execution_mappings', 'runner_registrations', 'execution_jobs', 'evidence_records']) {
+    assert.deepEqual(tables.map(row => row.id).sort(), ['001-better-auth-core-sqlite', '002-workspace-entities', '003-source-intelligence', '004-execution-layer', '005-investigation-layer']);
+    for (const table of ['workspaces', 'workspace_members', 'projects', 'reviewed_contracts', 'investigations', 'evidence_references', 'audit_events', 'source_snapshots', 'discovered_candidates', 'execution_mappings', 'runner_registrations', 'execution_jobs', 'evidence_records', 'obligations', 'investigations_ext', 'investigation_steps', 'findings']) {
       const probe = await db.selectFrom(table as never).selectAll().limit(0).execute();
       assert.deepEqual(probe, []);
     }

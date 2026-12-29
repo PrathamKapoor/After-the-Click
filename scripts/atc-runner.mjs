@@ -88,19 +88,46 @@ async function executeJob(job) {
       budget.remainingMs -= Date.now() - start;
       if (budget.remainingMs <= 0) return { ok: false, failure: 'job budget exhausted', evidence };
       if (!outcome.ok) return { ok: false, failure: outcome.failure, evidence };
+      // Generic evidence extraction: manifest steps that print a JSON object
+      // on stdout may declare structured facts. Recognized shapes:
+      //   { durable: { table, rows } }            → sqlite primary-record
+      //   { attempts: [...] }                     → http response observations
+      // Unknown shapes stay raw-output evidence with digest-only identity.
+      let parsedOutput = null;
+      try { parsedOutput = JSON.parse(outcome.stdout ?? ''); } catch { /* keep raw */ }
       for (const declaration of step.producesEvidence ?? []) {
-        evidence.push({
-          collector: declaration.collector,
-          scope: declaration.scope,
-          completeness: 'partial',
-          sourceIdentity: manifest.revisionDigest,
-          runId: job.id,
-          payload: {
-            step: step.argv.join(' '),
-            stdoutDigest: createHash('sha256').update(outcome.stdout ?? '').digest('hex'),
-            stdout: outcome.stdout ?? ''
-          }
-        });
+        if (declaration.collector === 'sqlite' && parsedOutput && parsedOutput.durable && Array.isArray(parsedOutput.durable.rows)) {
+          evidence.push({
+            collector: 'sqlite',
+            scope: declaration.scope,
+            completeness: 'full',
+            sourceIdentity: manifest.revisionDigest,
+            runId: job.id,
+            payload: { table: parsedOutput.durable.table, rows: parsedOutput.durable.rows, correlationKey: parsedOutput.correlationKey, operation: parsedOutput.scenario }
+          });
+        } else if (declaration.collector === 'http' && parsedOutput && Array.isArray(parsedOutput.attempts)) {
+          evidence.push({
+            collector: 'http',
+            scope: declaration.scope,
+            completeness: 'partial',
+            sourceIdentity: manifest.revisionDigest,
+            runId: job.id,
+            payload: { attempts: parsedOutput.attempts, attemptsMeta: parsedOutput.attemptsMeta ?? [], correlationKey: parsedOutput.correlationKey }
+          });
+        } else {
+          evidence.push({
+            collector: declaration.collector,
+            scope: declaration.scope,
+            completeness: 'partial',
+            sourceIdentity: manifest.revisionDigest,
+            runId: job.id,
+            payload: {
+              step: step.argv.join(' '),
+              stdoutDigest: createHash('sha256').update(outcome.stdout ?? '').digest('hex'),
+              stdout: outcome.stdout ?? ''
+            }
+          });
+        }
       }
     }
     return { ok: true, result: { revisionDigest: manifest.revisionDigest, scenario: manifest.scenario, steps: manifest.steps.length, completedAt: new Date().toISOString() }, evidence };
