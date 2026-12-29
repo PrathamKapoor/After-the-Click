@@ -1,6 +1,6 @@
 import type { Auth } from 'better-auth';
 import { WorkspaceError, appendAudit, createContract, createInvestigation, createProject, deleteAccount, exportUserData, getInvestigation, listAuditEvents, listContracts, listInvestigations, listProjects, userOverview, type AuthenticatedRequest } from './workspace.ts';
-import { importSourceSnapshot, latestSourceSnapshot } from './source-intel.ts';
+import { importSourceSnapshot, importRepositorySnapshot, latestSourceSnapshot, type ImportedSnapshot } from './source-intel.ts';
 import type { AuthSetup } from './auth.ts';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
@@ -126,6 +126,9 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     if (third === 'source' && !fourth) {
       if (method === 'GET') return withSession(setup, request, actor => latestSourceSnapshot(setup.db, actor, second).then(data => jsonResponse(200, data ?? { snapshot: null })));
       if (method === 'POST') return withSession(setup, request, async actor => jsonResponse(201, await importSourceSnapshot(setup.db, actor, second, await readJsonBody(request, SOURCE_BODY_LIMIT))));
+    }
+    if (third === 'repository' && !fourth && method === 'POST') {
+      return withSession(setup, request, async actor => jsonResponse(201, await importRepositorySnapshot(setup.db, actor, second, await readJsonBody(request, BODY_LIMIT), () => process.env.GITHUB_TOKEN)));
     }
     if (third === 'contracts' && !fourth) {
       if (method === 'GET') return withSession(setup, request, actor => listContracts(setup.db, actor, second).then(data => jsonResponse(200, { contracts: data })));

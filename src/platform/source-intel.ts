@@ -33,12 +33,45 @@ function normalizePath(raw: string): string {
   return cleaned;
 }
 
+export interface SnapshotMeta {
+  origin: 'upload' | 'repository';
+  repositoryRef?: string | undefined;
+}
+
+export async function persistSourceSnapshot(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, files: SourceFile[], meta: SnapshotMeta): Promise<ImportedSnapshot> {
+  let discovery;
+  try {
+    discovery = discoverFromSource(files);
+  } catch (error) {
+    throw new WorkspaceError('invalid-input', error instanceof Error ? error.message : 'Source could not be analysed', 400);
+  }
+  const identity = snapshotIdentity(files);
+  const now = new Date().toISOString();
+  const snapshotId = 'snap-' + randomUUID();
+  await db.insertInto('source_snapshots').values({
+    id: snapshotId, project_id: projectId, digest: identity.digest,
+    file_count: identity.fileCount, byte_count: identity.byteCount,
+    origin: meta.origin, repository_ref: meta.repositoryRef ?? null,
+    created_by: actor.user.id, created_at: now
+  }).execute();
+  for (const candidate of discovery.candidates) {
+    await db.insertInto('discovered_candidates').values({
+      id: 'cnd-' + randomUUID(), snapshot_id: snapshotId,
+      kind: candidate.kind, method: candidate.method ?? null, path: candidate.path ?? null,
+      file: candidate.file, line: candidate.line, classification: candidate.classification,
+      engine: candidate.engine ?? null, detail: candidate.detail, created_at: now
+    }).execute();
+  }
+  await db.updateTable('projects').set({ onboarding_step: 'review_candidates' }).where('id', '=', projectId).execute();
+  const membership = await requireProjectMembership(db, actor.user.id, projectId);
+  await appendAudit(db, membership.workspaceId, actor.user.id, 'source.imported', snapshotId, JSON.stringify({ projectId, digest: identity.digest, fileCount: identity.fileCount, origin: meta.origin, repositoryRef: meta.repositoryRef ?? null }));
+  return { snapshotId, digest: identity.digest, fileCount: identity.fileCount, byteCount: identity.byteCount, candidates: discovery.candidates, onboardingStep: 'review_candidates' };
+}
+
 export async function importSourceSnapshot(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, input: unknown): Promise<ImportedSnapshot> {
   await requireProjectMembership(db, actor.user.id, projectId);
   const body = input as Record<string, unknown>;
   if (!body || typeof body !== 'object') throw new WorkspaceError('invalid-input', 'Expected a JSON import body', 400);
-  const origin = body.origin === 'repository' ? 'repository' : 'upload';
-  const repositoryRef = origin === 'repository' ? assertText(body.repositoryRef ?? '', 'repositoryRef', 200) : undefined;
   if (!Array.isArray(body.files)) throw new WorkspaceError('invalid-input', 'files must be an array', 400);
   if (body.files.length > IMPORT_LIMITS.maxFiles) throw new WorkspaceError('invalid-input', 'Too many files (limit ' + IMPORT_LIMITS.maxFiles + ')', 413);
   const files: SourceFile[] = body.files.map((entry: unknown) => {
@@ -53,35 +86,34 @@ export async function importSourceSnapshot(db: WorkspaceDb, actor: Authenticated
   });
   const totalBytes = files.reduce((total, file) => total + Buffer.byteLength(file.content, 'utf8'), 0);
   if (totalBytes > IMPORT_LIMITS.maxTotalBytes) throw new WorkspaceError('invalid-input', 'Import exceeds ' + IMPORT_LIMITS.maxTotalBytes + ' bytes', 413);
-
-  let discovery;
-  try {
-    discovery = discoverFromSource(files);
-  } catch (error) {
-    throw new WorkspaceError('invalid-input', error instanceof Error ? error.message : 'Source could not be analysed', 400);
-  }
-  const identity = snapshotIdentity(files);
-  const now = new Date().toISOString();
-  const snapshotId = 'snap-' + randomUUID();
-  await db.insertInto('source_snapshots').values({
-    id: snapshotId, project_id: projectId, digest: identity.digest,
-    file_count: identity.fileCount, byte_count: identity.byteCount,
-    origin, repository_ref: repositoryRef ?? null,
-    created_by: actor.user.id, created_at: now
-  }).execute();
-  for (const candidate of discovery.candidates) {
-    await db.insertInto('discovered_candidates').values({
-      id: 'cnd-' + randomUUID(), snapshot_id: snapshotId,
-      kind: candidate.kind, method: candidate.method ?? null, path: candidate.path ?? null,
-      file: candidate.file, line: candidate.line, classification: candidate.classification,
-      engine: candidate.engine ?? null, detail: candidate.detail, created_at: now
-    }).execute();
-  }
-  await db.updateTable('projects').set({ onboarding_step: 'review_candidates' }).where('id', '=', projectId).execute();
-  await appendAudit(db, (await requireProjectMembership(db, actor.user.id, projectId)).workspaceId, actor.user.id, 'source.imported', snapshotId, JSON.stringify({ projectId, digest: identity.digest, fileCount: identity.fileCount, origin }));
-  return { snapshotId, digest: identity.digest, fileCount: identity.fileCount, byteCount: identity.byteCount, candidates: discovery.candidates, onboardingStep: 'review_candidates' };
+  return persistSourceSnapshot(db, actor, projectId, files, { origin: 'upload' });
 }
 
+// Phase 3 · repository-backed snapshot import through the connector.
+export async function importRepositorySnapshot(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, input: unknown, tokenProvider?: () => string | undefined): Promise<ImportedSnapshot> {
+  await requireProjectMembership(db, actor.user.id, projectId);
+  const body = input as Record<string, unknown>;
+  if (!body || typeof body !== 'object') throw new WorkspaceError('invalid-input', 'Expected a repository import body', 400);
+  const owner = assertText(body.owner, 'owner', 100);
+  const repository = assertText(body.repository, 'repository', 100);
+  const ref = typeof body.ref === 'string' && body.ref.trim() !== '' ? assertText(body.ref, 'ref', 200) : undefined;
+  const { RepositoryConnector, DEFAULT_CONNECTOR_LIMITS } = await import('./repository-connector.ts');
+  const connector = new RepositoryConnector(fetch, DEFAULT_CONNECTOR_LIMITS, tokenProvider);
+  const snapshotResult = await (async (): Promise<import('./repository-connector.ts').RepositorySnapshot> => {
+    try {
+      return await connector.snapshot({ owner, repository, ref });
+    } catch (error) {
+      throw new WorkspaceError('repository-unavailable', error instanceof Error ? error.message : 'Repository snapshot failed', 502);
+    }
+  })();
+  if (snapshotResult.sourceFiles.length === 0) throw new WorkspaceError('invalid-input', 'The repository snapshot contains no analysable source files', 400);
+  const imported = await persistSourceSnapshot(db, actor, projectId, snapshotResult.sourceFiles, {
+    origin: 'repository',
+    repositoryRef: snapshotResult.repository + '@' + (snapshotResult.commitSha ?? snapshotResult.resolvedRef ?? 'unknown')
+  });
+  await appendAudit(db, (await requireProjectMembership(db, actor.user.id, projectId)).workspaceId, actor.user.id, 'repository.connected', imported.snapshotId, JSON.stringify({ repository: snapshotResult.repository, commitSha: snapshotResult.commitSha ?? null, dependencyDigest: snapshotResult.dependencyIdentity?.digest ?? null, skipped: snapshotResult.skipped }));
+  return imported;
+}
 export async function latestSourceSnapshot(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string): Promise<Record<string, unknown> | null> {
   await requireProjectMembership(db, actor.user.id, projectId);
   const snapshot = await db.selectFrom('source_snapshots')
