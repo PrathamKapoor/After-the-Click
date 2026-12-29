@@ -16,12 +16,14 @@
     "lint": "node --check public/app.js && node --check public/replay.js && node --check public/alignment.js && tsc --noEmit",
     "measure": "node --test test/coverage.test.ts test/http.test.ts",
     "build:judge": "npm --prefix judge-web run build",
-    "dev:judge": "node scripts/serve-judge.mjs"
+    "dev:judge": "node scripts/serve-judge.mjs",
+    "test:pg-live": "node scripts/test-pg-live.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.57.0",
     "@types/node": "24.10.1",
     "jose": "^6.3.1",
+    "pg-mem": "^3.0.14",
     "typescript": "5.9.3"
   },
   "dependencies": {
