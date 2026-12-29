@@ -351,6 +351,112 @@ test('investigations without an execution binding stop with an explicit diagnost
   assert.equal(detail.verdict, 'unresolved');
 });
 
+test('concurrent advance calls create exactly one experiment job (Build 24B)', { concurrency: false }, async () => {
+  const user = await createUser('race');
+  const overview = await (await handleWorkspaceRequest(user.setup, authed(user, '/api/workspace/overview'))).json() as { workspaces: { id: string }[] };
+  const workspaceId = overview.workspaces[0].id;
+  const project = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/workspaces/${workspaceId}/projects`, {     method: 'POST', body: { name: 'Race' } }))).json() as { id: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`, {
+    method: 'POST', body: { origin: 'upload', files: [{ path: 'server.js', content: "app.post('/bookings', h);\n" }] }
+  }));
+  const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { id: string; digest: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`, { method: 'POST', body: { snapshotId: snapshot.id } }));
+  await approveBinding(user, project.id, snapshot.digest);
+  const obligations = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`))).json() as { obligations: { id: string }[] };
+  const started = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs`, { method: 'POST', body: { obligationId: obligations.obligations[0].id } }))).json() as { id: string };
+  // Five concurrent advance calls race the same step.
+  const outcomes = await Promise.all(Array.from({ length: 5 }, () =>
+    handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}/advance`, { method: 'POST' }))
+      .then(r => r.json())));
+  const jobs = await user.setup.db.selectFrom('execution_jobs').where('project_id', '=', project.id).selectAll().execute();
+  assert.equal(jobs.length, 1, 'exactly one experiment job must be queued under concurrency');
+  const investigation = await user.setup.db.selectFrom('investigations_ext').where('id', '=', started.id).select(['spent_steps']).executeTakeFirst();
+  assert.equal(investigation?.spent_steps, 1, 'exactly one step consumed by the race');
+  const queued = outcomes.filter((o: { jobId?: string }) => o.jobId !== undefined);
+  assert.ok(queued.length >= 1, 'at least one caller reports the queued job');
+});
+
+test('polling an awaiting investigation is free and never consumes steps (Build 24C)', { concurrency: false, timeout: 60000 }, async () => {
+  const user = await createUser('free-poll');
+  const overview = await (await handleWorkspaceRequest(user.setup, authed(user, '/api/workspace/overview'))).json() as { workspaces: { id: string }[] };
+  const workspaceId = overview.workspaces[0].id;
+  const project = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/workspaces/${workspaceId}/projects`, { method: 'POST', body: { name: 'FreePoll' } }))).json() as { id: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`, {
+    method: 'POST', body: { origin: 'upload', files: [{ path: 'server.js', content: "app.post('/bookings', h);\n" }] }
+  }));
+  const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { id: string; digest: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`, { method: 'POST', body: { snapshotId: snapshot.id } }));
+  const obligations = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`))).json() as { obligations: { id: string; kind: string }[] };
+  await approveBinding(user, project.id, snapshot.digest);
+  const started = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs`, { method: 'POST', body: { obligationId: obligations.obligations.find(o => o.kind === 'at_most_once')?.id } }))).json() as { id: string };
+  const first = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}/advance`, { method: 'POST' }))).json() as { status: string };
+  assert.equal(first.status, 'awaiting_runner');
+  // Poll ten times while the job stays queued: no step is consumed.
+  for (let i = 0; i < 10; i++) {
+    await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}/advance`, { method: 'POST' }));
+  }
+  const detail = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}`))).json() as { spent_steps: number; status: string };
+  assert.equal(detail.spent_steps, 1, 'ten polls must not consume additional steps');
+  assert.equal(detail.status, 'awaiting_runner');
+  // A slow but successful experiment still completes: complete the job now
+  // and advance — the engine reaches a verdict instead of being cancelled.
+  const detail2 = detail;
+  const checkpoint = JSON.parse((detail2 as unknown as { checkpoint: string }).checkpoint ?? '{}') as { jobId?: string };
+  const jobId = checkpoint.jobId;
+  assert.ok(jobId);
+  const runnerToken = ((await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/runners`, { method: 'POST', body: {} }))).json() as { token: string }).token);
+  await handleRunnerRequest(user.setup, new Request(ORIGIN + '/api/runner/poll', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + runnerToken }, body: '{}' }));
+  const completion = await handleRunnerRequest(user.setup, new Request(ORIGIN + `/api/runner/jobs/${jobId}/complete`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + runnerToken },
+    body: JSON.stringify({ ok: true, result: { scenario: 'slow-but-successful' }, evidence: [{ collector: 'sqlite', scope: 'bookings', effectId: (await user.setup.db.selectFrom('obligations').where('id', '=', obligations.obligations.find(o => o.kind === 'at_most_once')?.id ?? '').select(['effect_id']).executeTakeFirst())?.effect_id ?? undefined, payload: { table: 'bookings', rows: [{ id: 'b1' }] } }] })
+  }));
+  assert.equal(completion.status, 200);
+  const final = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}/advance`, { method: 'POST' }))).json() as { status: string; verdict?: string };
+  assert.equal(final.status, 'complete');
+  assert.equal(final.verdict, 'supported', 'a slow but successful experiment completes without being cancelled by polling');
+});
+
+test('late completion after cancellation is refused (Build 24B)', { concurrency: false }, async () => {
+  const user = await createUser('late-completion');
+  const overview = await (await handleWorkspaceRequest(user.setup, authed(user, '/api/workspace/overview'))).json() as { workspaces: { id: string }[] };
+  const workspaceId = overview.workspaces[0].id;
+  const project = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/workspaces/${workspaceId}/projects`, {     method: 'POST', body: { name: 'LateCompletion' } }))).json() as { id: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`, {
+    method: 'POST', body: { origin: 'upload', files: [{ path: 'server.js', content: "app.post('/bookings', h);\n" }] }
+  }));
+  const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`))).json() as { id: string; digest: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`, { method: 'POST', body: { snapshotId: snapshot.id } }));
+  const obligations = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`))).json() as { obligations: { id: string; kind: string }[] };
+  await approveBinding(user, project.id, snapshot.digest);
+  const started = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs`, { method: 'POST', body: { obligationId: obligations.obligations.find(o => o.kind === 'at_most_once')?.id } }))).json() as { id: string };
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}/advance`, { method: 'POST' }));
+  const detail = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}`))).json() as { checkpoint: string | null };
+  const jobId = (JSON.parse(detail.checkpoint ?? '{}') as { jobId?: string }).jobId;
+  assert.ok(jobId);
+  const runnerToken = ((await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/runners`, { method: 'POST', body: {} }))).json() as { token: string }).token);
+  // The runner leases the queued experiment first (ownership is required for
+  // completion); the investigation is then cancelled, and the late completion
+  // must be refused even by the lease owner.
+  const lease = await handleRunnerRequest(user.setup, new Request(ORIGIN + '/api/runner/poll', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + runnerToken }, body: '{}' }));
+  assert.equal(lease.status, 200);
+  // Cancel the investigation (which cancels its queued job), then attempt a
+  // late runner completion.
+  await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}`, { method: 'DELETE' }));
+  const late = await handleRunnerRequest(user.setup, new Request(ORIGIN + `/api/runner/jobs/${jobId}/complete`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + runnerToken },
+    body: JSON.stringify({ ok: true, result: { late: true }, evidence: [{ collector: 'sqlite', scope: 'bookings', effectId: 'route:POST /bookings', payload: { table: 'bookings', rows: [{ id: 'b1' }] } }] })
+  }));
+  assert.equal(late.status, 200);
+  const body = await late.json() as { accepted: boolean };
+  assert.equal(body.accepted, false, 'late completion after cancellation must not be accepted');
+  const job = await user.setup.db.selectFrom('execution_jobs').where('id', '=', jobId).select(['status']).executeTakeFirst();
+  assert.equal(job?.status, 'cancelled', 'the job stays cancelled');
+  const findings = await user.setup.db.selectFrom('findings').where('investigation_id', '=', started.id).selectAll().execute();
+  assert.equal(findings.length, 0, 'a cancelled investigation records no finding from late evidence');
+});
+
 test('cancellation stops an in-flight investigation and cancels its queued experiment', async () => {
   const user = await createUser('canceller');
   const overview = await (await handleWorkspaceRequest(user.setup, authed(user, '/api/workspace/overview'))).json() as { workspaces: { id: string }[] };

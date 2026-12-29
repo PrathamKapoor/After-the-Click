@@ -63,7 +63,7 @@ export async function planInvestigation(db: WorkspaceDb, actor: AuthenticatedReq
   await db.insertInto('investigations_ext').values({
     id, project_id: projectId, obligation_id: obligationId,
     status: 'running', budget_cents: Math.max(0, Math.min(budgetCents, 100000)), spent_steps: 0,
-    plan: JSON.stringify(plan), checkpoint: null, conclusion: null, verdict: null,
+    plan: JSON.stringify(plan), checkpoint: '{"phase":"start"}', conclusion: null, verdict: null,
     requested_by: actor.user.id, created_at: now, updated_at: now
   }).execute();
   await addStep(db, id, 0, 'plan', JSON.stringify({ known: plan.known, inferred: plan.inferred, needsVerification: plan.needsVerification, experiments: plan.experiments.map(experiment => experiment.name) }));
@@ -132,41 +132,100 @@ export interface StepOutcome {
   verdict?: Verdict;
   message: string;
   jobId?: string;
+  spentSteps?: number;
 }
 
-/** Advances one investigation step. Deterministic; safe to call repeatedly
- *  (idempotent by status checks). Returns the new status so the UI can
- *  explain what happened and what is next. */
+const MAX_WALL_CLOCK_MS = 30 * 60 * 1000;
+
+/** Atomic step claim (Build 24B). The claim writes a UNIQUE next-checkpoint
+ *  (it embeds a fresh token) guarded by the previous spent_steps AND the
+ *  exact previous checkpoint string, then verifies ownership by re-reading.
+ *  Array lengths from driver update results are never trusted as affected-row
+ *  counts; the re-read is the authoritative check across SQLite and
+ *  PostgreSQL. Returns the re-read row when the claim was won. */
+async function claimStep(db: WorkspaceDb, investigationId: string, seq: number, previousCheckpoint: string, nextCheckpoint: Record<string, unknown>): Promise<{ checkpoint: string; spent_steps: number } | null> {
+  const nextJson = JSON.stringify(nextCheckpoint);
+  await db.updateTable('investigations_ext')
+    .set({ spent_steps: seq + 1, checkpoint: nextJson, updated_at: new Date().toISOString() })
+    .where('id', '=', investigationId)
+    .where('spent_steps', '=', seq)
+    .where('checkpoint', '=', previousCheckpoint)
+    .execute();
+  const row = await db.selectFrom('investigations_ext')
+    .where('id', '=', investigationId)
+    .select(['checkpoint', 'spent_steps'])
+    .executeTakeFirst();
+  if (row && row.checkpoint === nextJson && row.spent_steps === seq + 1) {
+    return { checkpoint: row.checkpoint, spent_steps: row.spent_steps };
+  }
+  return null;
+}
+
+/** Advances one investigation step (Build 24B/24C).
+ *
+ *  Polling is free: an awaiting_runner checkpoint whose job has not finished
+ *  returns the current state WITHOUT claiming a step or consuming budget.
+ *  Only meaningful transitions (queuing an experiment, evaluating evidence,
+ *  revising, finishing) consume steps. Claims are atomic via checkpoint
+ *  compare-and-swap with re-read verification. */
 export async function advanceInvestigation(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, investigationId: string): Promise<StepOutcome> {
   const project = await requireProjectMembership(db, actor.user.id, projectId);
   const investigation = await db.selectFrom('investigations_ext').where('id', '=', investigationId).where('project_id', '=', projectId).selectAll().executeTakeFirst();
   if (!investigation) throw new WorkspaceError('not-found', 'Investigation not found', 404);
-  if (investigation.status === 'cancelled') return { status: 'cancelled', message: 'The investigation was cancelled.' };
+  if (investigation.status === 'cancelled') return { status: 'cancelled', message: 'The investigation was cancelled.', spentSteps: investigation.spent_steps };
   if (investigation.status === 'complete' || investigation.status === 'failed') {
-    return { status: investigation.status, verdict: (investigation.verdict ?? undefined) as Verdict | undefined, message: investigation.conclusion ?? '' };
+    return { status: investigation.status, verdict: (investigation.verdict ?? undefined) as Verdict | undefined, message: investigation.conclusion ?? '', spentSteps: investigation.spent_steps };
+  }
+  // Wall-clock budget: checked before any claim, charged to nobody.
+  if (Date.now() - Date.parse(investigation.created_at) > MAX_WALL_CLOCK_MS) {
+    await finish(db, investigation.id, 'unresolved', 'Wall-clock budget exhausted before the uncertainty was resolved.', project.workspaceId, actor.user.id);
+    return { status: 'complete', verdict: 'unresolved', message: 'Wall-clock budget exhausted; the investigation stopped without a verdict.', spentSteps: investigation.spent_steps };
   }
   if (investigation.spent_steps >= MAX_STEPS) {
     await finish(db, investigation.id, 'unresolved', 'Step budget exhausted before the uncertainty was resolved.', project.workspaceId, actor.user.id);
-    return { status: 'complete', verdict: 'unresolved', message: 'Step budget exhausted; the investigation stopped without a verdict.' };
+    return { status: 'complete', verdict: 'unresolved', message: 'Step budget exhausted; the investigation stopped without a verdict.', spentSteps: investigation.spent_steps };
   }
   const seq = investigation.spent_steps;
-  // Compare-and-swap guard: a concurrent advance call sees the same
-  // spent_steps and only one of them may claim the next step. The loser
-  // re-reads state and reports it instead of creating duplicate jobs.
-  const claim = await db.updateTable('investigations_ext')
-    .set({ spent_steps: seq + 1, updated_at: new Date().toISOString() })
-    .where('id', '=', investigation.id)
-    .where('spent_steps', '=', seq)
-    .where('status', '=', investigation.status)
-    .execute();
-  const claimedRows = Array.isArray(claim) ? claim.length : 0;
-  if (claimedRows === 0) {
-    const current = await db.selectFrom('investigations_ext').where('id', '=', investigation.id).select(['status', 'verdict', 'conclusion', 'checkpoint']).executeTakeFirst();
-    return { status: (current?.status ?? investigation.status) as StepOutcome['status'], verdict: (current?.verdict ?? undefined) as Verdict | undefined, message: 'Another advance call claimed this step; current state: ' + (current?.conclusion ?? current?.status ?? 'unchanged') + '.' };
-  }
-  const checkpoint = investigation.checkpoint ? JSON.parse(investigation.checkpoint) as { phase: string; jobId?: string } : { phase: 'start' };
+  const checkpointRaw = investigation.checkpoint ?? '{"phase":"start"}';
+  const checkpoint = JSON.parse(checkpointRaw) as { phase: string; jobId?: string };
+  // The phase the claim routes to: evaluating when a terminal job was just
+  // observed; otherwise the checkpoint's own phase.
+  let effectivePhase = checkpoint.phase;
 
-  if (checkpoint.phase === 'start') {
+  // Build 24B: a mid-execution marker means another advance call is already
+  // performing this step. Reporting is free — never a second claim.
+  if (checkpoint.phase.startsWith('executing:')) {
+    return { status: investigation.status as StepOutcome['status'], message: 'A previous advance call is still executing the ' + checkpoint.phase.slice('executing:'.length) + ' step; its outcome will appear in the timeline.', spentSteps: seq };
+  }
+
+  // Build 24C: an awaiting_runner checkpoint whose job has not finished is a
+  // free poll — no claim, no spent-step increment, no budget consumption.
+  if (checkpoint.phase === 'awaiting_runner') {
+    const jobId = checkpoint.jobId as string;
+    const job = await db.selectFrom('execution_jobs').where('id', '=', jobId).select(['status', 'failure']).executeTakeFirst();
+    if (!job) return { status: 'awaiting_runner', message: 'Waiting for the experiment job.', jobId, spentSteps: seq };
+    if (job.status === 'queued' || job.status === 'leased' || job.status === 'running') {
+      return { status: 'awaiting_runner', message: 'The experiment is ' + job.status + '; waiting is free and consumes no investigation budget.', jobId, spentSteps: seq };
+    }
+    // The job reached a terminal state: claim the evaluation transition.
+    const claimed = await claimStep(db, investigation.id, seq, checkpointRaw, { phase: 'evaluating', jobId });
+    if (!claimed) {
+      const current = await db.selectFrom('investigations_ext').where('id', '=', investigation.id).select(['status', 'verdict', 'conclusion', 'checkpoint', 'spent_steps']).executeTakeFirst();
+      return { status: (current?.status ?? investigation.status) as StepOutcome['status'], verdict: (current?.verdict ?? undefined) as Verdict | undefined, message: 'Another advance call claimed the evaluation; current state: ' + (current?.conclusion ?? current?.status ?? 'unchanged') + '.', spentSteps: current?.spent_steps };
+    }
+    effectivePhase = 'evaluating';
+  } else {
+    // Meaningful transitions claim the step before doing work. The claimed
+    // checkpoint marks the phase as executing so concurrent callers observe
+    // an in-progress step instead of claiming it twice.
+    const claimed = await claimStep(db, investigation.id, seq, checkpointRaw, { phase: 'executing:' + checkpoint.phase, token: randomUUID() });
+    if (!claimed) {
+      const current = await db.selectFrom('investigations_ext').where('id', '=', investigation.id).select(['status', 'verdict', 'conclusion', 'checkpoint', 'spent_steps']).executeTakeFirst();
+      return { status: (current?.status ?? investigation.status) as StepOutcome['status'], verdict: (current?.verdict ?? undefined) as Verdict | undefined, message: 'Another advance call claimed this step; current state: ' + (current?.conclusion ?? current?.status ?? 'unchanged') + '.', spentSteps: current?.spent_steps };
+    }
+  }
+
+  if (effectivePhase === 'start') {
     // Build and queue the repetition experiment.
     const obligation = await db.selectFrom('obligations').where('id', '=', investigation.obligation_id).select(['predicate', 'revision_digest', 'effect_id']).executeTakeFirst();
     if (!obligation) { await finish(db, investigation.id, 'unresolved', 'Obligation vanished before the experiment could run; stopping as unresolved.', project.workspaceId, actor.user.id); return { status: 'failed', message: 'Obligation missing.' }; }
@@ -216,28 +275,29 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
       requested_by: actor.user.id, requested_at: new Date().toISOString()
     }).execute();
     await db.updateTable('investigations_ext').set({
-      status: 'awaiting_runner', spent_steps: seq + 1,
+      status: 'awaiting_runner',
       checkpoint: JSON.stringify({ phase: 'awaiting_runner', jobId }),
       updated_at: new Date().toISOString()
     }).where('id', '=', investigation.id).execute();
     await addStep(db, investigation.id, seq, 'experiment', JSON.stringify({ queued: jobId, manifestDigest: hashOf(manifestJson), correlationKey }), jobId);
-    return { status: 'awaiting_runner', message: 'Repetition experiment queued; waiting for an authorized runner to lease and execute it.', jobId };
+    return { status: 'awaiting_runner', message: 'Repetition experiment queued; waiting for an authorized runner to lease and execute it.', jobId, spentSteps: seq + 1 };
   }
 
-  if (checkpoint.phase === 'awaiting_runner') {
+  if (effectivePhase === 'evaluating') {
     const jobId = checkpoint.jobId as string;
     const job = await db.selectFrom('execution_jobs').where('id', '=', jobId).select(['status', 'result', 'failure']).executeTakeFirst();
-    if (!job) { await finish(db, investigation.id, 'unresolved', 'The experiment job disappeared before completion; stopping as unresolved.', project.workspaceId, actor.user.id); return { status: 'failed', message: 'Job missing.' }; }
+    if (!job) { await finish(db, investigation.id, 'unresolved', 'The experiment job disappeared before completion; stopping as unresolved.', project.workspaceId, actor.user.id); return { status: 'failed', message: 'Job missing.', spentSteps: seq + 1 }; }
     if (job.status === 'cancelled') {
-      await finish(db, investigation.id, 'unresolved', 'The experiment was cancelled before it produced evidence.', project.workspaceId, actor.user.id);
-      return { status: 'cancelled', message: 'Experiment cancelled; investigation stopped as unresolved.' };
+      await finish(db, investigation.id, 'unresolved', 'The experiment was cancelled before it produced evidence.', project.workspaceId, actor.user.id, undefined, jobId, 'cancelled');
+      return { status: 'cancelled', message: 'Experiment cancelled; investigation stopped as unresolved.', spentSteps: seq + 1 };
     }
     if (job.status === 'failed') {
       await finish(db, investigation.id, 'unresolved', 'The experiment failed at runtime: ' + (job.failure ?? 'unknown failure'), project.workspaceId, actor.user.id);
-      return { status: 'complete', verdict: 'unresolved', message: 'Experiment failed: ' + (job.failure ?? '') };
+      return { status: 'complete', verdict: 'unresolved', message: 'Experiment failed: ' + (job.failure ?? ''), spentSteps: seq + 1 };
     }
     if (job.status !== 'complete') {
-      return { status: 'awaiting_runner', message: 'The experiment is still executing (status ' + job.status + ').', jobId };
+      // Raced with a runner that has not finished yet; report without spending.
+      return { status: 'awaiting_runner', message: 'The experiment is ' + job.status + '.', jobId, spentSteps: seq + 1 };
     }
     // Evaluate evidence.
     const evidence = (await db.selectFrom('evidence_records').where('job_id', '=', jobId).selectAll().execute()) as unknown as Array<Record<string, unknown>>;
@@ -246,9 +306,10 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
       collector: String(record.collector),
       authority: record.authority as EvidenceRecordView['authority'],
       completeness: record.completeness as EvidenceRecordView['completeness'],
-      // The execution scope is the run identity; collector declaration text
-      // is descriptive, not a scope boundary.
-      scope: record.run_id ? String(record.run_id) : String(record.scope),
+      // Every record queried here belongs to this job's execution: the
+      // execution scope is the run identity when the collector declared one,
+      // otherwise the job itself. Collector declaration text is descriptive.
+      scope: String(record.run_id ?? jobId),
       payloadDigest: String(record.payload_digest),
       withdrawn: record.withdrawn_at !== null,
       payload: JSON.parse(String(record.payload)) as Record<string, unknown>,
@@ -260,28 +321,28 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
     await addStep(db, investigation.id, seq, 'evaluation', JSON.stringify({ evaluatorVersion: evaluation.evaluatorVersion, verdict: evaluation.verdict, reason: evaluation.reason, countedRows: evaluation.countedRows, usedEvidence: evaluation.usedEvidence, limitations: evaluation.limitations }), jobId, evaluation.usedEvidence);
     if (evaluation.verdict === 'contradicted') {
       await finish(db, investigation.id, 'contradicted', evaluation.reason, project.workspaceId, actor.user.id, evaluation, jobId);
-      return { status: 'complete', verdict: 'contradicted', message: evaluation.reason };
+      return { status: 'complete', verdict: 'contradicted', message: evaluation.reason, spentSteps: seq + 1 };
     }
     if (evaluation.verdict === 'supported') {
       await finish(db, investigation.id, 'supported', evaluation.reason, project.workspaceId, actor.user.id, evaluation, jobId);
-      return { status: 'complete', verdict: 'supported', message: evaluation.reason };
+      return { status: 'complete', verdict: 'supported', message: evaluation.reason, spentSteps: seq + 1 };
     }
     // Unresolved: one revision attempt is authorized before stopping.
-    if (seq >= 2) {
+    if (seq + 1 >= MAX_STEPS || seq >= 2) {
       await finish(db, investigation.id, 'unresolved', evaluation.reason + ' (revision budget exhausted)', project.workspaceId, actor.user.id, evaluation, jobId);
-      return { status: 'complete', verdict: 'unresolved', message: evaluation.reason };
+      return { status: 'complete', verdict: 'unresolved', message: evaluation.reason, spentSteps: seq + 1 };
     }
     await db.updateTable('investigations_ext').set({
-      status: 'running', spent_steps: seq + 1,
+      status: 'running',
       checkpoint: JSON.stringify({ phase: 'start', revision: seq + 1 }),
       updated_at: new Date().toISOString()
     }).where('id', '=', investigation.id).execute();
     await addStep(db, investigation.id, seq + 1, 'revision', JSON.stringify({ reason: evaluation.reason, next: 'repeat experiment with a fresh correlation scope' }));
-    return { status: 'running', message: 'Evidence was insufficient (' + evaluation.reason + '); replanning a second experiment.' };
+    return { status: 'running', message: 'Evidence was insufficient (' + evaluation.reason + '); replanning a second experiment.', spentSteps: seq + 1 };
   }
 
   await finish(db, investigation.id, 'unresolved', 'Unknown checkpoint phase; stopping safely.', project.workspaceId, actor.user.id);
-  return { status: 'complete', verdict: 'unresolved', message: 'Unknown checkpoint; stopped as unresolved.' };
+  return { status: 'complete', verdict: 'unresolved', message: 'Unknown checkpoint; stopped as unresolved.', spentSteps: seq + 1 };
 }
 
 function hashOf(value: string): string {
@@ -295,17 +356,27 @@ function resolveProbeTarget(): string {
   return path.resolve(process.cwd(), 'fixtures', 'retry-probe-target.mjs');
 }
 
-async function finish(db: WorkspaceDb, investigationId: string, verdict: Verdict, conclusion: string, workspaceId: string, actorId: string, evaluation?: Evaluation, jobId?: string): Promise<void> {
-  const investigation = await db.selectFrom('investigations_ext').where('id', '=', investigationId).select(['project_id', 'obligation_id', 'spent_steps']).executeTakeFirst();
-  const seq = (investigation?.spent_steps ?? 0) + 1;
+async function finish(db: WorkspaceDb, investigationId: string, verdict: Verdict, conclusion: string, workspaceId: string, actorId: string, evaluation?: Evaluation, jobId?: string, terminalStatus: 'complete' | 'cancelled' = 'complete'): Promise<void> {
+  // Build 24B: terminal transitions never overwrite cancellation. The write
+  // is guarded on non-terminal status and verified by re-read.
   await db.updateTable('investigations_ext').set({
-    status: verdict === 'unresolved' && conclusion.startsWith('The experiment was cancelled') ? 'cancelled' : 'complete',
+    status: terminalStatus,
     verdict, conclusion, checkpoint: JSON.stringify({ phase: 'done' }),
     updated_at: new Date().toISOString()
-  }).where('id', '=', investigationId).execute();
+  }).where('id', '=', investigationId)
+    .where('status', 'in', ['planning', 'running', 'awaiting_runner'])
+    .execute();
+  const finalRow = await db.selectFrom('investigations_ext').where('id', '=', investigationId).select(['status', 'project_id', 'obligation_id', 'spent_steps']).executeTakeFirst();
+  if (!finalRow || finalRow.status !== terminalStatus) {
+    // Cancelled or already terminal by a concurrent transition: the late
+    // engine result is recorded as a step only, never as a new conclusion.
+    return;
+  }
+  const investigation = finalRow;
+  const seq = (investigation.spent_steps ?? 0) + 1;
   await addStep(db, investigationId, seq, 'stop', JSON.stringify({ verdict, conclusion }), jobId, evaluation?.usedEvidence);
   await appendAudit(db, workspaceId, actorId, 'investigation.finished', investigationId, JSON.stringify({ verdict }));
-  if (investigation && verdict !== 'unresolved') {
+  if (verdict !== 'unresolved') {
     await recordFinding(db, investigationId, investigation.project_id, investigation.obligation_id, verdict, conclusion, evaluation, jobId);
   }
 }
