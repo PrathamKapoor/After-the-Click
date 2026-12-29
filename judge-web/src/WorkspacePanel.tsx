@@ -10,6 +10,10 @@ interface SourceSnapshot { id: string; digest: string; file_count: number; byte_
 interface Mapping { id: string; user_interaction: string; http_request: string | null; server_route: string | null; effect_site: string | null; provenance: string; state: string; revision_digest: string }
 interface Job { id: string; kind: string; status: string; manifest_digest: string; requested_at: string; completed_at: string | null; failure: string | null }
 interface Evidence { id: string; collector: string; authority: string; scope: string; withdrawn_at: string | null }
+interface Obligation { id: string; kind: string; title: string; review_state: string; limitations: string; revision_digest: string }
+interface InvestigationRun { id: string; obligation_id: string; status: string; verdict: string | null; conclusion: string | null; spent_steps: number; created_at: string }
+interface InvestigationStep { seq: number; kind: string; detail: string; state: string; created_at: string }
+interface InvestigationDetail extends InvestigationRun { steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
 
 interface WorkspacePanelProps {
   session: AtcSession;
@@ -35,6 +39,10 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   const [repoOwner, setRepoOwner] = useState('');
   const [repoName, setRepoName] = useState('');
   const [jobStatus, setJobStatus] = useState<Record<string, Job | undefined>>({});
+  const [obligations, setObligations] = useState<Obligation[] | null>(null);
+  const [runs, setRuns] = useState<InvestigationRun[] | null>(null);
+  const [openRun, setOpenRun] = useState<InvestigationDetail | null>(null);
+  const [autoAdvance, setAutoAdvance] = useState(false);
 
   useEffect(() => {
     if (!workspaceId) { setProjects(null); setAudit(null); return; }
@@ -69,8 +77,34 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then(data => { if (!cancelled) setMappings(data.mappings ?? []); })
       .catch(() => { if (!cancelled) setMappings(null); });
+    fetch(`/api/workspace/projects/${selectedProject}/obligations`, { cache: 'no-store' })
+      .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(data => { if (!cancelled) setObligations(data.obligations ?? []); })
+      .catch(() => { if (!cancelled) setObligations(null); });
+    fetch(`/api/workspace/projects/${selectedProject}/investigation-runs`, { cache: 'no-store' })
+      .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(data => { if (!cancelled) setRuns(data.investigations ?? []); })
+      .catch(() => { if (!cancelled) setRuns(null); });
     return () => { cancelled = true; };
   }, [selectedProject]);
+
+  // Live investigation timeline: advance the engine while it is active.
+  useEffect(() => {
+    if (!autoAdvance || !selectedProject || !openRun || !['planning', 'running', 'awaiting_runner'].includes(openRun.status)) return;
+    const timer = setInterval(async () => {
+      await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/advance`, { method: 'POST' }).catch(() => null);
+      const detail = await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}`, { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+      if (detail) {
+        setOpenRun(detail as InvestigationDetail);
+        if (!['planning', 'running', 'awaiting_runner'].includes((detail as InvestigationDetail).status)) {
+          setAutoAdvance(false);
+          fetch(`/api/workspace/projects/${selectedProject}/investigation-runs`, { cache: 'no-store' })
+            .then(r => r.json()).then(d => setRuns(d.investigations ?? []));
+        }
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [autoAdvance, openRun, selectedProject]);
 
   async function importRepository() {
     if (!selectedProject || !repoOwner.trim() || !repoName.trim()) return;
@@ -148,6 +182,51 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       setNotice('Runner job queued. It waits for an authorized runner to pick it up.');
       setJobStatus(current => ({ ...current, [data.id]: { id: data.id, kind: 'collect_only', status: 'queued', manifest_digest: '', requested_at: new Date().toISOString(), completed_at: null, failure: null } }));
     }
+  }
+
+  async function proposeObligationsForSnapshot() {
+    if (!selectedProject || !snapshot) return;
+    const response = await fetch(`/api/workspace/projects/${selectedProject}/obligations`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ snapshotId: snapshot.id })
+    });
+    if (response.ok) {
+      const data = await response.json() as { created: number };
+      setNotice(data.created === 0 ? 'No new obligations for this snapshot — existing candidates already cover it.' : data.created + ' typed obligation candidates proposed from discovery. Review and approve them before investigating.');
+      fetch(`/api/workspace/projects/${selectedProject}/obligations`, { cache: 'no-store' })
+        .then(r => r.json()).then(d => setObligations(d.obligations ?? []));
+    }
+  }
+
+  async function reviewObligationState(obligationId: string, decision: 'approved' | 'superseded') {
+    const response = await fetch(`/api/workspace/projects/${selectedProject}/obligations/${obligationId}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision })
+    });
+    if (response.ok) {
+      fetch(`/api/workspace/projects/${selectedProject}/obligations`, { cache: 'no-store' })
+        .then(r => r.json()).then(d => setObligations(d.obligations ?? []));
+    }
+  }
+
+  async function startInvestigation(obligationId: string) {
+    if (!selectedProject) return;
+    const response = await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ obligationId, budgetCents: 200 })
+    });
+    if (response.ok) {
+      const run = await response.json() as { id: string };
+      const detail = await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${run.id}`, { cache: 'no-store' }).then(r => r.json());
+      setOpenRun(detail as InvestigationDetail);
+      setAutoAdvance(true);
+      setNotice('Investigation started. The timeline below shows each planned and executed step.');
+    }
+  }
+
+  async function openInvestigation(runId: string) {
+    const detail = await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${runId}`, { cache: 'no-store' }).then(r => r.json());
+    setOpenRun(detail as InvestigationDetail);
+    setAutoAdvance(false);
   }
 
   async function importSource(files: FileList | null) {
@@ -367,6 +446,60 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
             </li>
           )}</ul>
         )}
+      </div>
+      <div className="workspace-card workspace-card-wide">
+        <h3>Obligations{selectedProject ? '' : ' · select a project'}</h3>
+        <p className="workspace-empty">Typed correctness candidates derived from discovery: at-most-once effects, idempotent retries, duplicate resources and jobs. Review them before an investigation runs — unreviewed candidates still carry their provenance and limits.</p>
+        {selectedProject && snapshot && <button type="button" className="secondary-button" onClick={() => void proposeObligationsForSnapshot()}>Propose obligations from the current snapshot</button>}
+        {obligations === null ? <p className="workspace-empty">Obligations unavailable.</p> : obligations.length === 0 ? <p className="workspace-empty">No obligation candidates yet. Import source, then propose them from the snapshot.</p> : (
+          <ul className="workspace-list workspace-rows">{obligations.slice(0, 20).map(obligation =>
+            <li key={obligation.id}>
+              <span><strong>{obligation.title}</strong><small>{obligation.limitations}</small></span>
+              <span className="workspace-actions-cell">
+                <span className={'workspace-state state-' + obligation.review_state}>{obligation.review_state}</span>
+                {obligation.review_state === 'discovered' && <button type="button" className="text-button" onClick={() => void reviewObligationState(obligation.id, 'approved')}>Approve</button>}
+                <button type="button" className="secondary-button workspace-start-button" disabled={obligation.review_state !== 'approved'} onClick={() => void startInvestigation(obligation.id)}>Investigate</button>
+              </span>
+            </li>
+          )}</ul>
+        )}
+      </div>
+      <div className="workspace-card workspace-card-wide">
+        <h3>Investigations</h3>
+        {runs === null ? <p className="workspace-empty">Runs unavailable.</p> : runs.length === 0 ? <p className="workspace-empty">No investigations yet. Approve an obligation and start one — the engine plans, executes a controlled experiment and reports what the evidence supports.</p> : (
+          <ul className="workspace-list workspace-rows">{runs.slice(0, 12).map(run =>
+            <li key={run.id}>
+              <span><strong>{runs.length && run.verdict ? run.verdict : 'investigation'} · {run.status}</strong><small>{new Date(run.created_at).toLocaleString()} · {run.spent_steps} steps</small></span>
+              <span className="workspace-actions-cell">
+                {run.verdict && <span className={'workspace-state verdict-' + run.verdict}>{run.verdict}</span>}
+                <button type="button" className="text-button" onClick={() => void openInvestigation(run.id)}>Open timeline</button>
+              </span>
+            </li>
+          )}</ul>
+        )}
+        {openRun && <div className="investigation-detail">
+          <h4 className="workspace-subheading">Run {openRun.id.slice(0, 18)}… · {openRun.status}{openRun.verdict ? ' · ' + openRun.verdict : ''}</h4>
+          {openRun.plan && <div className="investigation-plan">
+            <div><strong>Known</strong><ul>{openRun.plan.known.map(item => <li key={item}>{item}</li>)}</ul></div>
+            <div><strong>Inferred</strong><ul>{openRun.plan.inferred.map(item => <li key={item}>{item}</li>)}</ul></div>
+            <div><strong>Needs verification</strong><ul>{openRun.plan.needsVerification.map(item => <li key={item}>{item}</li>)}</ul></div>
+          </div>}
+          <ol className="investigation-timeline">
+            {openRun.steps.map(step => <li key={step.seq} className={'step-kind-' + step.kind}>
+              <span className="workspace-state step-badge">{step.kind}</span>
+              <span className="step-detail">{step.detail.length > 240 ? step.detail.slice(0, 240) + '…' : step.detail}</span>
+            </li>)}
+          </ol>
+          {openRun.status === 'awaiting_runner' && <p className="workspace-empty" role="status">Waiting for an authorized runner to pick up the experiment. Start one locally with <code>node scripts/atc-runner.mjs</code>.</p>}
+          {openRun.conclusion && <p className="workspace-notice">{openRun.conclusion}</p>}
+          {openRun.findings.length > 0 && openRun.findings.map(finding =>
+            <div key={finding.title} className="workspace-notice">
+              <strong>{finding.title}</strong> ({finding.severity})<br/>
+              <small>Suggested remediation (hypothesis, unverified): {finding.remediation}</small><br/>
+              <a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report`} download>Download reproducible report</a>
+            </div>
+          )}
+        </div>}
       </div>
       <div className="workspace-card workspace-card-wide">
         <h3>Runner jobs{selectedProject ? '' : ' · select a project'}</h3>
