@@ -1,64 +1,67 @@
 # Current checkpoint
 
-Last updated: 2026-12-29 (UTC) · autonomous product completion campaign ·
-head `abc4717` on `product/next`.
+Last updated: 2026-12-29 (UTC) · Builds 18–23 campaign · head `5250a91` on `product/next`.
 
-## Branch note (recorded discrepancy)
-
-`origin/main` does **not** contain the product campaign (it remains at the
-stable release tip `9974946`; `bcd818d` is not an ancestor). Development
-therefore continued on `product/next`, the existing branch that carries the
-campaign work. Fast-forwarding `main` to `product/next` after acceptance is a
-one-command owner action; the stable deployment (`aftertheclick.vercel.app`)
-was never touched.
-
-## Commits this session
+## Commits this campaign
 
 | Commit | Content |
 |---|---|
-| `8d515ab` | Investigation engine: typed obligations, atc-eval-3 deterministic evaluation, full lifecycle (plan → experiment → evidence → verdict → findings), retry-probe target, machine+human reports |
-| `abc4717` | Investigation timeline UI, obligation review actions, live step timeline, findings + report download; local no-auth demonstration driver |
+| `8d515ab` | Investigation engine: obligations, atc-eval-3, full lifecycle, retry-probe target, reports |
+| `abc4717` | Investigation timeline UI + local no-auth demonstration driver |
+| `6d480e3` | Checkpoint + worker ledger |
+| `d680c6c` | **Build 18** evidence integrity (atc-eval-4): effect bindings, record identity, partial-observation semantics, predicate semantics, invalidation; **Build 19** application-bound execution (bindings, no silent sample substitution, CAS advancement) |
+| `5250a91` | **Build 22** runner environment allowlist + secret isolation; **Build 23** superseded-finding UI markers |
 
 ## Verification record
 
 | Check | Command | Result |
 |---|---|---|
 | Typecheck / lint | `npm run typecheck`, `npm run lint` | clean |
-| Node suite | `node --test --test-concurrency=2 test/*.test.ts test/*.test.mjs` | **255 pass / 0 fail / 7 skipped** (was 249; +6 campaign tests) |
-| Browser suite | `node scripts/verify-browser.mjs --timeout=120000 --workers=2 --reporter=line` | 31 passed / 6 skipped |
-| Preview smoke | `node scripts/smoke-workspace.mjs` | 7/7 pass (anonymous demo byte-for-byte unaffected) |
-| Local demo (no auth) | `node scripts/demo-investigation.mjs` | full workflow in 1.0 s: session → project → import → discovery → obligations → review → investigation → **real runner execution** → verdict `supported` from durable evidence → finding → machine+human report export |
-| Mutant detection | `node fixtures/retry-probe-target.mjs --behavior duplicate` + atc-eval-3 | verdict `contradicted`, duplicate rows counted — the apparatus detects violations, it does not rubber-stamp |
-| Cooked repo (real) | `node scripts/integrate-cooked.mjs` | generic pipeline onboards PrathamKapoor/Cooked at HEAD (100 files) |
+| Node suite | `node --test --test-concurrency=2 test/*.test.ts test/*.test.mjs` | **264 tests · 257 pass / 0 fail / 7 skipped** |
+| Browser suite | `node scripts/verify-browser.mjs --timeout=120000 --workers=2 --reporter=line` | **31 passed / 6 skipped** |
+| Preview smoke | `node scripts/smoke-workspace.mjs` | **7/7 pass** |
+| Defect reproduction | 5 source-inspection findings | **all reproduced, all fixed, regression-tested** |
+| Demo (no auth) | `node scripts/demo-investigation.mjs` | binding-approved flow, real runner execution, verdict `supported`, report exported, 1.0 s |
+| Mutant detection | seeded duplicate via real runner | verdict `contradicted`, duplicates counted |
 
-## Campaign priorities — status
+## Reproduced and fixed defects (Build 18)
 
-| Priority | Status |
+| Defect | Before | After |
+|---|---|---|
+| A · Effect scope | `notification_jobs` evidence certified a `/bookings` obligation as `supported` | Excluded with diagnostic; unbound obligations never decide |
+| B · Partial reads | Two rows in a partial exactly-once read stayed `unresolved` | Distinct excess witnesses `contradict` from any read; complete-read requirement only for *establishing* |
+| B · Upper bound | One witness in a partial read could imply `<= 1` | Explicit `unresolved` ("lower bound") |
+| C · Record identity | The same record observed twice counted twice → false `contradicted` | Deduplicated per scope; conflicts force `unresolved` with diagnostic |
+| D · Predicate semantics | `same_value_on_repeat` used row counts; idempotent-retry accepted without response evidence | Value observations required; response evidence required |
+
+## Feature classification
+
+| Feature | Status |
 |---|---|
-| Autonomous investigation engine | **implemented and verified** (deterministic; inference providers optional and not required) |
-| Typed contract evaluation | **implemented and verified** (atc-eval-3; frozen v1/v2 untouched) |
-| Runner + collector integration | **implemented and verified** (structured sqlite/http evidence from real execution) |
-| Generic onboarding | **implemented and verified** (real public repo end-to-end) |
-| Findings + reproducibility | **implemented and verified** (atc-report-1 exports) |
-| Frontend investigation workflow | **implemented** (timeline, verdicts, reports; browser-asserted) |
-| Real app investigations (Cooked/StudyPilot runtime) | **partially verified** — onboarding proven against the real Cooked repository; runtime execution of the actual apps through the runner remains open (documented gap) |
-| Deployment of `aftertheclick-next` | **blocked locally** — no Vercel CLI credentials on this machine; branch is pushed and ready |
+| Evidence integrity (atc-eval-4) | IMPLEMENTED AND VERIFIED |
+| Application-bound execution | IMPLEMENTED AND VERIFIED |
+| Concurrent-advance protection (CAS) | IMPLEMENTED AND VERIFIED |
+| Evidence invalidation → finding supersession | IMPLEMENTED AND VERIFIED |
+| Runner environment hardening | IMPLEMENTED AND VERIFIED |
+| Investigation lifecycle + reports | IMPLEMENTED AND VERIFIED |
+| Real-app onboarding (Cooked repo import) | IMPLEMENTED AND VERIFIED (import path) |
+| Real-app runtime execution (Cooked/StudyPilot apps) | BLOCKED (app runtimes unavailable in this environment; recorded) |
+| Release comparison UI | NOT IMPLEMENTED (CLI comparison exists; UI pending) |
+| Guidance registry UI | PARTIALLY VERIFIED (obligations carry titles/wording; standalone registry view pending) |
+| Containerized runner isolation | NOT IMPLEMENTED (documented limitation) |
+| Hosted deployment of `aftertheclick-next` | BLOCKED (no Vercel CLI credentials on this machine) |
 
-## Deferred authentication (next campaign inputs)
+## Deferred authentication
 
-- Google OAuth credentials exist in Vercel but auth is not functional there yet.
-- **Recorded discrepancy:** Vercel's Neon integration supplies `POSTGRES_URL`
-  while the platform expects `DATABASE_URL` — the platform's env layer must
-  accept the Neon-prefixed variable (or an owner alias must be added).
-- Nothing was weakened: authenticated endpoints remain session-gated, no
-  anonymous exposure, no fake login flows. Local usability is provided by the
-  isolated demonstration driver on loopback only.
+Untouched per instruction. Recorded: Vercel Neon integration supplies
+`POSTGRES_URL` while the platform expects `DATABASE_URL` — the env layer must
+accept the alias (or an owner sets both). No weakening, no anonymous exposure,
+no fake flows.
 
-## Next campaign priorities
+## Next priorities
 
-1. Wire evidence verdicts into the frozen evaluator archives (16/17 bridge).
-2. Cooked/StudyPilot runtime execution through the runner (manifest for their
-   own dev servers + collectors against their stores).
-3. Accept `POSTGRES_URL` env alias; verify live Neon + hosted auth.
-4. Deploy `aftertheclick-next` from the verified branch.
-5. Organizations, deeper IA, containerized runner isolation (Build 21/22).
+1. Real-app runtime bindings for Cooked/StudyPilot (their dev servers + collectors).
+2. Release comparison UI on top of the existing CLI comparison engine.
+3. Guidance registry as a first-class view.
+4. `POSTGRES_URL` acceptance + hosted auth verification + deploy `aftertheclick-next`.
+5. Containerized runner isolation.
