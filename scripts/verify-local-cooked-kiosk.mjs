@@ -17,8 +17,8 @@ const origin=async port=>{
 };
 const stop=async()=>{if(child&&child.exitCode===null&&child.signalCode===null){child.kill('SIGTERM');await exited;}child=null;};
 try{
- let base=await origin();browser=await chromium.launch({headless:true});const ca=await browser.newContext(),cb=await browser.newContext({viewport:{width:390,height:844}}),a=await ca.newPage(),b=await cb.newPage();const errors=[];
- a.on('pageerror',e=>errors.push(String(e)));b.on('pageerror',e=>errors.push(String(e)));
+ let base=await origin();browser=await chromium.launch({headless:true});const record=process.env.ATC_RECORD_COOKED==='1';const ca=await browser.newContext({viewport:{width:1280,height:720},...(record?{recordVideo:{dir:captureDir,size:{width:1280,height:720}}}:{})}),cb=await browser.newContext({viewport:{width:390,height:844}}),a=await ca.newPage(),b=await cb.newPage();const errors=[];
+ for(const page of [a,b]){page.on('pageerror',e=>errors.push(String(e)));page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text());});}
  await Promise.all([a.goto(base),b.goto(base)]);const start=Date.now();await a.getByRole('button',{name:'Run live investigation'}).click();
  await a.waitForFunction(()=>document.getElementById('status').textContent.startsWith('running:'));
  await b.getByRole('button',{name:'Run live investigation'}).click();
@@ -27,7 +27,7 @@ try{
  await b.screenshot({path:join(captureDir,'second-session-queued-mobile.png')});
  await a.reload();await a.waitForFunction(()=>document.querySelectorAll('tbody tr').length>=1,{},{timeout:240000});await a.screenshot({path:join(captureDir,'first-live-progress.png')});
  await a.waitForFunction(()=>document.getElementById('status').textContent.startsWith('complete:'),{},{timeout:240000});
- const firstMs=Date.now()-start;await a.screenshot({path:join(captureDir,'first-complete.png')});
+ const firstMs=Date.now()-start;await a.screenshot({path:join(captureDir,'first-complete.png')});if(record){await a.locator('summary').click();await a.locator('pre').scrollIntoViewIfNeeded();await a.waitForTimeout(750);await a.locator('h1').scrollIntoViewIfNeeded();await a.locator('summary').click();}
  await b.waitForFunction(()=>document.getElementById('status').textContent.startsWith('complete:'),{},{timeout:240000});const bothMs=Date.now()-start;
  await b.screenshot({path:join(captureDir,'second-complete-mobile.png')});
  const get=async ctx=>(await ctx.request.get(base+'/api/current')).json().then(async x=>x);
@@ -38,5 +38,5 @@ try{
  await b.getByRole('button',{name:'Reset my run'}).click();await b.waitForFunction(()=>document.getElementById('status').textContent.startsWith('idle:'));assert.equal((await get(ca)).status,'complete');assert.equal((await get(cb)).report,null);
  assert.equal(await b.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.deepEqual(errors,[]);
  const artifact={mode:'actual-private-loopback-browser',browser:browser.version(),left:left.report,right:right.report,firstMs,bothMs,reopenedWithoutDispatch:true,resetDidNotChangeOtherSession:true,consoleErrors:errors};
- await writeFile(join(captureDir,'two-session-results.json'),JSON.stringify(artifact,null,2)+'\n');console.log(JSON.stringify({status:'pass',firstMs,bothMs,revisions:[left.report.sourceRevision,right.report.sourceRevision],cases:8,isolated:true,persisted:true,errors}));
+ await writeFile(join(captureDir,'two-session-results.json'),JSON.stringify(artifact,null,2)+'\n');if(record){const vid=a.video();await ca.close();await vid.saveAs(join(captureDir,'private-cooked-live.webm'));await vid.delete();}console.log(JSON.stringify({status:'pass',firstMs,bothMs,revisions:[left.report.sourceRevision,right.report.sourceRevision],cases:8,isolated:true,persisted:true,errors}));
 }finally{await browser?.close();await stop();await rm(stateDir,{recursive:true,force:true});}
