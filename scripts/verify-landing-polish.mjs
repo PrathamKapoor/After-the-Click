@@ -49,7 +49,8 @@ try {
     assert.match(proofText, /504\s*→\s*200/i);
     assert.match(proofText, /Booking records\s*A\s*1[^B]*B\s*1/i);
     assert.match(proofText, /Confirmation jobs\s*A\s*1[^B]*B\s*2/i);
-    assert.match(await page.locator('.atc-landing__subtitle').innerText(), /Catch release regressions hidden behind successful retries\./);
+    assert.equal(await page.locator('.atc-landing__subtitle').innerText(), 'The booking timed out. You tried again. Both releases say success, but did the second one queue two confirmations?');
+    assert.equal(await page.getByRole('button',{name:'Run live investigation',exact:true}).isVisible(),true);
     const geometry = await page.evaluate(() => {
       const content = document.querySelector('.atc-landing__content');
       const chapter = document.querySelector('.atc-landing__chapter-inner');
