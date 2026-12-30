@@ -82,6 +82,33 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     return withSession(setup, request, async actor => jsonResponse(200, await userOverview(setup.db, actor)));
   }
 
+  // Local-operator-only read-only analysis. A browser may never choose a
+  // filesystem path or use this endpoint in a shared hosted deployment.
+  if (path === '/api/workspace/release-impact' && method === 'POST') {
+    return withSession(setup, request, async actor => {
+      const repo=process.env.ATC_IMPACT_REPO, owner=process.env.ATC_IMPACT_USER_ID;
+      if (!repo || !owner || process.env.VERCEL || process.env.VERCEL_ENV || !['localhost','127.0.0.1','[::1]'].includes(url.hostname))
+        throw new WorkspaceError('not-configured','Local impact analysis requires an explicitly configured repository and operator account. Import a local CLI report instead.',503);
+      if (actor.user.id!==owner) throw new WorkspaceError('forbidden','Only the configured local operator may inspect the repository.',403);
+      const body=await readJsonBody(request);
+      if (typeof body.baseRevision!=='string'||typeof body.candidateRevision!=='string'||!Array.isArray(body.obligations)||
+          !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(body.baseRevision)||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(body.candidateRevision)||
+          Object.keys(body).some(key=>!['baseRevision','candidateRevision','obligations','mode','selectedIds','candidateObligations'].includes(key)))
+        throw new WorkspaceError('invalid-input','Use exact commit hashes, reviewed obligations and optional selection fields.',400);
+      if (body.mode!==undefined&&!['full','impact','selected'].includes(String(body.mode))||
+          body.selectedIds!==undefined&&(!Array.isArray(body.selectedIds)||!body.selectedIds.every(id=>typeof id==='string'))||
+          body.candidateObligations!==undefined&&!Array.isArray(body.candidateObligations))
+        throw new WorkspaceError('invalid-input','Invalid impact selection.',400);
+      try {
+        const {compareGitRevisions}=await import('./release-impact.ts');
+        return jsonResponse(200,compareGitRevisions(repo,body.baseRevision,body.candidateRevision,body.obligations as never,{mode:body.mode as never,selectedIds:body.selectedIds as never,candidateObligations:body.candidateObligations as never}));
+      } catch {
+        // Keep host paths and internal Git diagnostics private.
+        throw new WorkspaceError('invalid-input','Unable to analyze the reviewed revision pair with the configured local repository.',400);
+      }
+    });
+  }
+
   // Phase 5 · runner data plane: Bearer runner credentials, never sessions.
   if (path.startsWith('/api/runner/')) {
     return handleRunnerRequest(setup, request);
