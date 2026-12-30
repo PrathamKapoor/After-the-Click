@@ -65,3 +65,15 @@ node scripts/validate-async-documents.mjs /tmp/maintenance.json maintenance
 ```
 
 Default resolves the integrated local impact analyzer; development run directly imported the explicitly supplied D worktree implementation before merge and recorded its exact source SHA per run. No remote access, no hypothetical timing substituted. Remaining gates: actual owner/team human study, complete assisted discovery of ambiguous durable tables, change-selection corpus with multiple independent obligations, and repeated randomized measurements. No claim these results constitute 100% real generalization or production readiness.
+
+## Integrated rechecks and actual post-cancellation reconciliation
+
+Separate immutable mid-integration checkout 3b1e668be67d48a17e04920a7d7094795a28a7e4 (root 1378033 plus E commits) re-ran actual portfolio: asynchronous regression 5/5 (Node test 1/1), maintenance 12/12, commerce 8/8, StudyPilot 6/6, Express 3/3, and Cooked seven scenarios, all exit 0. Integrated impact analyzer selected the queue obligation 3/3 with full fallback and no omissions. These are exact mid-integration runs, not a claim about unrelated subsequent changes or final frozen artifact.
+
+Further integrated checkout a9317864cc6879dba54eadf1406c58fb0d5811a7 included the separately consented cancellation-reconciliation API and operator CLI. First attempt failed before target launch because reused base dependencies lacked newly pinned pg. Clean npm ci of exact integrated lockfile resolved this; failure log retained. The actual pinned Cooked native-control run was cancelled while leased, original job/investigation stayed cancelled, no completion evidence published. Owner receipt initially showed durable effect unknown. Explicit owner consent bound the previously assigned collector and original runner; a separate read-only actual CLI with exact operator-approved disposable SQLite path observed one real ticket. Independent SQL matched the receipt's record ID. Durable target effect now observed, execution stopped and cleanup remain unknown in the receipt, compensation unavailable, rollbackGuaranteed false. Original cancelled state/evidence remained unchanged; only afterward did the local fixture cleanup complete. Receipt digest e721cdfb049108bee4e5f8c663e0a3042997457cab79e117a3fdf619152cab59. This accurately exposes post-cancel persistence, not rollback, compensation or instant interruption. New optional rerun:
+
+```sh
+node scripts/validate-cooked-platform.mjs /path/to/prepared /tmp/cooked-reconciliation.json cancel-reconcile
+```
+
+Requires exact Node 24.21.0, exact prepared Cooked source, integrated lockfile including PostgreSQL driver, and reconciliation APIs. No live production action.
