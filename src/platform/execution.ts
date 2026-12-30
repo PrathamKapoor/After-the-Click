@@ -122,6 +122,10 @@ export async function invalidateMappingsForNewSnapshot(db: WorkspaceDb, projectI
 
 const RUNNER_TTL_MS = 12 * 60 * 60 * 1000;
 const LEASE_HEARTBEAT_MS = 30 * 1000;
+// Failed user jobs always store null result. Only the control plane stamps
+// this disposition, so runner-authored failure text cannot authorize recovery.
+export const EXPIRED_LEASE_RESULT=JSON.stringify({protocol:'atc-worker-expiry-v1',disposition:'review-before-retry'});
+const expiredLeaseDigest=createHash('sha256').update(EXPIRED_LEASE_RESULT).digest('hex');
 const LEASE_TIMEOUT_MS = 2 * 60 * 1000;
 
 export interface RunnerRegistration {
@@ -287,7 +291,7 @@ async function leaseInTransaction(db:WorkspaceDb,identity:RunnerIdentity){
   // than re-executing an ambiguous job automatically.
   const staleCutoff = new Date(Date.now() - LEASE_TIMEOUT_MS).toISOString();
   await db.updateTable('execution_jobs')
-    .set({ status: 'failed', completed_at: new Date().toISOString(), failure: 'Runner lease expired; external outcome may be ambiguous. Explicit review required.' })
+    .set({ status: 'failed', result:EXPIRED_LEASE_RESULT,result_digest:expiredLeaseDigest,completed_at: new Date().toISOString(), failure: 'Runner lease expired; external outcome may be ambiguous. Explicit review required.' })
     .where('project_id', '=', identity.projectId)
     .where('status', 'in', ['leased', 'running'])
     .where(eb => eb.or([
@@ -313,7 +317,7 @@ async function leaseInTransaction(db:WorkspaceDb,identity:RunnerIdentity){
 // own request as well as the queue sweeper; never revive an expired attempt.
 async function expireAttempt(db:WorkspaceDb, identity:RunnerIdentity, jobId:string, leaseId:string) {
   const cutoff=new Date(Date.now()-LEASE_TIMEOUT_MS).toISOString();
-  await db.updateTable('execution_jobs').set({status:'failed',completed_at:new Date().toISOString(),
+  await db.updateTable('execution_jobs').set({status:'failed',result:EXPIRED_LEASE_RESULT,result_digest:expiredLeaseDigest,completed_at:new Date().toISOString(),
     failure:'Runner lease expired; external outcome may be ambiguous. Explicit review required.'})
     .where('id','=',jobId).where('project_id','=',identity.projectId).where('runner_id','=',identity.runnerId)
     .where('leased_at','=',leaseId).where('status','in',['leased','running'])
