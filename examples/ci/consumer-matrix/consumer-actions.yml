@@ -1,0 +1,15 @@
+# Consumer template: vendor the trusted gate on the reviewed baseline first.
+# The consumer also retains its own versioned atc.json declaration.
+name: Consumer contract check
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  reviewed-consumer-gate:
+    uses: ./.github/workflows/release-gate.yml
+    with:
+      baseline: ${{ github.event.pull_request.base.sha }}
+      candidate: ${{ github.event.pull_request.head.sha }}
+      policy_path: examples/ci/consumer-matrix/policy.json
+      consumer_preflight: true

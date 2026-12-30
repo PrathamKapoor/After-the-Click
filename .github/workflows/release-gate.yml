@@ -16,6 +16,10 @@ on:
         description: Reviewed policy path in trusted baseline checkout
         type: string
         default: examples/ci/release-policy.json
+      consumer_preflight:
+        description: Check immutable consumer declarations before executing the reviewed gate
+        type: boolean
+        default: false
       gate_root:
         description: Relative directory of trusted gate installation
         type: string
@@ -32,6 +36,7 @@ jobs:
       BASE_SHA: ${{ inputs.baseline || github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ inputs.candidate || github.event.pull_request.head.sha }}
       GATE_ROOT: ${{ inputs.gate_root || vars.ATC_RELEASE_GATE_ROOT || '.' }}
+      CONSUMER_PREFLIGHT: ${{ inputs.consumer_preflight && 'true' || 'false' }}
       POLICY_PATH: ${{ inputs.policy_path || vars.ATC_RELEASE_POLICY || 'examples/ci/release-policy.json' }}
     steps:
       # The normal PR merge ref makes both exact commits available, including
@@ -66,7 +71,16 @@ jobs:
           set +e
           set -uo pipefail
           output="$RUNNER_TEMP/atc-evidence"
-          node "$GATE_ROOT/scripts/atc-release-gate.mjs" --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --policy "$POLICY_PATH" --out "$output"
+          case "$CONSUMER_PREFLIGHT" in
+            true) gate_script="atc-consumer-gate.mjs" ;;
+            false) gate_script="atc-release-gate.mjs" ;;
+            *) echo "Invalid gate mode; no verification executed." >> "$GITHUB_STEP_SUMMARY"; exit 2 ;;
+          esac
+          if [[ ! -f "$GATE_ROOT/scripts/$gate_script" ]]; then
+            echo "Reviewed gate entry point unavailable on baseline." >> "$GITHUB_STEP_SUMMARY"
+            exit 2
+          fi
+          node "$GATE_ROOT/scripts/$gate_script" --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --policy "$POLICY_PATH" --out "$output"
           rc=$?
           if [[ -f "$output/summary.md" ]]; then
             cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
