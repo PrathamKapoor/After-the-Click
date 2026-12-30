@@ -190,7 +190,6 @@ export function createApp(dir: string, clock = Date.now, onRun?: (completed: num
       res.end(JSON.stringify(value));
     };
     try {
-      maintain();
       const url = new URL(req.url ?? '/', 'http://localhost');
       const path = url.pathname;
       const method = req.method;
@@ -201,6 +200,13 @@ export function createApp(dir: string, clock = Date.now, onRun?: (completed: num
         return res.end(judge && path==='/' ? data.toString('utf8').replace(/<nav class="experiment-paths"[\s\S]*?<\/nav>/,'') : data);
       }
       if (method === 'GET' && path === '/health') return send(200, { status: 'ok' });
+      if (method === 'GET' && path === '/ready') {
+        if (closing) return send(503,{status:'not-ready',scope:'local-workspace'});
+        try { db.prepare('SELECT id FROM claims LIMIT 1').get(); }
+        catch { return send(503,{status:'not-ready',scope:'local-workspace'}); }
+        return send(200,{status:'ready',scope:'local-workspace',storage:'sqlite',externalRunner:'not-checked'});
+      }
+      maintain();
       if (judge && (!method || !permitsJudgeRoute(method,path))) throw new InputError('route','unavailable',404);
       if (method === 'GET' && path === '/demo/cooked-recorded') return send(200,{...cookedRecordedDemo, workspaceMode: judge ? 'judge' : 'operator'});
       if (method === 'POST' && req.headers.origin && req.headers.origin !== (publicOrigin ?? 'http://' + req.headers.host)) {

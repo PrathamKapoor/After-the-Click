@@ -1,3 +1,4 @@
+import { createAdmissionBudget } from './release-readiness.ts';
 import { InputError } from './contracts.ts';
 import { executeJudgeRequest, judgeMetadata, judgeProvenance } from './judge-stateless.ts';
 
@@ -5,6 +6,7 @@ const MAX_BODY = 8192;
 const MAX_IN_FLIGHT = 4;
 const BODY_TIMEOUT_MS = 3000;
 let active = 0;
+const budget = createAdmissionBudget(240, 60000);
 const headers = {
   'cache-control':'no-store',
   'content-type':'application/json; charset=utf-8',
@@ -71,6 +73,7 @@ export async function compareHandler(request:Request):Promise<Response> {
   if (method!=='POST') return reply({error:'Method not allowed'},405,{allow:'GET, POST'});
   if (!sameOrigin(request)) return reply({error:'Cross-origin execution is not permitted'},403);
   if (active>=MAX_IN_FLIGHT) return reply({error:'This instance is busy. Retry shortly.'},429,{'retry-after':'2'});
+  if (!budget.take()) return reply({error:'This instance is temporarily rate limited.'},429,{'retry-after':'1'});
   active++;
   try {
     const input=await readJson(request);

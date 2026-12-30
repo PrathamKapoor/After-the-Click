@@ -8,6 +8,8 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import compare from '../api/compare.ts';
 import version from '../api/version.ts';
+import health from '../api/health.ts';
+import ready from '../api/ready.ts';
 import auth from '../api/auth/[...path].ts';
 import workspace from '../api/workspace/[...path].ts';
 import { createAuthSetup, initializeAuthStorage } from '../src/platform/auth.ts';
@@ -65,7 +67,7 @@ const mime={
   '.ico':'image/x-icon','.json':'application/json; charset=utf-8','.mp4':'video/mp4'
 };
 
-const routes=new Map([['/api/compare',compare],['/api/version',version]]);
+const routes=new Map([['/api/compare',compare],['/api/version',version],['/api/health',health],['/api/ready',ready]]);
 const prefixRoutes=[['/api/auth/',auth],['/api/workspace/',workspace]];
 const server=createServer(async (req,res)=>{
   try {

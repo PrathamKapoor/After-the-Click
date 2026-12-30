@@ -61,7 +61,7 @@ export interface BuildAuthOptionsInput {
 }
 
 export function buildAuthOptions(input: BuildAuthOptionsInput): BetterAuthOptions {
-  const trustedOrigins = [input.publicOrigin, 'http://localhost:4174', 'http://localhost:4275', 'http://127.0.0.1:4174', 'http://127.0.0.1:4275']
+  const trustedOrigins = [input.publicOrigin, ...(input.secureCookies === true ? [] : ['http://localhost:4174', 'http://localhost:4275', 'http://127.0.0.1:4174', 'http://127.0.0.1:4275'])]
     .filter((origin): origin is string => typeof origin === 'string' && origin.length > 0);
   return {
     database: input.engine === 'postgres'
@@ -125,6 +125,8 @@ export function createAuthSetup(options: CreateAuthOptions): AuthSetup {
   if (options.environment.secureCookies===true) {
     // Production configuration must not fall back to a test password flow,
     // placeholder secret or ambiguous callback origin.
+    try { const url=new URL(databaseUrl??''); if(!['postgres:','postgresql:'].includes(url.protocol)||!url.hostname)throw Error(); }
+    catch { return {available:false,reason:'auth-not-configured: hosted authentication requires PostgreSQL'}; }
     if (options.environment.allowTestPasswordAuth===true) return {available:false,reason:'auth-not-configured: test password authentication forbidden in production'};
     if (typeof authSecret!=='string'||authSecret.length<32||isPlaceholderValue(authSecret))return {available:false,reason:'auth-not-configured: BETTER_AUTH_SECRET must be a non-placeholder secret of at least 32 characters'};
     try { const origin=new URL(publicOrigin??''); if(origin.protocol!=='https:'||origin.origin!==publicOrigin||origin.username||origin.password)throw Error(); }

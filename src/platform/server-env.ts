@@ -30,7 +30,7 @@ export function authEnvironmentFrom(serverEnv: ServerAuthEnvironment) {
     googleClientSecret: serverEnv.GOOGLE_CLIENT_SECRET,
     authSecret: serverEnv.BETTER_AUTH_SECRET,
     publicOrigin: serverEnv.PUBLIC_ORIGIN ?? serverEnv.BETTER_AUTH_URL,
-    secureCookies: serverEnv.VERCEL_ENV === 'production' ? true : undefined
+    secureCookies: ['production','preview'].includes(serverEnv.VERCEL_ENV ?? '') ? true : undefined
   };
 }
 
