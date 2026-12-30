@@ -22,7 +22,7 @@ export default function RemediationPanel(){
  <header className="section-heading"><div><div className="overline">05 / Explain · correct · verify again</div><h2 id="remediation-heading">Review remediation evidence.</h2></div><p>Inspect a local release-verification remediation report. The report stays in this browser; no source is changed, no code is executed and no report content is sent to the server.</p></header>
  <div className="workspace-card remediation-card">
  <h3>Continuous verification and verified remediation</h3><p className="workspace-empty">Generate the report using the repository's local release gate and remediation workflow. Compare original failure, proposed correction and separate correction and control receipts. Hosted PR checks require authenticated publication; a local report is not a hosted check.</p>
- <label className="workspace-form">Local remediation report (JSON)<input type="file" accept=".json,application/json" onChange={e=>void read(e.target.files?.[0])}/></label>
+ <label className="workspace-form">Local remediation report (JSON)<input type="file" accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0];e.currentTarget.value='';void read(file)}}/></label>
  {error&&<p role="alert" className="workspace-notice">{error}</p>}
  {!report&&!error&&<p className="workspace-empty">No remediation report selected. A proposed correction remains a hypothesis until the original experiment and negative controls have run.</p>}
  {report&&<div className="remediation-detail">

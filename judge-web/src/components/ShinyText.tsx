@@ -144,7 +144,8 @@ const ShinyText = ({
     const root = rootRef.current;
     if (!root) return undefined;
 
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let reduce = motion?.matches ?? false;
     const state = {
       pos: null as number | null,
       vel: 0,
@@ -364,6 +365,22 @@ const ShinyText = ({
     root.addEventListener('pointermove', onMove);
     root.addEventListener('pointerleave', onLeave);
 
+    const onMotionChange = () => {
+      reduce = motion?.matches ?? false;
+      if (reduce) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+        window.clearTimeout(timer);
+        timer = 0;
+        state.phase = 'idle';
+        state.pos = null;
+        draw();
+      } else {
+        wake();
+      }
+    };
+    motion?.addEventListener('change', onMotionChange);
+
     syncRef.current = () => {
       const s = settingsRef.current!;
       if (s.disabled) {
@@ -383,6 +400,7 @@ const ShinyText = ({
       alive = false;
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
+      motion?.removeEventListener('change', onMotionChange);
       observer.disconnect();
       root.removeEventListener('pointerenter', onEnter);
       root.removeEventListener('pointermove', onMove);

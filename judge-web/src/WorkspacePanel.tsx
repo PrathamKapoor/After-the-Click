@@ -62,11 +62,13 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   const [obligations, setObligations] = useState<Obligation[] | null>(null);
   const [runs, setRuns] = useState<InvestigationRun[] | null>(null);
   const [openRun, setOpenRun] = useState<InvestigationDetail | null>(null);
+  const openRunReq = useRef(0);
   const [autoAdvance, setAutoAdvance] = useState(false);
   const advanceEpoch=useRef(0);
   const [guidance, setGuidance] = useState<GuidanceEntry[] | null>(null);
   const [guidanceFilter, setGuidanceFilter] = useState('');
   const [comparison, setComparison] = useState<ReleaseComparison | null>(null);
+  const [comparing, setComparing] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [runners,setRunners]=useState<RunnerSummary[]|null>(null);
   const [withdraw,setWithdraw]=useState<EvidenceReceipt|null>(null);const [withdrawReason,setWithdrawReason]=useState('');
@@ -328,8 +330,14 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     }catch(e){if(project===projectRef.current)setNotice(e instanceof Error?e.message:'Cancellation unavailable.')}
   }
   async function openInvestigation(runId: string) {
-    ++advanceEpoch.current;setAutoAdvance(false);const response=await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${runId}`, {cache:'no-store'});if(!response.ok){if(selectedProject===projectRef.current)setNotice('Investigation status unavailable ('+response.status+').');return}const detail=await response.json();
-    if(selectedProject!==projectRef.current)return;
+    const reqId=++openRunReq.current;
+    const project=selectedProject;
+    ++advanceEpoch.current;setAutoAdvance(false);
+    const response=await fetch(`/api/workspace/projects/${project}/investigation-runs/${runId}`, {cache:'no-store'});
+    if(reqId!==openRunReq.current||project!==projectRef.current)return;
+    if(!response.ok){setNotice('Investigation status unavailable ('+response.status+').');return}
+    const detail=await response.json();
+    if(reqId!==openRunReq.current||project!==projectRef.current)return;
     setOpenRun(normalizeInvestigation(detail));setWithdraw(null);setWithdrawReason('');
     setAutoAdvance(false);
   }
@@ -584,18 +592,26 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         <h3>Release comparison{selectedProject ? '' : ' · select a project'}</h3>
         <p className="workspace-empty">Compare reviewed obligation outcomes between two source snapshots. Applicability changes are reported explicitly — existing contradictions never mask new regressions.</p>
         {selectedProject && (
-          <button type="button" className="secondary-button" onClick={async () => {
+          <button type="button" className="secondary-button" disabled={comparing} onClick={async () => {
+            if (comparing) return;
+            const project = selectedProject;
+            setComparing(true);
             setCompareError(null);
-            const snapshots = (projects ?? []).map(p => p);
-            const source = await fetch(`/api/workspace/projects/${selectedProject}/source`, { cache: 'no-store' }).then(r => r.json()).catch(() => null);
-            if (!source?.id) { setCompareError('Import source first.'); return; }
-            const response = await fetch(`/api/workspace/projects/${selectedProject}/comparison`, {
-              method: 'POST', headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ referenceSnapshotId: source.id, candidateSnapshotId: source.id })
-            });
-            if (response.ok) {const result=await response.json();if(selectedProject===projectRef.current)setComparison(result);}
-            else setCompareError('Comparison failed: ' + response.status);
-          }}>Compare current snapshot against itself (self-check)</button>
+            try {
+              const source = await fetch(`/api/workspace/projects/${project}/source`, { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+              if (project !== projectRef.current) return;
+              if (!source?.id) { setCompareError('Import source first.'); return; }
+              const response = await fetch(`/api/workspace/projects/${project}/comparison`, {
+                method: 'POST', headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ referenceSnapshotId: source.id, candidateSnapshotId: source.id })
+              });
+              if (project !== projectRef.current) return;
+              if (response.ok) { const result = await response.json(); if (project === projectRef.current) setComparison(result); }
+              else setCompareError('Comparison failed: ' + response.status);
+            } finally {
+              setComparing(false);
+            }
+          }}>{comparing ? 'Comparing…' : 'Compare current snapshot against itself (self-check)'}</button>
         )}
         {compareError && <p className="workspace-notice" role="alert">{compareError}</p>}
         {comparison && <div>
