@@ -38,7 +38,7 @@ function run(script,parameters){
   if(r.error)throw r.error;process.exitCode=r.status??4;
 }
 const legacy=()=>existsSync(resolve(root,'scripts/atc-cli.js'))?'atc-cli.js':'atc-cli.ts';
-const draft={schemaVersion:1,scope:'trusted-local-only',reviewState:'draft',sourceRevision:'',candidateRevision:'',repository:'.',trustedPolicyRoot:'',policy:'',output:'atc-evidence',runtime:{node:'24',isolation:'trusted-local'},reviewed:{interactions:[],obligations:[],authorizedEndpoints:[],collectorMappings:[],experimentCapabilities:[],failureBudget:{maxCases:10},evidencePolicy:'independent-scoped-readback',releasePolicy:'fail-unresolved',report:'json+markdown'}};
+const draft={schemaVersion:1,scope:'trusted-local-only',reviewState:'draft',sourceRevision:'',candidateRevision:'',repository:'.',trustedPolicyRoot:'',policy:'',output:'atc-evidence',runtime:{node:'24',isolation:'trusted-local'},reviewed:{interactions:[],obligations:[],authorizedEndpoints:[],collectorMappings:[],experimentCapabilities:[],failureBudget:{maxCases:10,maxRuns:20},evidencePolicy:'independent-scoped-readback',releasePolicy:'fail-unresolved',report:'json+markdown'}};
 function config(path){
   const bytes=readFileSync(path);requireThat(bytes.length<=1024*1024,'Configuration too large');
   const value=JSON.parse(bytes);
@@ -47,8 +47,8 @@ function config(path){
   requireThat(typeof value.repository==='string'&&typeof value.trustedPolicyRoot==='string'&&typeof value.policy==='string'&&typeof value.output==='string','Missing config fields');
   requireThat(value.reviewed&&Array.isArray(value.reviewed.obligations)&&Array.isArray(value.reviewed.collectorMappings)&&Array.isArray(value.reviewed.interactions)&&Array.isArray(value.reviewed.authorizedEndpoints)&&Array.isArray(value.reviewed.experimentCapabilities),'Missing reviewed configuration sections');
   const missing=['sourceRevision','candidateRevision','trustedPolicyRoot','policy'].filter(k=>typeof value[k]!=='string'||!value[k].trim());
-  if(!missing.includes('sourceRevision'))requireThat(/^[a-f0-9]{40,64}$/.test(value.sourceRevision),'Baseline must be an immutable full Git commit SHA');
-  if(!missing.includes('candidateRevision'))requireThat(/^[a-f0-9]{40,64}$/.test(value.candidateRevision),'Candidate must be an immutable full Git commit SHA');
+  if(!missing.includes('sourceRevision'))requireThat(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.sourceRevision),'Baseline must be an immutable full Git commit SHA');
+  if(!missing.includes('candidateRevision'))requireThat(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.candidateRevision),'Candidate must be an immutable full Git commit SHA');
   return {value,digest:sha(bytes),missing};
 }
 function probe(program,argv){
@@ -56,6 +56,26 @@ function probe(program,argv){
   return {available:r.status===0,exit:r.status??null,version:r.status===0?String(r.stdout||r.stderr).split(/\r?\n/)[0].slice(0,160):null};
 }
 const contained=(base,p)=>{const rel=relative(base,p);return rel===''||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep));};
+const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+function policyBinding(path,x){
+  const c=x.value,base=dirname(resolve(path)),policyRoot=realpathSync(resolve(base,c.trustedPolicyRoot)),policyPath=realpathSync(resolve(policyRoot,c.policy));
+  requireThat(contained(policyRoot,policyPath),'Policy escapes explicitly trusted root');
+  const bytes=readFileSync(policyPath);requireThat(bytes.length<=65536,'Policy too large');
+  const policy=JSON.parse(bytes), reviewed=c.reviewed, cases=policy.reviewed?.requiredCases, obligations=policy.reviewed?.obligations;
+  requireThat(policy.schemaVersion===1&&typeof policy.action==='string'&&typeof policy.collectorPath==='string'&&Array.isArray(cases)&&cases.length>=1&&cases.length<=10&&Array.isArray(obligations)&&obligations.length>0,'Invalid trusted release policy');
+  const budget=reviewed.failureBudget;
+  requireThat(Number.isInteger(budget?.maxCases)&&budget.maxCases>=cases.length&&budget.maxCases<=10&&Number.isInteger(budget?.maxRuns)&&budget.maxRuns>=cases.length*2&&budget.maxRuns<=20,'Declared physical case/run budget cannot accommodate required baseline and candidate controls');
+  requireThat(canonical(reviewed.obligations)===canonical(obligations),'Config obligations must exactly match trusted policy');
+  requireThat(canonical(reviewed.interactions)===canonical([policy.action]),'Config interactions must match trusted policy action');
+  requireThat(canonical(reviewed.collectorMappings)===canonical([{collectorPath:policy.collectorPath}]),'Config collector mapping must match trusted policy');
+  requireThat(canonical([...reviewed.experimentCapabilities].sort())===canonical([...new Set(cases.map(v=>v.scenario))].sort()),'Config scenarios must match trusted policy');
+  requireThat(reviewed.authorizedEndpoints.length===0,'This gate does not enforce external endpoint allowlists. Use an independently authorized adapter.');
+  requireThat(reviewed.evidencePolicy==='independent-scoped-readback'&&reviewed.releasePolicy==='fail-unresolved'&&policy.gate?.unresolved==='fail'&&policy.gate?.contradicted==='fail'&&reviewed.report==='json+markdown','Review requires fail-closed release policy, independent readback and JSON+Markdown reports');
+  requireThat(c.runtime.node==='24'&&process.versions.node.startsWith('24.'),'Node 24 required');
+  const collector=realpathSync(resolve(policyRoot,policy.collectorPath));requireThat(contained(policyRoot,collector)&&statSync(collector).isFile()&&statSync(collector).size<=1024*1024,'Collector escapes root or is oversized');
+  return {base,policyRoot,policyPath,policyDigest:sha(bytes),collectorDigest:sha(readFileSync(collector)),requiredCases:cases.length,requiredRuns:cases.length*2};
+}
+
 try{
   if(!command||['help','--help','-h'].includes(command)){console.log(help);}
   else if(command==='init'){
@@ -64,8 +84,13 @@ try{
   else if(command==='review'){
     requireThat(args.length===1||args.length===5&&args[1]==='--approve-digest'&&args[3]==='--out','review requires CONFIG [--approve-digest SHA --out FILE]');
     const x=config(args[0]);
-    if(args.length===1)emit({schemaVersion:1,configDigest:x.digest,missing:x.missing,status:x.missing.length?'draft':'review-ready',executionAuthorized:false});
-    else {requireThat(x.missing.length===0&&x.digest===args[2],'Incomplete config or digest mismatch');const c=x.value,base=dirname(resolve(args[0])),policyRoot=realpathSync(resolve(base,c.trustedPolicyRoot)),policyPath=realpathSync(resolve(policyRoot,c.policy));requireThat(contained(policyRoot,policyPath),'Policy escapes explicitly trusted root');const policyBytes=readFileSync(policyPath);requireThat(policyBytes.length<=65536,'Policy too large');const policy=JSON.parse(policyBytes);requireThat(typeof policy.collectorPath==='string','Missing reviewed independent collector');const collector=realpathSync(resolve(policyRoot,policy.collectorPath));requireThat(contained(policyRoot,collector),'Collector escapes explicitly trusted root');const r={schemaVersion:1,configDigest:x.digest,policyDigest:sha(policyBytes),collectorDigest:sha(readFileSync(collector)),status:'reviewed-local',scope:'exact config and policy bytes only; explicit --trusted-local required'};writeNew(args[4],r);emit(r);}
+    const binding=x.missing.length?null:policyBinding(args[0],x);
+    if(args.length===1)emit({schemaVersion:1,configDigest:x.digest,missing:x.missing,status:x.missing.length?'draft':'review-ready',executionAuthorized:false,requiredCases:binding?.requiredCases??null,requiredRuns:binding?.requiredRuns??null});
+    else {
+      requireThat(binding&&x.digest===args[2],'Incomplete config or digest mismatch');
+      const r={schemaVersion:1,configDigest:x.digest,policyDigest:binding.policyDigest,collectorDigest:binding.collectorDigest,status:'reviewed-local',scope:'exact config and policy bytes only; explicit --trusted-local required'};
+      writeNew(args[4],r);emit(r);
+    }
   }else if(command==='doctor'){
     requireThat(args.length===0,'doctor accepts no paths');const checks={node:{available:process.versions.node.startsWith('24.'),version:process.version},git:probe('git',['--version']),python:probe(process.platform==='win32'?'python':'python3',['--version']),postgresClient:probe('psql',['--version']),docker:probe('docker',['--version']),podman:probe('podman',['--version'])};
     let sqlite=false;try{const {DatabaseSync}=await import('node:sqlite');const d=new DatabaseSync(':memory:');sqlite=d.prepare('select 1 as ok').get().ok===1;d.close();}catch{}
@@ -78,12 +103,9 @@ try{
     requireThat(args.length===3&&args[2]==='--trusted-local','investigate requires CONFIG REVIEW --trusted-local (disposable authorized targets only)');
     const x=config(args[0]),r=readJSON(args[1]),c=x.value;
     requireThat(!x.missing.length&&r.schemaVersion===1&&r.configDigest===x.digest&&r.status==='reviewed-local','Exact reviewed config required');
-    const base=dirname(resolve(args[0])),policyRoot=realpathSync(resolve(base,c.trustedPolicyRoot)),policyPath=realpathSync(resolve(policyRoot,c.policy));
-    requireThat(contained(policyRoot,policyPath),'Policy escapes explicitly trusted root');
-    const bytes=readFileSync(policyPath);requireThat(bytes.length<=65536&&sha(bytes)===r.policyDigest,'Policy changed since review');
-    const p=JSON.parse(bytes),collector=realpathSync(resolve(policyRoot,p.collectorPath));
-    requireThat(contained(policyRoot,collector)&&sha(readFileSync(collector))===r.collectorDigest,'Collector changed since review');
-    run('atc-release-gate.mjs',['--repo',resolve(base,c.repository),'--base',c.sourceRevision,'--head',c.candidateRevision,'--trusted-policy-root',policyRoot,'--policy',policyPath,'--out',resolve(base,c.output)]);
+    const binding=policyBinding(args[0],x);
+    requireThat(binding.policyDigest===r.policyDigest&&binding.collectorDigest===r.collectorDigest,'Policy or collector changed since review');
+    run('atc-release-gate.mjs',['--repo',resolve(binding.base,c.repository),'--base',c.sourceRevision,'--head',c.candidateRevision,'--trusted-policy-root',binding.policyRoot,'--policy',binding.policyPath,'--out',resolve(binding.base,c.output)]);
   }else if(command==='gate'){run('atc-release-gate.mjs',args);}
   else if(['validate','compare','verify','replay'].includes(command)){run(legacy(),[command==='replay'?'verify':command,...args]);}
   else if(command==='report'){
