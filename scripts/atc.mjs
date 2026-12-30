@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {existsSync,readFileSync,writeFileSync,statSync,realpathSync} from 'node:fs';
 import {resolve,dirname,isAbsolute,relative,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {deviceInfo} from './atc-device-info.mjs';
 import {quickstart} from './atc-quickstart.mjs';
 import {buildSavedReport} from './atc-report.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -103,7 +104,7 @@ try{
     let sqlite=false;try{const {DatabaseSync}=await import('node:sqlite');const d=new DatabaseSync(':memory:');sqlite=d.prepare('select 1 as ok').get().ok===1;d.close();}catch{}
     const required=['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','BETTER_AUTH_SECRET'];const configured=Object.fromEntries(required.map(k=>[k,!!process.env[k]?.trim()]));
     const databaseSource=process.env.DATABASE_URL?.trim()?'DATABASE_URL':process.env.POSTGRES_URL?.trim()?'POSTGRES_URL':'none';
-    emit({schemaVersion:1,platform:process.platform,arch:process.arch,checks,sqlite,databaseSource,authEnvironmentPresence:configured,authMissing:[...required.filter(k=>!configured[k]),...(databaseSource==='none'?['DATABASE_URL or POSTGRES_URL']:[])],execution:{trustedLocal:checks.node.available&&checks.git.available,isolated:'not-qualified; tool availability is not runtime acceptance',hosted:'not-verified'},credentialValuesExposed:false});
+    emit({schemaVersion:1,platform:process.platform,arch:process.arch,device:await deviceInfo(root),checks,sqlite,databaseSource,authEnvironmentPresence:configured,authMissing:[...required.filter(k=>!configured[k]),...(databaseSource==='none'?['DATABASE_URL or POSTGRES_URL']:[])],execution:{trustedLocal:checks.node.available&&checks.git.available,isolated:'not-qualified; tool availability is not runtime acceptance',hosted:'not-verified'},credentialValuesExposed:false});
     if(!checks.node.available||!checks.git.available||!sqlite)process.exitCode=2;
   }else if(command==='impact'){run('atc-impact.mjs',args);}
   else if(command==='investigate'){
