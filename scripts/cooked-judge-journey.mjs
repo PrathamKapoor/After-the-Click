@@ -4,7 +4,7 @@ import {createHash, randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {DatabaseSync} from 'node:sqlite';
-import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -42,9 +42,9 @@ async function capture(prepared,id){
  const started=performance.now(), runId=randomUUID(),device=randomUUID(),owner=hash(device);
  const withholding=id==='C', seeded=id!=='A';
  const tmp=await mkdtemp(join(tmpdir(),'atc-cooked-receipt-'));
- const target=await openCooked(prepared,{mutant:seeded,repairSeeded:id==='D'});
- let proxy;
+ let target,proxy;
  try{
+  target=await openCooked(prepared,{mutant:seeded,repairSeeded:id==='D'});
   const {catalogue,quote,times}=await import(pathToFileURL(join(target.app,'src/lib/pickup.ts')).href);
   const lines=[['deluxe',1],['paneer',4],['sandwich',3]].map(([item,count])=>{const d=catalogue.find(x=>x.id===item);return {item,count,prep:d.choices[0],option:d.options[0]??'',note:''};});
   assert.equal(quote(lines,'').total,69900);
@@ -103,11 +103,11 @@ async function capture(prepared,id){
    receipt.unaffectedControl={correlation:other,before:0,after:1,id:control.records[0].id,originalIdsUnchanged:true,stateDigest:control.statePayloadDigest};
   }
   return {...receipt,receiptDigest:hash(JSON.stringify(receipt))};
- }finally{if(proxy){proxy.closeAllConnections();await new Promise(r=>proxy.close(r));}await target.cleanup();await rm(tmp,{recursive:true,force:true});}
+ }finally{if(proxy){proxy.closeAllConnections();await new Promise(r=>proxy.close(r));}await target?.cleanup();await rm(tmp,{recursive:true,force:true});}
 }
-export async function captureJourney(prepared){
+export async function captureJourney(prepared,{signal,onCase=()=>{}}={}){
  const started=performance.now(),cases=[];
- for(const id of Object.keys(labels)){const row=await capture(prepared,id);cases.push(row);process.stderr.write(id+': '+row.verdict+' ('+row.elapsedMs+'ms)\n');}
+ for(const id of Object.keys(labels)){signal?.throwIfAborted();const row=await capture(prepared,id);cases.push(row);await onCase(row);signal?.throwIfAborted();process.stderr.write(id+': '+row.verdict+' ('+row.elapsedMs+'ms)\n');}
  assert.equal(cases[1].sourceDigest,cases[2].sourceDigest);assert.equal(cases[1].sourceDigest,cases[3].repair.before);
  assert.equal(cases[0].sourceDigest,cases[3].sourceDigest);assert.equal(cases[3].repair.after,cases[3].sourceDigest);
  return {schema:'atc.cooked-journey.v1',mode:'recorded-local',synthetic:true,sourceRevision:revision,runId:randomUUID(),createdAt:new Date().toISOString(),

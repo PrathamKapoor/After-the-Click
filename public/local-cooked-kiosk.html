@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Private Cooked investigation | After the Click</title>
+<style>:root{color-scheme:dark;font:16px/1.5 system-ui;background:#141b19;color:#eff7f3}body{max-width:52rem;margin:auto;padding:clamp(1rem,4vw,3rem)}h1{line-height:1.1;font-size:clamp(2rem,5vw,3.3rem)}small{color:#a3d6c0}button{font:inherit;color:#10251a;background:#80dfb0;border:0;border-radius:.4rem;padding:.55rem .9rem;margin:.25rem}button:focus-visible,a:focus-visible{outline:3px solid white;outline-offset:3px}button:disabled{opacity:.6}th,td{padding:.35rem .5rem;text-align:left;border-bottom:1px solid #638475}table{border-collapse:collapse;width:100%}code{overflow-wrap:anywhere}pre{max-height:20rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}a{color:#80dfb0}</style>
+<main><small>AFTER THE CLICK / PRIVATE LOCAL RUNNER</small><h1>Is it safe to order again?</h1>
+<p>A synthetic ₹699 pickup order loses its first response. Run four isolated Cooked sessions, compare real ticket records, withhold the final readback and check the repaired retry guard. Only the separate local debit ledger simulates charges. No payment is made.</p>
+<button id="start">Run live investigation</button><button id="reset">Reset my run</button>
+<p id="status" role="status" aria-live="polite">Opening your private session…</p><table><caption>Completed local captures</caption><thead><tr><th>Case</th><th>Finding</th><th>Tickets</th><th>Simulated debit</th></tr></thead><tbody id="rows"></tbody></table>
+<details><summary>Inspect scoped receipts and repair evidence</summary><pre id="raw">No completed report.</pre></details>
+<p><small>One active run per runner; later sessions queue separately. Refresh to reconnect. Stopping an active run takes effect between cases and never reverses a previous effect. Synthetic session data expires after one hour. This is not the hosted Workshop.</small></p></main>
+<script>
+const $=id=>document.getElementById(id);
+async function call(url,method='GET'){const r=await fetch(url,{method,cache:'no-store'});const j=await r.json();if(!r.ok&&!j.status)throw Error(j.error||'Local request failed');return j;}
+let busy=false;
+function show(p){$('status').textContent=p.status+': '+(p.reason||({idle:'Ready to run.',queued:'Waiting for the local worker.',running:'Collecting real observations.',complete:'All four cases completed.'}[p.status]||''));$('start').disabled=p.status!=='idle';$('rows').replaceChildren();
+for(const c of p.completedCases||[]){const tr=document.createElement('tr');for(const x of [c.id,c.verdict,c.after??'Unknown',c.ledger?'₹'+c.ledger.totalRupees.toLocaleString('en-IN'):'Unknown']){const td=document.createElement('td');td.textContent=x;tr.append(td)}$('rows').append(tr)}$('raw').textContent=p.report?JSON.stringify(p.report,null,2):'No completed report.';}
+async function invoke(path,method){if(busy)return;busy=true;try{show(await call(path,method))}catch(e){$('status').textContent=e.message}finally{busy=false}}
+$('start').onclick=()=>invoke('/api/start','POST');$('reset').onclick=()=>invoke('/api/reset','POST');invoke('/api/current');setInterval(()=>invoke('/api/current'),1000);
+</script></html>
