@@ -1,4 +1,4 @@
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 
 type Obj=Record<string,unknown>;
 type Impact={version:1;baseRevision:string;candidateRevision:string;changes:Obj[];nodes:Obj[];edges:Obj[];obligations:Obj[];selection:Obj;fallbackReasons:unknown[]};
@@ -22,8 +22,9 @@ export default function ReleaseImpactPanel({signedIn}:{signedIn:boolean}){
  const [base,setBase]=useState(''),[candidate,setCandidate]=useState(''),[obligations,setObligations]=useState(''),[candidateObligations,setCandidateObligations]=useState('');
  const [mode,setMode]=useState('full'),[selectedIds,setSelectedIds]=useState(''),[report,setReport]=useState<Impact|null>(null),[origin,setOrigin]=useState(''),[stale,setStale]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [filter,setFilter]=useState('all'),[selected,setSelected]=useState(''),[nodeFilter,setNodeFilter]=useState('all'),[nodeId,setNodeId]=useState('');const epoch=useRef(0),focus=useRef<HTMLHeadingElement>(null),request=useRef<AbortController|null>(null);
+ useEffect(()=>{if(report){focus.current?.focus({preventScroll:true});focus.current?.scrollIntoView({block:'start',behavior:'instant'})}},[report]);
  function invalidate(){epoch.current++;request.current?.abort();setBusy(false);setError('');if(report)setStale(true)}
- function accept(data:unknown,source:string,ticket:number){const next=parseReport(data);if(ticket!==epoch.current)return;setReport(next);setOrigin(source);setStale(false);setFilter('all');setNodeFilter('all');setNodeId('');setSelected(String(next.obligations.find(o=>o.selected)?.id??next.obligations[0]?.id??''));requestAnimationFrame(()=>{focus.current?.focus({preventScroll:true});focus.current?.scrollIntoView({block:'start',behavior:'instant'})})}
+ function accept(data:unknown,source:string,ticket:number){const next=parseReport(data);if(ticket!==epoch.current)return;setReport(next);setOrigin(source);setStale(false);setFilter('all');setNodeFilter('all');setNodeId('');setSelected(String(next.obligations.find(o=>o.selected)?.id??next.obligations[0]?.id??''));}
  async function importFile(file:File|undefined){
   if(!file)return;invalidate();const ticket=epoch.current;setReport(null);setError('');setBusy(true);
   try{if(file.size>2*1024*1024)throw Error('Report exceeds the 2 MiB browser preview limit.');accept(JSON.parse(await file.text()),'Imported local artifact: '+file.name,ticket)}
