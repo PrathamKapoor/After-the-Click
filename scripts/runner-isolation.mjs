@@ -107,7 +107,7 @@ export async function runIsolatedStep(step,workDir,budget,{isolation,isCancelled
       ({args,timeoutMs,maxBufferBytes,containerName}=plan);exe=LOCAL_DOCKER;
     }else{
       if(!Array.isArray(step.argv)||!step.argv.length||step.argv.some(x=>typeof x!=='string'))throw new Error('Invalid local argv');
-      [exe,...args]=step.argv;timeoutMs=Math.min(step.timeoutMs??120000,budget.remainingMs);maxBufferBytes=boundedBuffer(step,budget);
+      [exe,...args]=step.argv; if(exe==='node') exe=process.execPath; timeoutMs=Math.min(step.timeoutMs??120000,budget.remainingMs);maxBufferBytes=boundedBuffer(step,budget);
       if(!Number.isFinite(timeoutMs)||timeoutMs<=0)throw new Error('Invalid execution budget');
     }
     const env={...fixedEnv(),ATC_RUNNER:'1',ATC_WORK_DIR:workDir};
