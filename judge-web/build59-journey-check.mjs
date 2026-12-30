@@ -81,11 +81,13 @@ try{
     await p.reload();await p.route('**/evidence/cooked-journey-v1.json',async route=>route.fulfill({contentType:'application/json',body:JSON.stringify({...actual,runId:'stale-recorded-run'})}));await open.click();await section.getByRole('alert').filter({hasText:/does not match/}).waitFor();assert.equal(await section.locator('.journey-metrics').count(),0);assert.equal(await section.getByRole('link',{name:/Download/}).count(),0);summary.entries.push({mismatchedRecordedBytes:'rejected; no results or export'});await p.unrouteAll();
   }
   let pending;const seen=new Promise(resolve=>{pending=resolve});await p.route('**/api/compare',async route=>{if(route.request().method()==='POST'){pending();await sleep(1000);await route.abort().catch(()=>{})}else await route.continue()});await p.getByRole('button',{name:'Run live investigation',exact:true}).click();await seen;await p.getByRole('button',{name:'Stop waiting'}).click();await p.getByText(/No current verdict was accepted/).waitFor();assert.equal(await p.locator('#comparison-result').count(),0);summary.intentionalTransportFailures.push('User stops waiting for delayed response; no accepted result');await p.unrouteAll({behavior:'wait'});
-  // Race a delayed response against the frontend's REAL 30-second deadline.
-  // Fast-forwarding the page clock exercises its registered timer, not server latency.
-  await p.clock.install();let pending2;const waiting=new Promise(resolve=>{pending2=resolve});await p.route('**/api/compare',async route=>{if(route.request().method()==='POST'){pending2();await waitForRelease;await route.abort().catch(()=>{})}else await route.continue()});
-  let release;const waitForRelease=new Promise(resolve=>{release=resolve});await p.getByRole('button',{name:'Run live investigation',exact:true}).click();await waiting;await p.clock.fastForward(31000);await p.getByText(/timed out. Try again/).waitFor();assert.equal(await p.locator('#comparison-result').count(),0);release();await p.unrouteAll({behavior:'wait'});const recovered=await run(p,p.getByRole('button',{name:'Run comparison',exact:true}));assert(recovered.receipt);
-  summary.intentionalTransportFailures.push('Clock-advanced native 30s timeout left no verdict; fresh real retry succeeded');await p.close();
+  // Hold the browser transport beyond the actual app deadline. No product timer
+  // is replaced, and the delayed test response is discarded rather than invented.
+  await p.route('**/api/compare',async route=>{if(route.request().method()==='POST'){await sleep(31500);await route.abort().catch(()=>{})}else await route.continue()});
+  const deadlineStarted=performance.now();await p.getByRole('button',{name:'Run live investigation',exact:true}).click();
+  await p.getByText(/timed out. Try again/).waitFor({timeout:39000});const actualDeadline=Math.round(performance.now()-deadlineStarted);assert(actualDeadline>=29500);assert.equal(await p.locator('#comparison-result').count(),0);
+  await p.unrouteAll({behavior:'wait'});const recovered=await run(p,p.getByRole('button',{name:'Run comparison',exact:true}));assert(recovered.receipt);
+  summary.intentionalTransportFailures.push({case:'Actual 30s timeout left no verdict; fresh real retry succeeded',elapsedMs:actualDeadline});await p.close();
   summary.status='passed';
 }catch(e){summary.status='failed';summary.errors.push(String(e));console.error(e);process.exitCode=1}
 finally{summary.completedAt=new Date().toISOString();await writeFile(join(out,'results.json'),JSON.stringify(summary,null,2));await writeFile(join(out,'server.log'),logs);await b?.close();child.kill();console.log(summary.status,summary.entries.length+' checks/viewport groups',out)}
