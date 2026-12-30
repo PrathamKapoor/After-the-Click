@@ -26,6 +26,8 @@ import assert from 'node:assert/strict';
 const ORIGIN = 'http://localhost:4174';
 const started = Date.now();
 const variant=process.argv[2]??'safe';
+const scenario=process.argv[3]??'sequential-retry';
+assert.ok(['normal-success','sequential-retry','double-click','concurrent-retries','response-loss','precommit-failure'].includes(scenario));
 assert.ok(['safe','duplicate'].includes(variant),'choose safe or duplicate');
 const targetDirectory=mkdtempSync(join(tmpdir(),'atc-direct-http-e2e-'));
 const targetDbPath=join(targetDirectory,'target.sqlite');
@@ -35,8 +37,10 @@ const targetServer=createServer(async(req,res)=>{
   if(req.method!=='POST'||req.url!=='/bookings'){res.writeHead(404);res.end();return;}
   const chunks=[];for await(const ch of req)chunks.push(ch);
   const key=JSON.parse(Buffer.concat(chunks).toString('utf8')).request_id;
+  if(req.headers['x-atc-test-fault']==='precommit-reject'){res.writeHead(503,{'content-type':'application/json'});res.end('{"injected":true}');return;}
   let row=variant==='duplicate'?undefined:targetDb.prepare('SELECT id FROM bookings WHERE correlation_key=?').get(key);
   if(!row){row={id:randomUUID()};targetDb.prepare('INSERT INTO bookings VALUES (?,?)').run(row.id,key);}
+  if(['double-click','concurrent-retries'].includes(scenario))await new Promise(r=>setTimeout(r,25));
   res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(row));
 });
 await new Promise(r=>targetServer.listen(0,'127.0.0.1',r));
@@ -93,7 +97,7 @@ await api(`/api/workspace/projects/${project.id}/bindings`, 'POST', {
   startupManifest: JSON.stringify(['node', 'fixtures/retry-probe-target.mjs']),
   readinessCheck: 'process-exit-after-evidence',
   authorizedEndpoints: JSON.stringify(['POST /bookings', 'GET /bookings']),
-  collectorConfig: JSON.stringify({version:1,scriptSha256:collectorHash('sha256').update(collectorRead('fixtures/retry-probe-target.mjs')).digest('hex'),sqlite:{file:targetDbPath,table:'bookings',idColumn:'id',correlationColumn:'correlation_key'},http:{baseUrl:targetUrl,endpoint:'/bookings',correlationField:'request_id',outcomeIdField:'id',body:{},timeoutMs:3000}}),
+  collectorConfig: JSON.stringify({version:1,scriptSha256:collectorHash('sha256').update(collectorRead('fixtures/retry-probe-target.mjs')).digest('hex'),sqlite:{file:targetDbPath,table:'bookings',idColumn:'id',correlationColumn:'correlation_key'},http:{baseUrl:targetUrl,endpoint:'/bookings',correlationField:'request_id',outcomeIdField:'id',body:{},timeoutMs:3000,scenario,...(scenario==='response-loss'?{faultAdapter:'runner-withhold-after-commit-v1'}:scenario==='precommit-failure'?{faultAdapter:'fixture-precommit-reject-v1'}:{})}}),
   runtimeBudgetMs: 90000,
   consent: true
 });
@@ -142,7 +146,16 @@ console.log('9. reproducible report exported to', outDir);
 console.log('done in', ((Date.now() - started) / 1000).toFixed(1) + 's — all steps through generic platform APIs, no hosted auth');
 const physicalCount=targetDb.prepare('SELECT count(*) AS n FROM bookings').get().n;
 console.log('Independent physical SQLite count:', physicalCount);
-assert.equal(physicalCount,variant==='duplicate'?2:1);
-assert.equal(detail.verdict,variant==='duplicate'?'contradicted':'supported');
-assert.ok(detail.steps.some(step=>step.kind==='plan'&&String(step.detail).includes('sequential-retry')),'expected recorded constrained planner selection');
+const expectedCount=variant==='duplicate'&&!['normal-success','precommit-failure'].includes(scenario)?(scenario==='concurrent-retries'?3:2):1;
+assert.equal(physicalCount,expectedCount);
+assert.equal(detail.verdict,expectedCount>1?'contradicted':'supported');
+assert.ok(detail.steps.some(step=>step.kind==='plan'&&String(step.detail).includes(scenario)),'expected recorded constrained planner selection');
 targetServer.close();
+const job=await setup.db.selectFrom('execution_jobs').where('project_id','=',project.id).select(['id','manifest']).executeTakeFirstOrThrow();
+const records=await setup.db.selectFrom('evidence_records').where('job_id','=',job.id).select(['collector','payload']).execute();
+const http=JSON.parse(records.find(r=>r.collector==='http')?.payload??'{}');
+assert.equal(http.scenario,scenario);
+assert.equal(http.attempts.length,scenario==='normal-success'?1:scenario==='concurrent-retries'?3:2);
+if(['response-loss','precommit-failure'].includes(scenario))assert.equal(http.boundary.collectors[0].rows,scenario==='response-loss'?1:0);
+if(['double-click','concurrent-retries'].includes(scenario))assert.equal(http.dispatchOverlap,true);
+console.log('Observed scenario evidence',JSON.stringify({scenario,attempts:http.attempts.length,overlap:http.dispatchOverlap,boundary:http.boundary??null,failureMechanism:http.failureMechanism}));
