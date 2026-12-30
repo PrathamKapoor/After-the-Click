@@ -22,7 +22,11 @@ async function readJson(request:Request):Promise<unknown> {
   if (contentType.split(';')[0].trim().toLowerCase()!=='application/json')
     throw new InputError('content-type','expected application/json',415);
   const announced=request.headers.get('content-length');
-  if (announced!==null && Number(announced)>MAX_BODY) throw new InputError('body','too large',413);
+  if (announced!==null) {
+    const trimmed=announced.trim();
+    if (!/^\d+$/.test(trimmed)) throw new InputError('body','invalid content-length',400);
+    if (Number(trimmed)>MAX_BODY) throw new InputError('body','too large',413);
+  }
   if (!request.body) throw new InputError('body','expected a JSON object');
   const reader=request.body.getReader();
   const decoder=new TextDecoder('utf-8',{fatal:true});
@@ -86,8 +90,19 @@ export async function compareHandler(request:Request):Promise<Response> {
   } finally {active--;}
 }
 
+function hasAuthEnv(env = process.env): boolean {
+  if (env.VERCEL !== '1' && env.ATC_LOCAL_DEMO === '1') return true;
+  const hasDb = Boolean(env.DATABASE_URL?.trim() || env.POSTGRES_URL?.trim());
+  return Boolean(
+    hasDb &&
+    env.GOOGLE_CLIENT_ID?.trim() &&
+    env.GOOGLE_CLIENT_SECRET?.trim() &&
+    env.BETTER_AUTH_SECRET?.trim()
+  );
+}
+
 export async function versionHandler(request:Request):Promise<Response> {
   if (request.method!=='GET') return reply({error:'Method not allowed'},405,{allow:'GET'});
   const provenance=judgeProvenance();
-  return reply({status:'ok',...provenance,sourceAttested:provenance.sourceRevision!==null});
+  return reply({status:'ok',...provenance,sourceAttested:provenance.sourceRevision!==null,authConfigured:hasAuthEnv()});
 }

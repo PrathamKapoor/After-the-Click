@@ -127,6 +127,18 @@ function CookedGallery({recorded,error}:{recorded:Recorded|null;error:boolean}){
 }
 function Architecture(){return <section className="section-block architecture" id="method"><header className="section-heading"><div><div className="overline">04 / Method</div><h2>Evidence before advice.</h2></div><p>A human-readable contract, controlled replay, independent ledger readback and a clause-level verdict.</p></header><ol className="method-flow">{[['Review','A specific guidance clause'],['Replay','Two releases, same scope'],['Read','Disposable SQLite ledgers'],['Compare','Supported, refuted or unresolved']].map(([title,detail],i)=><li key={title}><span className="method-index">0{i+1}</span><h3>{title}</h3><p>{detail}</p></li>)}</ol><div className="scope-grid"><article><small className="overline">Hosted judge</small><h3>Live synthetic execution</h3><p>Workshop comparison on disposable ledgers; no persistent sessions, live payments or email delivery.</p></article><article><small className="overline">Full local workspace</small><h3>Persistent investigation</h3><p>Source review, retained evidence and approval workflows in the full repository, with optional real local Cooked integration.</p><a href={repo}>Reproduction guide <Arrow/></a></article></div></section>}
 
+type AuthSessionSnapshot = {
+ user: { id: string; name?: string; email?: string; image?: string | null };
+ session: { id: string; expiresAt: string | Date };
+} | null;
+
+function AuthSessionProbe({onUpdate}:{onUpdate:(next:{pending:boolean;session:AuthSessionSnapshot;error:unknown})=>void}){
+ const {data,isPending,error}=authClient.useSession();
+ const session=data?.session&&data.user?{user:data.user,session:data.session}:null;
+ useEffect(()=>{onUpdate({pending:isPending,session,error})},[isPending,error,session?.user.id,session?.session.id,onUpdate]);
+ return null;
+}
+
 export default function App(){
  const [params,setParams]=useState<Params>(defaults);const paramsRef=useRef<Params>(defaults);const [result,setResult]=useState<{data:Comparison;input:Params;exchange:JudgeRequest;context:JudgeContext}|null>(null);const [resultCurrent,setResultCurrent]=useState(false);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('Ready to run a controlled comparison.');const [failed,setFailed]=useState(false);const request=useRef<{id:number;controller?:AbortController}>({id:0});const [recorded,setRecorded]=useState<Recorded|null>(null);const [provenance,setProvenance]=useState<Provenance|null>(null);const [versionProvenance,setVersionProvenance]=useState<Provenance|null>(null);const [recordedError,setRecordedError]=useState(false);const [effect,setEffect]=useState<string|null>(null);
  const resultRef=useRef<HTMLDivElement>(null);
@@ -137,13 +149,18 @@ export default function App(){
   const node=resultRef.current?.querySelector<HTMLElement>('#comparison-result');
   if(node){node.focus({preventScroll:true});node.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})}
  },[result,resultCurrent]);
- const {data:authData,isPending:authPending,error:authError}=authClient.useSession();
- const session=authData?.session&&authData.user?{user:authData.user,session:authData.session}:null;
+ const [authEnabled,setAuthEnabled]=useState<boolean|null>(null);
+ const [authSnap,setAuthSnap]=useState<{pending:boolean;session:AuthSessionSnapshot;error:unknown}>({pending:true,session:null,error:null});
+ const handleAuthUpdate=useCallback((next:{pending:boolean;session:AuthSessionSnapshot;error:unknown})=>setAuthSnap(next),[]);
+ const session=authEnabled===true?authSnap.session:null;
+ const authPending=authEnabled===null||(authEnabled===true&&authSnap.pending);
+ const authError=authEnabled===true?authSnap.error:null;
  const [authState,setAuthState]=useState<'loading'|'ready'|'unconfigured'>('loading');
  const [signingIn,setSigningIn]=useState(false);
  const [signInNote,setSignInNote]=useState<string|null>(null);
  const [overview,setOverview]=useState<WorkspaceOverview|null>(null);
  useEffect(()=>{
+  if(authEnabled===false){setAuthState('unconfigured');setSignInNote(null);setOverview(null);return}
   if(authPending)return;
   if(!session){
    if(authError){
@@ -162,11 +179,15 @@ export default function App(){
   let active=true;
   fetchWorkspaceOverview().then(data=>{if(active)setOverview(data)}).catch(()=>{if(active)setOverview(null)});
   return()=>{active=false};
- },[authPending,authError,session?.user.id,session?.session.id]);
+ },[authEnabled,authPending,authError,session?.user.id,session?.session.id]);
  useEffect(()=>{
   const controller=new AbortController();
   fetch('/api/compare',{signal:controller.signal,cache:'no-store'}).then(async r=>{if(!r.ok)throw new Error('Unavailable');return r.json()}).then(d=>{if(!controller.signal.aborted){setRecorded(d.recorded??null);setProvenance(d.provenance??null)}}).catch(()=>{if(!controller.signal.aborted)setRecordedError(true)});
-  fetch('/api/version',{signal:controller.signal,cache:'no-store'}).then(async r=>{if(!r.ok)throw new Error('Unavailable');return r.json()}).then(d=>{if(!controller.signal.aborted&&d&&typeof d.version==='string')setVersionProvenance(d as Provenance)}).catch(()=>{});
+  fetch('/api/version',{signal:controller.signal,cache:'no-store'}).then(async r=>{if(!r.ok)throw new Error('Unavailable');return r.json()}).then(d=>{
+   if(controller.signal.aborted)return;
+   if(d&&typeof d.version==='string')setVersionProvenance(d as Provenance);
+   setAuthEnabled(typeof d?.authConfigured==='boolean'?d.authConfigured:true);
+  }).catch(()=>{if(!controller.signal.aborted)setAuthEnabled(false)});
   return()=>{controller.abort();request.current.controller?.abort()};
  },[]);
  const explore=useCallback(()=>{
@@ -236,6 +257,7 @@ export default function App(){
  const footerLinkable=!!(footerRev&&/^[a-f0-9]{40}$/i.test(footerRev)&&activeProvenance?.sourceRevisionOrigin==='vercel-git');
  const revisionMismatch=!!(versionProvenance?.sourceRevision&&provenance?.sourceRevision&&versionProvenance.sourceRevision!==provenance.sourceRevision);
  return <>
+ {authEnabled===true&&<AuthSessionProbe onUpdate={handleAuthUpdate}/>}
  <a href="#workbench" className="skip-link" onClick={event=>{event.preventDefault();explore()}}>Skip to live comparison</a>
  <Landing onRun={()=>{explore();void run(defaults)}} onExplore={explore} busy={busy} session={session} authState={authState} signingIn={signingIn} onSignIn={()=>void handleSignIn()} onSignOut={()=>void handleSignOut()} onOpenWorkspace={openWorkspace} signInNote={signInNote}/>
  <main className="judge-main">

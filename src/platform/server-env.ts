@@ -119,6 +119,16 @@ export function inspectDatabaseEnv(serverEnv: ServerAuthEnvironment): DatabaseEn
   };
 }
 
+function normalizedOriginKey(value: string): string {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.origin.toLowerCase();
+    }
+  } catch { /* fall back to raw trimmed comparison below */ }
+  return value;
+}
+
 export function resolvePublicOrigin(serverEnv: { PUBLIC_ORIGIN?: string; BETTER_AUTH_URL?: string }): {
   origin: string | undefined;
   source: 'PUBLIC_ORIGIN' | 'BETTER_AUTH_URL' | 'none';
@@ -126,7 +136,7 @@ export function resolvePublicOrigin(serverEnv: { PUBLIC_ORIGIN?: string; BETTER_
 } {
   const pub = serverEnv.PUBLIC_ORIGIN?.trim();
   const ba = serverEnv.BETTER_AUTH_URL?.trim();
-  const conflict = Boolean(pub && ba && pub !== ba);
+  const conflict = Boolean(pub && ba && normalizedOriginKey(pub) !== normalizedOriginKey(ba));
   if (pub) return { origin: pub, source: 'PUBLIC_ORIGIN', conflict };
   if (ba) return { origin: ba, source: 'BETTER_AUTH_URL', conflict: false };
   return { origin: undefined, source: 'none', conflict: false };

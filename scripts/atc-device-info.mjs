@@ -1,5 +1,5 @@
 import {totalmem,freemem,machine} from 'node:os';
-import {existsSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {createRequire} from 'node:module';
 import {basename,dirname,join} from 'node:path';
@@ -38,10 +38,15 @@ export async function portStatus(port){
 }
 export async function deviceInfo(root,port=4174){
  const req=createRequire(import.meta.url);let browser={installed:false,executablePresent:false};try{const pw=req('@playwright/test');browser={installed:true,executablePresent:existsSync(pw.chromium.executablePath())};}catch{}
- const get=(program,args)=>{const r=spawnSync(program,args,{encoding:'utf8',windowsHide:true,timeout:3000});return r.status===0?String(r.stdout).trim().split(/\r?\n/)[0].slice(0,100):null;};
+ const get=(program,args)=>{const r=spawnSync(program,args,{encoding:'utf8',windowsHide:true,timeout:10000});return r.status===0?String(r.stdout).trim().split(/\r?\n/)[0].slice(0,100):null;};
  let npm={detected:false,version:null};
  const npmCli=resolveNpmCli();
- if(npmCli){const version=get(process.execPath,[npmCli,'--version']);npm={detected:true,version};}
+ if(npmCli){
+  let version=null;
+  try{const pkg=JSON.parse(readFileSync(join(dirname(npmCli),'..','package.json'),'utf8'));if(typeof pkg?.version==='string'&&/^\d+\.\d+\.\d+/.test(pkg.version))version=pkg.version.slice(0,100);}catch{}
+  if(!version)version=get(process.execPath,[npmCli,'--version']);
+  npm={detected:true,version};
+ }
  else if(process.platform==='win32'){npm={detected:!!get('where.exe',['npm.cmd']),version:null};}
  else{const version=get('npm',['--version']);npm={detected:!!version,version};}
  const host=machine();const guard=archGuardrail({platform:process.platform,hostMachine:host,nodeArch:process.arch});

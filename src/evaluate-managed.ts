@@ -254,6 +254,6 @@ export function compareObligations(baseline: ObligationResult[], candidate: Obli
       'Applicability unresolved','Newly applicable','No longer applicable','Applicability changed across cases'].includes(k)) ? 'Unresolved comparison' :
     kinds.includes('Existing contradiction') ? 'Existing defect' :
     kinds.includes('Possible fix in tested cases') ? 'Possible fix in tested cases' :
-    kinds.length > 0 && kinds.every(k => k === 'Persisting non-applicability') ? 'Unresolved comparison' : 'No alert';
+    kinds.length === 0 || kinds.every(k => k === 'Persisting non-applicability') ? 'Unresolved comparison' : 'No alert';
   return { finding, transitions };
 }
