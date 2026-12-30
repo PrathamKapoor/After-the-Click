@@ -122,9 +122,16 @@ export function createAuthSetup(options: CreateAuthOptions): AuthSetup {
   if (isPlaceholderValue(databaseUrl)) {
     return { available: false, reason: 'auth-not-configured: placeholder database URL' };
   }
-  void authSecret;
+  if (options.environment.secureCookies===true) {
+    // Production configuration must not fall back to a test password flow,
+    // placeholder secret or ambiguous callback origin.
+    if (options.environment.allowTestPasswordAuth===true) return {available:false,reason:'auth-not-configured: test password authentication forbidden in production'};
+    if (typeof authSecret!=='string'||authSecret.length<32||isPlaceholderValue(authSecret))return {available:false,reason:'auth-not-configured: BETTER_AUTH_SECRET must be a non-placeholder secret of at least 32 characters'};
+    try { const origin=new URL(publicOrigin??''); if(origin.protocol!=='https:'||origin.origin!==publicOrigin||origin.username||origin.password)throw Error(); }
+    catch {return {available:false,reason:'auth-not-configured: PUBLIC_ORIGIN must be the exact HTTPS origin'};}
+  }
   const { db, engine } = createWorkspaceDb(options.databaseConfig ?? { databaseUrl });
-  const auth = betterAuth(buildAuthOptions({
+  const auth = betterAuth({...buildAuthOptions({
     db,
     engine,
     googleClientId: googleClientId as string,
@@ -133,7 +140,7 @@ export function createAuthSetup(options: CreateAuthOptions): AuthSetup {
     allowTestPasswordAuth: options.environment.allowTestPasswordAuth,
     rateLimitEnabled: options.environment.rateLimitEnabled,
     secureCookies: options.environment.secureCookies
-  }));
+  }),secret:authSecret});
   return { available: true, auth: auth as Auth<any>, db, engine };
 }
 
