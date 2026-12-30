@@ -37,3 +37,8 @@ test('same router variable in two files cannot leak an imported alias mount to t
  assert.equal(p.fields.endpoint.value,'/v2/book');assert.ok(p.interactions.some(i=>i.path==='/other'&&i.status==='INFERRED'));
  assert.ok(!p.interactions.some(i=>i.path==='/v2/other'||i.path==='/telemetry'));
 });
+
+test('a cross-module variable with no import cannot establish a mount',()=>{
+ const p=proposeOnboarding([{path:'main.ts',content:"const app=express();app.use('/admin',adminRouter);"},{path:'admin.ts',content:"export const adminRouter=express.Router();adminRouter.post('/reset',h);"}]);
+ assert.equal(p.fields.endpoint.value,null);assert.ok(!p.interactions.some(r=>r.path==='/admin/reset'));
+});
