@@ -105,6 +105,35 @@ try {
  const [httpBinding]=await Promise.all([account.waitForResponse(r=>r.url().endsWith('/bindings')&&r.request().method()==='POST'),form.getByRole('button',{name:'Approve reviewed binding'}).click()]);
  assert.equal(httpBinding.status(),201,await httpBinding.text());assert.deepEqual(JSON.parse(httpBinding.request().postDataJSON().collectorConfig).http,{baseUrl:'http://127.0.0.1:8080',endpoint:'/bookings',correlationField:'request_id',outcomeIdField:'id',body:{sku:'test-only'},timeoutMs:3000});
  record('optional HTTP config guards non-loopback and stores explicit scope without claiming execution',true);
+ if(process.env.ATC_UX_BUILD47_CONFIG==='1'){
+  await form.getByLabel('HTTP experiment scenario').selectOption('response-loss');
+  assert.equal(await form.getByRole('button',{name:'Review authorized experiment'}).isEnabled(),false,'fault adapter must be confirmed');
+  await form.getByLabel('Confirm disposable fault adapter').check();
+  await form.getByText('Multiple or PostgreSQL readbacks (advanced)',{exact:true}).click();
+  await form.getByLabel('Use explicit readbacks array').check();
+  const primary={id:'primary',kind:'sqlite',file:'probe.db',table:'bookings',idColumn:'id',correlationColumn:'correlation_key',fresh:true};
+  const mirror={...primary,id:'mirror'};
+  await form.getByLabel(/^Readbacks JSON array/).fill(JSON.stringify([primary,primary]));
+  assert.equal(await form.getByRole('button',{name:'Review authorized experiment'}).isEnabled(),false,'duplicate collector IDs are invalid');
+  await form.getByLabel(/^Readbacks JSON array/).fill(JSON.stringify([primary,mirror]));
+  await form.getByRole('button',{name:'Review authorized experiment'}).click();
+  await form.getByLabel('Authorize reviewed isolated experiment').check();
+  const [advancedBinding]=await Promise.all([account.waitForResponse(r=>r.url().endsWith('/bindings')&&r.request().method()==='POST'),form.getByRole('button',{name:'Approve reviewed binding'}).click()]);
+  assert.equal(advancedBinding.status(),201,await advancedBinding.text());
+  const advancedSent=advancedBinding.request().postDataJSON(), config=JSON.parse(advancedSent.collectorConfig);
+  assert.equal(config.sqlite,undefined);assert.deepEqual(config.readbacks,[primary,mirror]);
+  assert.equal(config.http.scenario,'response-loss');assert.equal(config.http.faultAdapter,'runner-withhold-after-commit-v1');
+  const parser=await import('../src/platform/collector-binding.ts');
+  assert.equal(parser.approvedReadbacks(advancedSent.collectorConfig,'local-test-key','/bookings').length,2);
+  assert.equal(parser.approvedHttp(advancedSent.collectorConfig,advancedSent.authorizedEndpoints,'local-test-key','/bookings')?.scenario,'response-loss');
+  await form.getByLabel('Execution isolation').selectOption('container-required');assert.equal(await form.getByRole('button',{name:'Review authorized experiment'}).isEnabled(),false,'container mode needs explicit image/source and cannot combine with live loopback destination');
+  await form.getByLabel('Enable loopback HTTP observation').uncheck();
+  // Only validate reviewed declaration: do not start a container or invent a real image digest.
+  assert.equal(await form.getByRole('button',{name:'Review authorized experiment'}).isEnabled(),false,'container still missing exact image/source');
+  await form.getByLabel('Execution isolation').selectOption('trusted-local');
+  record('Build47 multi-readback and injected scenario binding parsed by real integrated backend; container fails closed without explicit details',true);
+ }
+
 
  await account.getByRole('button',{name:'Fixture B',exact:true}).click();await account.getByText('No mappings yet. Map a discovered candidate to review its execution path.').waitFor();assert.equal(await account.getByRole('button',{name:'Reject mapping',exact:true}).count(),0);
  record('explicit mapping review and project-scope isolation',true);await account.close();
