@@ -13,7 +13,7 @@ import { WorkspaceError, appendAudit, requireProjectMembership, type Authenticat
 import { recommendExperiment } from './experiment-planner.ts';
 import type { ObligationKind } from './obligations.ts';
 import { approvedReadbacks, approvedHttp, type IndependentReadback, type HttpReadback } from './collector-binding.ts';
-import { EVALUATOR_VERSION, evaluateObligation, type EvidenceRecordView, type Evaluation, type Verdict } from './obligations.ts';
+import { currentSourceDigestQuery, EVALUATOR_VERSION, evaluateObligation, type EvidenceRecordView, type Evaluation, type Verdict } from './obligations.ts';
 
 const MAX_STEPS = 24;
 
@@ -31,6 +31,8 @@ export async function planInvestigation(db: WorkspaceDb, actor: AuthenticatedReq
   if (project.role === 'viewer') throw new WorkspaceError('forbidden', 'Viewers may not start investigations', 403);
   const obligation = await db.selectFrom('obligations').where('id', '=', obligationId).where('project_id', '=', projectId).selectAll().executeTakeFirst();
   if (!obligation) throw new WorkspaceError('not-found', 'Obligation not found', 404);
+  const current=await db.selectFrom('obligations').select('id').where('id','=',obligation.id).where('project_id','=',projectId).where('snapshot_id','=',currentSourceDigestQuery(db,projectId,'id')).where('revision_digest','=',currentSourceDigestQuery(db,projectId)).executeTakeFirst();
+  if(!current)throw new WorkspaceError('stale-obligation','A new investigation requires a current reviewed source. Historical receipts remain available.',409);
   const now = new Date().toISOString();
   const id = 'inv-' + randomUUID();
   const effect = safeEffect(obligation.predicate);
@@ -250,8 +252,12 @@ async function advanceInTransaction(db:WorkspaceDb,actor:AuthenticatedRequest,pr
 
   if (effectivePhase === 'start') {
     // Build and queue the repetition experiment.
-    const obligation = await db.selectFrom('obligations').where('id', '=', investigation.obligation_id).select(['predicate', 'revision_digest', 'effect_id','operation','review_state','kind']).executeTakeFirst();
+    const obligation = await db.selectFrom('obligations').where('id', '=', investigation.obligation_id).where('project_id','=',projectId).select(['predicate', 'revision_digest', 'effect_id','operation','review_state','kind','snapshot_id']).select(currentSourceDigestQuery(db,projectId,'id').as('current_snapshot_id')).select(currentSourceDigestQuery(db,projectId).as('current_revision_digest')).executeTakeFirst();
     if (!obligation) { await finish(db, investigation.id, 'unresolved', 'Obligation vanished before the experiment could run; stopping as unresolved.', project.workspaceId, actor.user.id); return { status: 'failed', message: 'Obligation missing.' }; }
+    if(obligation.current_revision_digest!==obligation.revision_digest||obligation.snapshot_id!==obligation.current_snapshot_id){
+      await finish(db,investigation.id,'unresolved','Source changed after planning; no new dispatch is authorized by the old review.',project.workspaceId,actor.user.id);
+      return {status:'complete',verdict:'unresolved',message:'Review the new source before starting another experiment.'};
+    }
     if (!obligation.effect_id || obligation.review_state !== 'approved') {
       await finish(db, investigation.id, 'unresolved', 'The obligation has no reviewed effect binding; the investigation refuses to guess which evidence would apply. Approve the obligation so an explicit effect identity is bound, then restart.', project.workspaceId, actor.user.id);
       return { status: 'complete', verdict: 'unresolved', message: 'Missing effect binding; evaluation would refuse the evidence anyway.' };
@@ -340,7 +346,10 @@ async function advanceInTransaction(db:WorkspaceDb,actor:AuthenticatedRequest,pr
         checkpoint: JSON.stringify({phase:'awaiting_runner',jobId,correlationKey}),
         updated_at:new Date().toISOString()
       }).where('id','=',investigation.id).where('status','in',['planning','running','awaiting_runner'])
-        .where('spent_steps','=',seq+1).executeTakeFirst();
+        .where('spent_steps','=',seq+1)
+        .where(eb=>eb.exists(trx.selectFrom('obligations').select('id').where('id','=',investigation.obligation_id).where('project_id','=',projectId)
+          .where('review_state','=','approved').where('snapshot_id','=',currentSourceDigestQuery(trx,projectId,'id')).where('revision_digest','=',currentSourceDigestQuery(trx,projectId))))
+        .executeTakeFirst();
       if(changed.numUpdatedRows!==1n)return false;
       await trx.insertInto('execution_jobs').values({
         id:jobId,project_id:projectId,runner_id:null,kind:'comparison',
@@ -350,7 +359,14 @@ async function advanceInTransaction(db:WorkspaceDb,actor:AuthenticatedRequest,pr
       await addStep(trx,investigation.id,seq,'experiment',JSON.stringify({queued:jobId,manifestDigest:hashOf(manifestJson),correlationKey}),jobId);
       return true;
     });
-    if (!queued) return {status:'cancelled',message:'Investigation ended before the experiment could be queued.',spentSteps:seq+1};
+    if (!queued) {
+      const latest=await db.selectFrom('investigations_ext').where('id','=',investigation.id).select('status').executeTakeFirst();
+      if(latest?.status==='running'||latest?.status==='planning'){
+        await finish(db,investigation.id,'unresolved','Review or source changed before dispatch; no job was published.',project.workspaceId,actor.user.id);
+        return {status:'complete',verdict:'unresolved',message:'Review changed before dispatch.',spentSteps:seq+1};
+      }
+      return {status:latest?.status==='awaiting_runner'?'awaiting_runner':'cancelled',message:'Investigation changed before this experiment could be queued.',spentSteps:seq+1};
+    }
     return { status: 'awaiting_runner', message: 'Repetition experiment queued; waiting for an authorized runner to lease and execute it.', jobId, spentSteps: seq + 1 };
   }
 

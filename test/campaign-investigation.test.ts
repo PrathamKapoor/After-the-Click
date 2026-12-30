@@ -110,6 +110,21 @@ test('obligation proposals derive typed candidates from discovery with stable id
   const list = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations`))).json() as { obligations: { id: string }[] };
   const approved = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/obligations/${list.obligations[0].id}`, { method: 'POST', body: { decision: 'approved' } }))).json() as { review_state: string };
   assert.equal(approved.review_state, 'approved');
+  const projectPath='/api/workspace/projects/'+project.id;
+  const send=(suffix:string,body:unknown)=>handleWorkspaceRequest(user.setup,authed(user,projectPath+suffix,{method:'POST',body}));
+  const old=list.obligations[0].id;
+  const planned=await(await send('/investigation-runs',{obligationId:old,budgetCents:200})).json() as {id:string};
+  const changed=await send('/source',{files:[{path:'server.js',content:"app.post('/renamed',h);"}]});assert.equal(changed.status,201);
+  const status=await(await handleWorkspaceRequest(user.setup,authed(user,projectPath+'/obligations'))).json() as {obligations:{id:string;review_state:string;recorded_review_state:string}[]};
+  const prior=status.obligations.find(x=>x.id===old);assert.equal(prior?.review_state,'stale');assert.equal(prior?.recorded_review_state,'approved');
+  assert.equal((await send('/obligations/'+old,{decision:'approved'})).status,409);
+  assert.equal((await send('/investigation-runs',{obligationId:old,budgetCents:200})).status,409);
+  const stop=await(await send('/investigation-runs/'+planned.id+'/advance',{})).json() as {verdict:string};
+  assert.equal(stop.verdict,'unresolved');
+  assert.equal((await user.setup.db.selectFrom('execution_jobs').where('project_id','=',project.id).select('id').execute()).length,0);
+  // Restoring original source bytes makes a new intake, not renewed permission.
+  await send('/source',{files:[{path:'server.js',content:"app.post('/bookings', h);\ndb.prepare('INSERT INTO bookings (id) VALUES (?)').run('1');\n"}]});
+  assert.equal((await send('/obligations/'+old,{decision:'approved'})).status,409);
 });
 
 async function startRunnerBridge(user: { setup: Available; cookies: string }, token: string): Promise<{ server: import('node:http').Server; url: string }> {

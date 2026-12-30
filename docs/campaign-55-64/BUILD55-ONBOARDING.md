@@ -32,3 +32,7 @@ The source relationship is grounded in the literal route's write, DDL, explicitl
 - The legacy 8-reference discovery test assumed an unbound variable in one ES module referred to another module's export. Its unchanged precision threshold first failed at 6/8 after correcting that assumption. The positive fixture now contains the actual import; a distinct negative keeps the original unbound shape and demands no mounted route. No expected case or threshold was removed. Raw initial and corrected results belong in Evidence/a.
 
 Local developer controls are trusted synthetic equivalents, not Windows or hosted acceptance. See the integrated gate matrix and final revision in the outer release manifest.
+
+### Current and historical review
+
+The list endpoint exposes both `recorded_review_state` (what was decided about those bytes) and `review_state` (whether that review belongs to the current intake). A new source intake requires a new obligation review, including if original bytes later return. An already-completed historical investigation remains inspectable; it is not a new authorization. Missing/ambiguous latest snapshots and obsolete review attempts fail closed. Planning and the transaction that publishes the first runner job recheck current project, snapshot and digest. The independent review reproduced a stale approval before repair; after repair, the old source is labeled stale, its recorded approval remains, both old re-review and new investigation return 409, and a plan made before the change stops unresolved without a job.
