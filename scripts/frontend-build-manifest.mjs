@@ -13,8 +13,9 @@ export function buildSourceIdentity(env=process.env, root=projectRoot) {
     ? {sourceRevision:env.VERCEL_GIT_COMMIT_SHA.toLowerCase(),revisionOrigin:'vercel-git'}
     : {sourceRevision:null,revisionOrigin:'unavailable'};
   try {
-    if (!execFileSync('git',['status','--porcelain','--untracked-files=normal'],{cwd:root,encoding:'utf8'}).trim()) {
-      const revision=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
+    const execOptions = {cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']};
+    if (!execFileSync('git',['status','--porcelain','--untracked-files=normal'],execOptions).trim()) {
+      const revision=execFileSync('git',['rev-parse','HEAD'],execOptions).trim();
       if(sha.test(revision)) return {sourceRevision:revision.toLowerCase(),revisionOrigin:'local-git'};
     }
   } catch { /* report unavailable */ }

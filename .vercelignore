@@ -1,0 +1,63 @@
+# Strict upload allowlist/denylist for isolated Vercel deployments.
+# Keep only what install, judge-web build, and api/*.ts serverless functions require.
+
+# Version control, CI, and local environment / secrets
+.git
+.gitattributes
+.gitignore
+.github
+.env*
+.vercel
+.local
+*.pem
+*.key
+
+# Dependencies and build outputs (rebuilt cleanly on Vercel)
+node_modules
+judge-web/node_modules
+judge-web/dist
+dist
+coverage
+test-results
+playwright-report
+
+# Documentation, research, scratch files, and local metadata
+docs
+examples
+schemas
+paper
+research
+__pycache__
+*.md
+*.tex
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.bak
+*.log
+*.sqlite*
+*.db*
+scratch-*
+SHA256SUMS.txt
+playwright.config.ts
+
+# Test suites and standalone UI check scripts
+test
+tests
+judge-web/build*.mjs
+
+# Exclude scripts except the Vite build-manifest helper imported by judge-web/vite.config.ts
+scripts/*
+!scripts/frontend-build-manifest.mjs
+
+# Exclude fixtures except the recorded replay JSON imported by judge-web/src/LibraryReplayPanel.tsx
+fixtures/*
+!fixtures/library-runtime/
+fixtures/library-runtime/*
+!fixtures/library-runtime/recorded-replay-v1.json
+
+# Exclude root public/ except public/app.js bundled via vercel.json includeFiles for api/compare.ts
+# (Static UI assets are built from judge-web/public/.)
+public/*
+!public/app.js
