@@ -262,6 +262,17 @@ export async function createJob(db: WorkspaceDb, actor: AuthenticatedRequest, pr
 }
 
 export async function leaseNextJob(db: WorkspaceDb, identity: RunnerIdentity): Promise<{ id: string; leaseId: string; manifest: ExecutionManifest; kind: string } | null> {
+  return db.transaction().execute(async trx=>{
+    // Serialize polls for the same worker, even with separate PG pools. The
+    // registration row is also the revocation/expiration authorization fence.
+    const now=new Date().toISOString();
+    const locked=await trx.updateTable('runner_registrations').set({last_seen_at:now})
+      .where('id','=',identity.runnerId).where('project_id','=',identity.projectId).where('status','=','active')
+      .where('expires_at','>',now).executeTakeFirst();
+    return locked.numUpdatedRows===1n?leaseInTransaction(trx,identity):null;
+  });
+}
+async function leaseInTransaction(db:WorkspaceDb,identity:RunnerIdentity){
   // An expired attempt may have committed external effects. Fail closed rather
   // than re-executing an ambiguous job automatically.
   const staleCutoff = new Date(Date.now() - LEASE_TIMEOUT_MS).toISOString();
@@ -303,7 +314,9 @@ export async function heartbeatJob(db: WorkspaceDb, identity: RunnerIdentity, jo
   const job = await db.selectFrom('execution_jobs').where('id', '=', jobId).where('project_id', '=', identity.projectId).select(['id','status','runner_id','leased_at']).executeTakeFirst();
   if (!job || job.runner_id !== identity.runnerId || job.leased_at !== leaseId) throw new WorkspaceError('not-found','Job not leased by this runner attempt',404);
   if (!['leased','running'].includes(job.status)) return { status: job.status };
+  const cutoff=new Date(Date.now()-LEASE_TIMEOUT_MS).toISOString();
   const result = await db.updateTable('execution_jobs').set({ heartbeat_at: new Date().toISOString(), status: 'running' })
+    .where(eb=>eb.or([eb('heartbeat_at','>=',cutoff),eb.and([eb('heartbeat_at','is',null),eb('leased_at','>=',cutoff)])]))
     .where('id', '=', jobId).where('runner_id','=',identity.runnerId).where('leased_at','=',leaseId).where('status','in',['leased','running']).executeTakeFirst();
   if (result.numUpdatedRows !== 1n) {
     const current = await db.selectFrom('execution_jobs').select('status').where('id','=',jobId).executeTakeFirst();
@@ -333,11 +346,13 @@ export async function completeJob(db: WorkspaceDb, identity: RunnerIdentity, job
     if (!['leased','running'].includes(job.status)) return { accepted:false,evidenceStored:0 };
     const now = new Date().toISOString();
     const result = outcome.ok && outcome.result !== undefined ? JSON.stringify(outcome.result) : null;
+    const cutoff=new Date(Date.now()-LEASE_TIMEOUT_MS).toISOString();
     const changed = await trx.updateTable('execution_jobs').set({
       status:outcome.ok?'complete':'failed',completed_at:now,heartbeat_at:now,result,
       result_digest:result?createHash('sha256').update(result).digest('hex'):null,
       failure:outcome.ok?null:(typeof outcome.failure==='string'?outcome.failure.slice(0,2000):'unspecified failure')
-    }).where('id','=',jobId).where('runner_id','=',identity.runnerId).where('leased_at','=',leaseId).where('status','in',['leased','running']).executeTakeFirst();
+    }).where('id','=',jobId).where('runner_id','=',identity.runnerId).where('leased_at','=',leaseId).where('status','in',['leased','running'])
+      .where(eb=>eb.or([eb('heartbeat_at','>=',cutoff),eb.and([eb('heartbeat_at','is',null),eb('leased_at','>=',cutoff)])])).executeTakeFirst();
     if(changed.numUpdatedRows!==1n) return {accepted:false,evidenceStored:0};
     let evidenceStored=0;
     const manifest = JSON.parse(job.manifest) as ExecutionManifest;
