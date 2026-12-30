@@ -6,11 +6,13 @@ import {createHash} from 'node:crypto';
 import {existsSync,readFileSync,writeFileSync,statSync,realpathSync} from 'node:fs';
 import {resolve,dirname,isAbsolute,relative,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {quickstart} from './atc-quickstart.mjs';
 import {buildSavedReport} from './atc-report.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const args=process.argv.slice(2), command=args.shift();
 const help=`After the Click — local developer CLI (Node 24)
 Usage: node scripts/atc.mjs COMMAND [arguments]
+  quickstart NEW_DIRECTORY --approve-local-synthetic   Run the bundled isolated example, no remote account
   init CONFIG.json                            Create an inert versioned project draft
   discover SOURCE_DIR FILE [...]              Static onboarding proposal (no execution)
   review CONFIG.json [--approve-digest SHA --out RECEIPT.json]
@@ -82,6 +84,7 @@ function policyBinding(path,x){
 
 try{
   if(!command||['help','--help','-h'].includes(command)){console.log(help);}
+  else if(command==='quickstart'){emit(quickstart(args));}
   else if(command==='init'){
     requireThat(args.length===1,'init needs a new JSON path');writeNew(args[0],draft);emit({status:'draft-created',executionAuthorized:false,missing:['sourceRevision','candidateRevision','trustedPolicyRoot','policy']});
   }else if(command==='discover'){requireThat(args.length>=2,'discover requires explicit file selection');run('atc-onboard.mjs',args);}

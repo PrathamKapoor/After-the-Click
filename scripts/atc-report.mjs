@@ -24,7 +24,7 @@ export function buildSavedReport(args,legacy){
  const baseline=comparison?.baseline?.revision,candidate=comparison?.candidate?.revision;
  if(!revision.test(baseline)||!revision.test(candidate))fail('Invalid revision',3);
  const clauses=evaluation.baseline?.clauses?.map((c,i)=>({number:i+1,baseline:c.status,candidate:evaluation.candidate?.clauses?.[i]?.status}));
- if(!Array.isArray(clauses)||!clauses.length||clauses.some(c=>![c.baseline,c.candidate].every(s=>['Supported','Refuted','Unresolved'].includes(s))))fail('Invalid clause statuses',3);
+ if(!Array.isArray(clauses)||!clauses.length||clauses.some(c=>![c.baseline,c.candidate].every(s=>['Supported in tested cases','Refuted','Unresolved','Not applicable'].includes(s))))fail('Invalid clause statuses',3);
  const report={schemaVersion:1,status:'saved-report',verifiedLive:false,scope:'historical offline evaluation only',anchor:expected?'externally supplied receipt digest':'self-reported digest; no external anchor',receiptDigest:receipt.digest,baseline,candidate,clauses};
  if(opts['--html'])writeFileSync(resolve(opts['--html']),human(report),{flag:'wx'});
  if(opts['--bundle']){const dest=resolve(opts['--bundle']);mkdirSync(dest);const files={'report.json':JSON.stringify(report,null,2)+'\n','index.html':human(report)};for(const [name,contents] of Object.entries(files))writeFileSync(join(dest,name),contents,{flag:'wx'});writeFileSync(join(dest,'SHA256SUMS.txt'),Object.entries(files).map(([n,c])=>createHash('sha256').update(c).digest('hex')+'  '+n).join('\n')+'\n',{flag:'wx'});}
