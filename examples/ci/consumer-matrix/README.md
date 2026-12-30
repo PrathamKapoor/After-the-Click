@@ -20,3 +20,10 @@ Run from the trusted ATC checkout using Node 24 and Git:
 The wrapper is opt-in: declare a version-1 `consumerContract` in the trusted policy. Its path must point to a versioned, ordinary Git file inside the consumer. The exact base and candidate declarations must agree with trusted policy on the target, reviewed obligations and allowed prerequisites. Unsupported scopes fail closed. This wrapper supports Node 24 and the built-in SQLite runtime, not generic executable prerequisites or a container sandbox. Compatible selections still run all reviewed cases. The default Build 48 gate remains usable without this extra declaration.
 
 The program preserves a synthetic Git bundle, exact revision IDs, preflight records, gate receipts for the six executed comparisons, scoped effect counts, decisions and elapsed times. Blocked cases have only preflight records, not synthetic execution receipts. Reviewable checks run locally, not in a hosted pull request. Seeded mutations, reconciled two-projection reads and these public controls do not establish statistical accuracy.
+
+## Portable CI installation
+From a trusted full checkout, install the locked project dependencies and run:
+    
+    node scripts/pack-ci-gate.mjs /path/to/new/portable-ci
+
+Move this directory to a new location and run `node scripts/verify-consumer-matrix.mjs /path/to/new/results` there. The matrix uses Node 24 and Git; the generic portable evaluator remains `node scripts/atc-cli.js`. The broader `scripts/atc.mjs` developer facade, source-discovery, local operator UI and impact analyzer are in the full source transfer rather than the compact CI installation. A portable evaluator alone never provides target isolation.
