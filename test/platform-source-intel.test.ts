@@ -161,3 +161,24 @@ test('runner status summary is scoped and cannot expose credentials or arbitrary
   const anonymous=await handleWorkspaceRequest(user.setup,new Request(ORIGIN+base));assert.equal(anonymous.status,401);
   const denied=await handleWorkspaceRequest(user.setup,authed(user,'/api/workspace/projects/not-the-project/runners'));assert.equal(denied.status,404);
 });
+
+test('import persists only the exact-revision unapproved proposal and restores it on refresh', async () => {
+  const user=await createUser('onboarding-proposal');
+  const overview=await (await handleWorkspaceRequest(user.setup,authed(user,'/api/workspace/overview'))).json() as {workspaces:{id:string}[]};
+  const project=await (await handleWorkspaceRequest(user.setup,authed(user,`/api/workspace/workspaces/${overview.workspaces[0].id}/projects`,{method:'POST',body:{name:'Proposal'}}))).json() as {id:string};
+  const route=`/api/workspace/projects/${project.id}/source`;
+  const files=[{path:'package.json',content:JSON.stringify({engines:{node:'24.x'},scripts:{start:'node server.mjs'}})},
+    {path:'server.mjs',content:"import express from 'express';\nconst app=express();\napp.post('/reserve',(req,res)=>res.json({id:req.body.request_id}));\napp.listen(4213);"}];
+  const importOne=await handleWorkspaceRequest(user.setup,authed(user,route,{method:'POST',body:{files}}));assert.equal(importOne.status,201);
+  const first=await importOne.json() as {digest:string;proposal:{revisionDigest:string;bindingDraft:{consent:boolean};fields:Record<string,unknown>}};
+  assert.equal(first.proposal.revisionDigest,first.digest);assert.equal(first.proposal.bindingDraft.consent,false);
+  const refresh=await (await handleWorkspaceRequest(user.setup,authed(user,route))).json() as {digest:string;proposal:unknown;proposal_json?:unknown};
+  assert.deepEqual(refresh.proposal,first.proposal);assert.equal(refresh.proposal_json,undefined);
+  const nextFiles=files.map(file=>({...file,content:file.path==='server.mjs'?file.content.replace('/reserve','/checkout'):file.content}));
+  await new Promise(r=>setTimeout(r,5));
+  const imported=await (await handleWorkspaceRequest(user.setup,authed(user,route,{method:'POST',body:{files:nextFiles}}))).json() as {digest:string;proposal:{revisionDigest:string}};
+  assert.notEqual(imported.digest,first.digest);assert.equal(imported.proposal.revisionDigest,imported.digest);
+  const current=await (await handleWorkspaceRequest(user.setup,authed(user,route))).json() as {digest:string;proposal:unknown};assert.equal(current.digest,imported.digest);assert.deepEqual(current.proposal,imported.proposal);
+  const bindings=await (await handleWorkspaceRequest(user.setup,authed(user,`/api/workspace/projects/${project.id}/bindings`))).json() as {bindings:unknown[]};
+  assert.deepEqual(bindings.bindings,[],'Static proposal must not grant consent or queue an experiment');
+});

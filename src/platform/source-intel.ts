@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { WorkspaceDb } from './db.ts';
 import { WorkspaceError, assertText, appendAudit, requireProjectMembership, type AuthenticatedRequest } from './workspace.ts';
 import { discoverFromSource, snapshotIdentity, type Candidate, type SourceFile } from './source-discovery.ts';
+import { proposeOnboarding, type OnboardingProposal } from './onboarding-proposal.ts';
 
 export const IMPORT_LIMITS = {
   maxFiles: 400,
@@ -23,6 +24,7 @@ export interface ImportedSnapshot {
   byteCount: number;
   candidates: Candidate[];
   onboardingStep: string;
+  proposal: OnboardingProposal | null;
 }
 
 function normalizePath(raw: string): string {
@@ -57,10 +59,22 @@ export async function persistSourceSnapshot(db: WorkspaceDb, actor: Authenticate
     throw new WorkspaceError('invalid-input', error instanceof Error ? error.message : 'Source could not be analysed', 400);
   }
   const identity = snapshotIdentity(files);
+  // A failed static suggestion must not prevent ordinary source import.
+  // Persist only the bounded draft, never the imported source or permissions.
+  let proposal: OnboardingProposal | null = null;
+  let proposalJson: string | null = null;
+  try {
+    const candidate = proposeOnboarding(files);
+    const serialized = JSON.stringify(candidate);
+    if (candidate.revisionDigest === identity.digest && candidate.reviewState === 'draft' &&
+        candidate.bindingDraft.consent === false && Buffer.byteLength(serialized,'utf8') <= 256*1024) {
+      proposal = candidate; proposalJson = serialized;
+    }
+  } catch { /* unsupported, ambiguous or oversized source: keep manual onboarding */ }
   const now = new Date().toISOString();
   const snapshotId = 'snap-' + randomUUID();
   await db.insertInto('source_snapshots').values({
-    id: snapshotId, project_id: projectId, digest: identity.digest,
+    id: snapshotId, project_id: projectId, digest: identity.digest, proposal_json: proposalJson,
     file_count: identity.fileCount, byte_count: identity.byteCount,
     origin: meta.origin, repository_ref: meta.repositoryRef ?? null,
     created_by: actor.user.id, created_at: now
@@ -99,7 +113,7 @@ export async function persistSourceSnapshot(db: WorkspaceDb, actor: Authenticate
   const { invalidateMappingsForNewSnapshot } = await import('./execution.ts');
   const invalidated = await invalidateMappingsForNewSnapshot(db, projectId, identity.digest);
   await appendAudit(db, membership.workspaceId, actor.user.id, 'source.imported', snapshotId, JSON.stringify({ projectId, digest: identity.digest, fileCount: identity.fileCount, origin: meta.origin, repositoryRef: meta.repositoryRef ?? null, invalidatedMappings: invalidated }));
-  return { snapshotId, digest: identity.digest, fileCount: identity.fileCount, byteCount: identity.byteCount, candidates: discovery.candidates, onboardingStep: 'review_candidates' };
+  return { snapshotId, digest: identity.digest, fileCount: identity.fileCount, byteCount: identity.byteCount, candidates: discovery.candidates, onboardingStep: 'review_candidates', proposal };
 }
 
 export async function importSourceSnapshot(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, input: unknown): Promise<ImportedSnapshot> {
@@ -153,7 +167,7 @@ export async function latestSourceSnapshot(db: WorkspaceDb, actor: Authenticated
   const snapshot = await db.selectFrom('source_snapshots')
     .where('project_id', '=', projectId)
     .orderBy('created_at', 'desc')
-    .select(['id', 'digest', 'file_count', 'byte_count', 'origin', 'repository_ref', 'created_at'])
+    .select(['id', 'digest', 'file_count', 'byte_count', 'origin', 'repository_ref', 'created_at','proposal_json'])
     .executeTakeFirst();
   if (!snapshot) return null;
   const candidates = (await db.selectFrom('discovered_candidates')
@@ -164,5 +178,11 @@ export async function latestSourceSnapshot(db: WorkspaceDb, actor: Authenticated
     .limit(500)
     .execute()) as unknown as Record<string, unknown>[];
   const project = await db.selectFrom('projects').where('id', '=', projectId).select(['onboarding_step']).executeTakeFirst();
-  return { ...snapshot, onboarding_step: project?.onboarding_step ?? null, candidates };
+  const {proposal_json, ...metadata}=snapshot;
+  let proposal:OnboardingProposal|null=null;
+  try {
+    const parsed=proposal_json?JSON.parse(proposal_json) as OnboardingProposal:null;
+    if (parsed?.revisionDigest===metadata.digest && parsed.reviewState==='draft' && parsed.bindingDraft.consent===false) proposal=parsed;
+  } catch { /* corrupted optional proposal never supplies an approval */ }
+  return { ...metadata, onboarding_step: project?.onboarding_step ?? null, candidates, proposal };
 }
