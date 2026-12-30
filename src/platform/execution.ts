@@ -163,7 +163,8 @@ export async function authenticateRunner(db: WorkspaceDb, authorizationHeader: s
   const registration = await db.selectFrom('runner_registrations').where('credential_hash', '=', hash).select(['id', 'project_id', 'status', 'expires_at']).executeTakeFirst();
   if (!registration) throw new WorkspaceError('unauthenticated', 'Unknown runner credential', 401);
   if (registration.status !== 'active') throw new WorkspaceError('forbidden', 'Runner credential is ' + registration.status, 403);
-  if (new Date(registration.expires_at).getTime() < Date.now()) {
+  const expiresAtMs = Date.parse(registration.expires_at);
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
     await db.updateTable('runner_registrations').set({ status: 'expired' }).where('id', '=', registration.id).execute();
     throw new WorkspaceError('forbidden', 'Runner credential has expired', 403);
   }
@@ -352,6 +353,13 @@ export async function cancelJob(db: WorkspaceDb, actor: AuthenticatedRequest, pr
   return { status:'cancelled' };
 }
 
+function sanitizeFailureText(text: string): string {
+  return text
+    .replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi, '[database URL redacted]')
+    .replace(/\batr_[A-Za-z0-9_-]{8,}/g, '[runner token redacted]')
+    .slice(0, 2000);
+}
+
 export async function completeJob(db: WorkspaceDb, identity: RunnerIdentity, jobId: string, leaseId: string, outcome: { ok:boolean; result?:unknown; failure?:string; evidence?:unknown[] }): Promise<{ accepted:boolean; evidenceStored:number }> {
   return db.transaction().execute(async trx => {
     await expireAttempt(trx,identity,jobId,leaseId);
@@ -364,7 +372,7 @@ export async function completeJob(db: WorkspaceDb, identity: RunnerIdentity, job
     const changed = await trx.updateTable('execution_jobs').set({
       status:outcome.ok?'complete':'failed',completed_at:now,heartbeat_at:now,result,
       result_digest:result?createHash('sha256').update(result).digest('hex'):null,
-      failure:outcome.ok?null:(typeof outcome.failure==='string'?outcome.failure.slice(0,2000):'unspecified failure')
+      failure:outcome.ok?null:(typeof outcome.failure==='string'?sanitizeFailureText(outcome.failure):'unspecified failure')
     }).where('id','=',jobId).where('runner_id','=',identity.runnerId).where('leased_at','=',leaseId).where('status','in',['leased','running'])
       .where(eb=>eb.or([eb('heartbeat_at','>=',cutoff),eb.and([eb('heartbeat_at','is',null),eb('leased_at','>=',cutoff)])])).executeTakeFirst();
     if(changed.numUpdatedRows!==1n) return {accepted:false,evidenceStored:0};

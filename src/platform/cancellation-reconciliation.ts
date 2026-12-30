@@ -6,6 +6,24 @@ import {WorkspaceError,requireProjectMembership,appendAudit,type AuthenticatedRe
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 const APPROVAL_TTL_MS=15*60*1000;
 const text=(v:unknown)=>typeof v==='string'&&v.trim()!==''&&v.length<=256;
+/** Fail closed when approval timestamps are missing or unparseable (NaN). */
+const isApprovalExpired=(approvedAt:unknown):boolean=>{
+ if(typeof approvedAt!=='string')return true;
+ const approvedAtMs=Date.parse(approvedAt);
+ return !Number.isFinite(approvedAtMs)||Date.now()>approvedAtMs+APPROVAL_TTL_MS;
+};
+/** Key-order-independent JSON serialization for scope equality comparisons. */
+const canonicalJson=(value:unknown):string=>{
+ if(Array.isArray(value))return '['+value.map(canonicalJson).join(',')+']';
+ if(value&&typeof value==='object'){
+  const obj=value as Record<string,unknown>;
+  return '{'+Object.keys(obj).sort().map(k=>JSON.stringify(k)+':'+canonicalJson(obj[k])).join(',')+'}';
+ }
+ return JSON.stringify(value)??'null';
+};
+const scopeMatchesJson=(scope:Scope,rawJson:string):boolean=>{
+ try{return canonicalJson(scope)===canonicalJson(JSON.parse(rawJson));}catch{return false;}
+};
 type Scope={kind:'sqlite-readback-v1'|'postgres-readback-v1';collectorId:string;effectId:string;revisionDigest:string;operation:string;correlationKey:string;config:Record<string,unknown>};
 async function recoverableCase(db:WorkspaceDb,projectId:string,invId:string){
  const inv=await db.selectFrom('investigations_ext').where('project_id','=',projectId).where('id','=',invId).selectAll().executeTakeFirst();
@@ -68,7 +86,7 @@ export async function getCancellationReceipt(db:WorkspaceDb,actor:AuthenticatedR
  const currentScopes=scopesFor(job).filter(s=>!correlation||s.correlationKey===correlation);
  const records=reconciliations.map(r=>{
    const parsed=readReceipt(r);
-   const scoped=!!job&&r.job_id===job.id&&r.runner_id===job.runner_id&&currentScopes.some(scope=>JSON.stringify(scope)===r.scope_json);
+   const scoped=!!job&&r.job_id===job.id&&r.runner_id===job.runner_id&&currentScopes.some(scope=>scopeMatchesJson(scope,r.scope_json));
    return {id:r.id,collectorId:r.collector_id,status:r.status,approvedAt:r.approved_at,observedAt:r.observed_at,receiptDigest:r.receipt_digest,
      ...(parsed.receiptIntegrity==='verified'&&!scoped?{receipt:null,receiptIntegrity:'scope-unavailable' as const}:parsed)};
  });
@@ -90,6 +108,13 @@ export async function approveCancellationReconciliation(db:WorkspaceDb,actor:Aut
   if(!job?.runner_id||!job.leased_at)throw new WorkspaceError('invalid-input','No previously assigned runner available',400);
   const scopes=scopesFor(job).filter(s=>s.collectorId===body.collectorId&&(!correlation||s.correlationKey===correlation));
   if(scopes.length!==1)throw new WorkspaceError('invalid-input','No unique persistent reviewed collector available',400);
+  const existingApproved=await trx.selectFrom('cancellation_reconciliations')
+    .where('project_id','=',projectId).where('investigation_id','=',invId)
+    .where('job_id','=',job.id).where('collector_id','=',scopes[0].collectorId)
+    .where('status','=','approved').select(['id','approved_at']).execute();
+  if(existingApproved.some(r=>!isApprovalExpired(r.approved_at))){
+    throw new WorkspaceError('conflict','An active reconciliation approval already exists for this collector',409);
+  }
   const scopeJson=JSON.stringify(scopes[0]),now=new Date().toISOString(),id='recon-'+randomUUID();
   await trx.insertInto('cancellation_reconciliations').values({id,project_id:projectId,investigation_id:invId,job_id:job.id,runner_id:job.runner_id,collector_id:scopes[0].collectorId,scope_json:scopeJson,scope_digest:digest(scopeJson),status:'approved',approved_by:actor.user.id,approved_at:now,receipt_json:null,receipt_digest:null,observed_at:null}).execute();
   await appendAudit(trx,member.workspaceId,actor.user.id,kind==='cancelled'?'cancellation.reconciliation.approved':'expiry.reconciliation.approved',id,JSON.stringify({investigationId:invId,collectorId:scopes[0].collectorId}));
@@ -101,23 +126,24 @@ async function readRequest(db:WorkspaceDb,identity:RunnerIdentity,id:string){
  if(!row)throw new WorkspaceError('not-found','Reconciliation not found',404);
  if(digest(row.scope_json)!==row.scope_digest)throw new WorkspaceError('invalid-input','Reconciliation scope integrity failed',400);
  const {job,correlation}=await recoverableCase(db,row.project_id,row.investigation_id);
- if(!job||job.id!==row.job_id||job.runner_id!==row.runner_id||!scopesFor(job).some(s=>(!correlation||s.correlationKey===correlation)&&JSON.stringify(s)===row.scope_json))throw new WorkspaceError('invalid-input','Original approved collector scope unavailable or changed',400);
+ if(!job||job.id!==row.job_id||job.runner_id!==row.runner_id||!scopesFor(job).some(s=>(!correlation||s.correlationKey===correlation)&&scopeMatchesJson(s,row.scope_json)))throw new WorkspaceError('invalid-input','Original approved collector scope unavailable or changed',400);
  return row;
 }
 export async function getApprovedReconciliation(db:WorkspaceDb,identity:RunnerIdentity,id:string){
  const row=await readRequest(db,identity,id);
  if(row.status!=='approved')throw new WorkspaceError('invalid-input','Reconciliation is terminal',400);
- if(Date.now()>Date.parse(row.approved_at)+APPROVAL_TTL_MS)throw new WorkspaceError('invalid-input','Reconciliation approval expired',400);
+ if(isApprovalExpired(row.approved_at))throw new WorkspaceError('invalid-input','Reconciliation approval expired',400);
  return {id,status:row.status,scopeDigest:row.scope_digest,scope:JSON.parse(row.scope_json),approvedAt:row.approved_at};
 }
 export async function recordCancellationReconciliation(db:WorkspaceDb,identity:RunnerIdentity,id:string,input:unknown){
  const row=await readRequest(db,identity,id);
  if(row.status!=='approved')return {accepted:false,receiptDigest:null};
- if(Date.now()>Date.parse(row.approved_at)+APPROVAL_TTL_MS)throw new WorkspaceError('invalid-input','Reconciliation approval expired',400);
+ if(isApprovalExpired(row.approved_at))throw new WorkspaceError('invalid-input','Reconciliation approval expired',400);
  const body=input as Record<string,unknown>;
  if(!body||body.scopeDigest!==row.scope_digest||!['observed','unavailable'].includes(String(body.status)))throw new WorkspaceError('invalid-input','Exact scope digest and receipt status required',400);
  const time=typeof body.observedAt==='string'?Date.parse(body.observedAt):NaN;
- if(!Number.isFinite(time)||time<Date.parse(row.approved_at)||time>Date.now()+5000)throw new WorkspaceError('invalid-input','Reconciliation timestamp outside approval window',400);
+ const approvedAtMs=Date.parse(row.approved_at);
+ if(!Number.isFinite(time)||!Number.isFinite(approvedAtMs)||time<approvedAtMs||time>Date.now()+5000)throw new WorkspaceError('invalid-input','Reconciliation timestamp outside approval window',400);
  const scope=JSON.parse(row.scope_json) as Scope;
  const result:{status:string;rowCount:number|null;recordIds:string[];operation:string;correlationKey:string;effectId:string;revisionDigest:string;collectorId:string;collectorProtocol:string;scopeDigest:string;observedAt:string;rollbackGuaranteed:false;executionStopped:'unknown';cleanup:'unknown';compensation:'unavailable'}={status:String(body.status),rowCount:null,recordIds:[],operation:scope.operation,correlationKey:scope.correlationKey,effectId:scope.effectId,revisionDigest:scope.revisionDigest,collectorId:scope.collectorId,collectorProtocol:scope.kind,scopeDigest:row.scope_digest,observedAt:new Date(time).toISOString(),rollbackGuaranteed:false,executionStopped:'unknown',cleanup:'unknown',compensation:'unavailable'};
  if(body.status==='observed'){

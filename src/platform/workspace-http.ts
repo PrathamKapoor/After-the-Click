@@ -154,11 +154,18 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     return withSession(setup, request, async actor => {
       const signOut = await setup.auth.api.signOut({ headers: request.headers, asResponse: true });
       const result = await deleteAccount(setup.db, actor);
-      const headers: Record<string, string> = {};
-      for (const [key, value] of signOut.headers) {
-        if (key.toLowerCase() === 'set-cookie') headers[key] = value;
+      const headers = new Headers(JSON_HEADERS);
+      const cookies = typeof signOut.headers.getSetCookie === 'function'
+        ? signOut.headers.getSetCookie()
+        : [];
+      if (cookies.length > 0) {
+        for (const cookie of cookies) headers.append('set-cookie', cookie);
+      } else {
+        for (const [key, value] of signOut.headers) {
+          if (key.toLowerCase() === 'set-cookie') headers.append(key, value);
+        }
       }
-      return jsonResponse(200, result, headers);
+      return new Response(JSON.stringify(result), { status: 200, headers });
     });
   }
   const match = SEGMENTS.exec(path);
@@ -267,10 +274,10 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
         return jsonResponse(200, await withdrawEvidence(setup.db, actor, second, jobId, evidenceId, String(body.reason ?? '')));
       });
     }
-    if (third === 'jobs' && fourth && method === 'GET') {
+    if (third === 'jobs' && fourth && !fifthSegment(path) && method === 'GET') {
       return withSession(setup, request, actor => getJob(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
     }
-    if (third === 'jobs' && fourth && method === 'DELETE') {
+    if (third === 'jobs' && fourth && !fifthSegment(path) && method === 'DELETE') {
       return withSession(setup, request, actor => cancelJob(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
     }
     // Build 30 · guidance registry + release comparison.
@@ -322,17 +329,14 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     if (third === 'investigation-runs' && fourth && fifthSegment(path) === 'report' && method === 'GET') {
       return withSession(setup, request, actor => exportInvestigationReport(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
     }
-    if (third === 'investigation-runs' && fourth && method === 'GET') {
+    if (third === 'investigation-runs' && fourth && !fifthSegment(path) && method === 'GET') {
       return withSession(setup, request, actor => getInvestigationDetail(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
     }
     if (third === 'investigation-runs' && fourth && fifthSegment(path) === 'advance' && method === 'POST') {
       return withSession(setup, request, actor => advanceInvestigation(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
     }
-    if (third === 'investigation-runs' && fourth && method === 'DELETE') {
+    if (third === 'investigation-runs' && fourth && !fifthSegment(path) && method === 'DELETE') {
       return withSession(setup, request, actor => cancelInvestigation(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
-    }
-    if (third === 'investigation-runs' && fourth && fifthSegment(path) === 'report' && method === 'GET') {
-      return withSession(setup, request, actor => exportInvestigationReport(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
     }
     // Phase 6 · collector catalogue.
     if (third === 'collectors' && !fourth && method === 'GET') {
