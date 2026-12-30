@@ -10,8 +10,8 @@ try{
  const page=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'no-preference'});
  let frames=0,active=true;const capture=(async()=>{while(active){await page.screenshot({path:join(dest,String(++frames).padStart(5,'0')+'.png')});await sleep(100)}})();
  try{
-  await page.goto(process.env.ATC_BASE_URL??'http://127.0.0.1:4174');await page.getByRole('button',{name:'Run live comparison'}).waitFor();await sleep(1100);
-  await page.getByRole('button',{name:'Run live comparison'}).click();await page.getByText('Comparison complete: Regression.').waitFor();await sleep(1700);
+  await page.goto(process.env.ATC_BASE_URL??'http://127.0.0.1:4174');await page.getByRole('button',{name:'Run live investigation'}).waitFor();await sleep(1100);
+  await page.getByRole('button',{name:'Run live investigation'}).click();await page.getByText('Comparison complete: Regression.').waitFor();await sleep(1700);
   await page.getByRole('button',{name:/Open evidence/}).click();await sleep(1700);await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'No trusted evidence'}).click();await page.getByText('Comparison complete: Unresolved comparison.').waitFor();await sleep(1400);
   const panel=page.locator('#release-impact');await panel.getByLabel('Local release-impact report (JSON)').setInputFiles(process.env.ATC_IMPACT_REPORT);await panel.getByRole('heading',{name:'Release impact report'}).waitFor();await sleep(2000);
