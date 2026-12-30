@@ -10,6 +10,6 @@ const [dir,base,head]=process.argv.slice(2);try{
  const receipt=read('receipt.json'),r=buildSavedReport([dir,'--expected-sha256',receipt.digest],existsSync(fileURLToPath(new URL('./atc-cli.js',import.meta.url)))?'atc-cli.js':'atc-cli.ts');
  if(r.baseline!==base||r.candidate!==head)throw Error('Artifact does not describe the requested revision pair');
  console.log(JSON.stringify({schemaVersion:1,kind:'recomputed-local-artifact',base,head,receiptDigest:r.receiptDigest,scope:'receipt recomputation and CI revision binding; not proof of a hosted job or external authenticity'}));
- }else{const p=read('preflight-result.json');if(!['incompatible','unsupported'].includes(p.decision)||p.exit!==11||p.targetLaunches!==0||p.verdict!==null||p.declarations?.baseline?.revision!==base||p.declarations?.candidate?.revision!==head)throw Error('No verifiable comparison or revision-bound zero-execution preflight');
+ }else{const p=read('preflight-result.json');if(!['incompatible','unsupported'].includes(p.decision)||p.exit!==11||p.targetLaunches!==0||p.verdict!==null||p.declarations?.base?.revision!==base||p.declarations?.head?.revision!==head)throw Error('No verifiable comparison or revision-bound zero-execution preflight');
  console.log(JSON.stringify({schemaVersion:1,kind:'nonexecution',base,head,targetLaunches:0,behavioralVerdict:null}));}
 }catch(e){console.error(e.message);process.exitCode=3;}

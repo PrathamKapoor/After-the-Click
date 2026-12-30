@@ -24,3 +24,8 @@ test('device diagnostic does not expose credential values, checks loopback only'
  const c=spawnSync(process.execPath,[join(root,'scripts/atc.mjs'),'doctor'],{env:{...process.env,GOOGLE_CLIENT_SECRET:'TEST-VALUE-NOT-FOR-EXPORT'},encoding:'utf8',timeout:15000});
  assert.equal(c.status,0,c.stderr);const parsed=JSON.parse(c.stdout);assert.equal(parsed.device.nodeArch,process.arch);assert.equal(parsed.device.port.port,4174);assert.doesNotMatch(c.stdout,/TEST-VALUE-NOT-FOR-EXPORT/);
 });
+
+test('nonexecuted preflight must bind both actual declaration revisions, not a receipt',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'atc no execution ')),base='a'.repeat(40),head='b'.repeat(40);
+ try{writeFileSync(join(dir,'preflight-result.json'),JSON.stringify({version:1,exit:11,decision:'unsupported',targetLaunches:0,verdict:null,declarations:{base:{revision:base},head:{revision:head}}}));const yes=go('check-release-artifact.mjs',[dir,base,head]);assert.equal(yes.status,0,yes.stderr);assert.equal(JSON.parse(yes.stdout).behavioralVerdict,null);assert.equal(go('check-release-artifact.mjs',[dir,head,base]).status,3);}finally{rmSync(dir,{force:true,recursive:true});}
+});
