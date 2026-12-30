@@ -1,5 +1,7 @@
 # FEATURE MATRIX · release candidate `dc25bd9`
 
+> **Builds 41–48 local review candidate:** see [integrated independent acceptance](docs/campaign-41-48/ACCEPTANCE.md). New review branch is not deployed; previous evidence is historical.
+
 Classification: **verified** / partial / experimental / blocked / deferred / not implemented.
 
 ## Core product pipeline

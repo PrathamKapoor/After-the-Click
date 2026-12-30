@@ -28,6 +28,8 @@
 
 ## The problem
 
+> **Builds 41–48 local review candidate:** see [integrated independent acceptance](docs/campaign-41-48/ACCEPTANCE.md). New review branch is not deployed; previous evidence is historical.
+
 > **Development candidate (Builds 34–40):** see [independent acceptance, CI integration and reproduction](docs/campaign/BUILD34-40-ACCEPTANCE.md). The new campaign branch is locally verified, not deployed. The public Workshop demo remains the stable release; the developer preview is a separate surface.
 
 A student is trying to reserve the last seat in a workshop. They click **Register**, the request times out, and the page asks them to try again.

@@ -1,5 +1,7 @@
 # FINAL ACCEPTANCE · After the Click release candidate
 
+> **Builds 41–48 local review candidate:** see [integrated independent acceptance](docs/campaign-41-48/ACCEPTANCE.md). New review branch is not deployed; previous evidence is historical.
+
 > Historical Build 33 acceptance snapshot. For the subsequent **local** hardening candidate, see [Builds 34–40 independent acceptance](docs/campaign/BUILD34-40-ACCEPTANCE.md). The earlier deployment state below has not been re-promoted.
 
 **Accepted revision: `dc25bd9` on `product/next`** (pushed to origin).

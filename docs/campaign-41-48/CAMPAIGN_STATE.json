@@ -18,7 +18,8 @@
       "ownedFiles": "src baseline and campaign state",
       "dependencies": [],
       "acceptance": "verified baseline/tree and unchanged original tests",
-      "status": "in_progress"
+      "status": "verified_local",
+      "result": "Tree identity, owner identity, baseline and archived probes reproduced"
     },
     {
       "id": "42a",
@@ -29,7 +30,8 @@
         "41"
       ],
       "acceptance": "isolation unavailable must deny; local PG only if supported",
-      "status": "in_progress"
+      "status": "partial_runtime_unavailable",
+      "result": "Fail-closed container-required and PostgreSQL plan tests; live runtimes unavailable"
     },
     {
       "id": "42b",
@@ -40,7 +42,8 @@
         "41"
       ],
       "acceptance": "full generic conflict unresolved; preserve valid unaffected evidence",
-      "status": "in_progress"
+      "status": "verified_bounded_local",
+      "result": "Multiple collectors, conflict, invalid partial, current/historical receipts and withdrawal tested"
     },
     {
       "id": "43",
@@ -51,7 +54,8 @@
         "41"
       ],
       "acceptance": "actual unfamiliar source proposal, no execution before approval",
-      "status": "in_progress"
+      "status": "verified_bounded_local",
+      "result": "Static proposal persists exact draft; unfamiliar Express 17/20 and generic 3/3"
     },
     {
       "id": "44",
@@ -62,7 +66,8 @@
         "42b"
       ],
       "acceptance": "no substitution; actual independent timing and scope",
-      "status": "in_progress"
+      "status": "partial_supported_modes_verified",
+      "result": "Six actual local modes 12/12; unsupported capabilities explicit"
     },
     {
       "id": "45",
@@ -74,7 +79,8 @@
         "44"
       ],
       "acceptance": "Cooked generic fresh, external conflict, second StudyPilot scope if practical",
-      "status": "in_progress"
+      "status": "verified_bounded_local",
+      "result": "Cooked six generic terminal + cancellation, StudyPilot 6, external 8/8; actual fault boundaries separately controlled"
     },
     {
       "id": "46",
@@ -85,7 +91,8 @@
         "41"
       ],
       "acceptance": "real A/B/C gate, corrected re-execution negative controls",
-      "status": "in_progress"
+      "status": "verified_local_hosted_pending",
+      "result": "Local exact A/B/C + withheld and portable CI/remediation"
     },
     {
       "id": "47",
@@ -97,7 +104,8 @@
         "46"
       ],
       "acceptance": "6 viewport tests, keyboard, actual screenshot/video",
-      "status": "in_progress"
+      "status": "verified_local",
+      "result": "Six-width and latest advanced configuration, actual recordings, receipt withdrawal"
     },
     {
       "id": "48",
@@ -114,7 +122,10 @@
         "47"
       ],
       "acceptance": "exact tested SHA and evidence, no remote claims",
-      "status": "planned"
+      "status": "verified_local_publication_pending",
+      "result": "333 Node and 31 Chromium pass; final UI-only affected retests pass; hosted gates pending"
     }
-  ]
+  ],
+  "testedBackend": "94b8cd215eaee549865ba07b089156c3eb6b99cd",
+  "testedFinalProduct": "7e99fb024fb9e611b0954bdad0e2cde9b7c6b1f6"
 }

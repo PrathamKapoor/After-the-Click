@@ -1,19 +1,19 @@
-ID,Severity,Original finding,Baseline assessment
-P0-01,P0,Generic independent durable-readback falsely supported by invented child stdout,PARTIAL: fabricated stdout unresolved; malicious target process isolation remains scoped
-P0-02,P0,Nested changed state and missing idempotent response pair support,Prior verified fixed: 11 original probes; repeat on consolidated tree
-P0-03,P0,Repeat completion overwrites terminal result/adds evidence,"Prior verified fixed: terminal CAS, replay"
-P0-04,P0,Fresh heartbeat job can be reclaimed after old lease time,Prior verified fixed: heartbeat/fencing
-P0-05,P0,Raw queue accepts unapproved binding/fake digest (201),Prior verified fixed: raw binding
-P1-01,P1,"Malformed, identityless, conflicting full reads or missing correlation decisive; foreign response influences verdict",PARTIAL: evaluator probes passed; generic multi-collector pending
-P1-02,P1,Viewer role can cancel job (200 vs 403),Prior verified fixed: viewer role
-P1-03,P1,Archive fetched by moving ref while metadata records earlier resolved SHA,Prior verified fixed: immutable SHA
-P1-04,P1,"Markdown report renders object details, wrong evaluator version and evidence claim",Prior verified fixed: report evaluator/version and readable timeline
-P1-05,P1,"Extended public site served main, not newest product/next",UNVERIFIED: no hosted publication authorized
-P1-06,P1,Landing CTA completes but result remains offscreen,Prior verified fixed locally: CTA focus
-P1-07,P1,Extended mobile header clips sign-in/menu at 320 and 390,Prior verified fixed locally: mobile header
-P2-01,P2,320 px proof strip and scope label clipped/overlapping,Prior verified fixed locally: proof layout
-P1-08,P1,Shared process token with user-supplied repository if enabled,Prior fixed source context: ambient token removed; hosted config unverified
-P1-09,P1,Unbounded archive decompression,Prior bounded archive collector; final rerun
-P1-10,P1,Runner cwd/env restrictions no network/filesystem sandbox; timeout direct child,PARTIAL: constrained runtime isolation pending
-P1-11,P1,Experiment plan omits approved constraints; comparison does not enforce fault-schedule identity,"PARTIAL: compatible scope, authorized fault schedules pending"
-P2-02,P2,"No independent external target suite, onboarding benchmark or PMF evidence","PARTIAL: sealed external + StudyPilot; equivalent baseline, human adoption unverified"
+ID,Severity,Original finding,Baseline assessment,Final status
+P0-01,P0,Generic independent durable-readback falsely supported by invented child stdout,PARTIAL: fabricated stdout unresolved; malicious target process isolation remains scoped,PARTIAL: original false stdout abstains and primary collector controls pass; hostile target OS isolation runtime unverified
+P0-02,P0,Nested changed state and missing idempotent response pair support,Prior verified fixed: 11 original probes; repeat on consolidated tree,VERIFIED FIXED locally: original evaluator tests 11/11 and 360 count checks
+P0-03,P0,Repeat completion overwrites terminal result/adds evidence,"Prior verified fixed: terminal CAS, replay",VERIFIED FIXED locally: authorized terminal replay and investigation CAS tests
+P0-04,P0,Fresh heartbeat job can be reclaimed after old lease time,Prior verified fixed: heartbeat/fencing,VERIFIED FIXED locally: heartbeat and wrong-attempt fencing tests
+P0-05,P0,Raw queue accepts unapproved binding/fake digest (201),Prior verified fixed: raw binding,VERIFIED FIXED locally: raw unapproved queue denied; approved exact manifest tests
+P1-01,P1,"Malformed, identityless, conflicting full reads or missing correlation decisive; foreign response influences verdict",PARTIAL: evaluator probes passed; generic multi-collector pending,VERIFIED FIXED for reviewed local scope: independent multi-collector valid/invalid/conflicting controls and sealed conflict case
+P1-02,P1,Viewer role can cancel job (200 vs 403),Prior verified fixed: viewer role,VERIFIED FIXED locally: viewer cancellation and scoped reader/writer API tests
+P1-03,P1,Archive fetched by moving ref while metadata records earlier resolved SHA,Prior verified fixed: immutable SHA,VERIFIED FIXED locally: archive immutable resolved SHA test
+P1-04,P1,"Markdown report renders object details, wrong evaluator version and evidence claim",Prior verified fixed: report evaluator/version and readable timeline,"VERIFIED FIXED locally: current vs historical receipt and plan/timeline report, actual browser withdrawal"
+P1-05,P1,"Extended public site served main, not newest product/next",UNVERIFIED: no hosted publication authorized,UNVERIFIED hosted: no publication authorized
+P1-06,P1,Landing CTA completes but result remains offscreen,Prior verified fixed locally: CTA focus,VERIFIED FIXED local candidate: six-width result focus and first useful viewport
+P1-07,P1,Extended mobile header clips sign-in/menu at 320 and 390,Prior verified fixed locally: mobile header,VERIFIED FIXED local candidate: signed-out and signed-in mobile header/reflow
+P2-01,P2,320 px proof strip and scope label clipped/overlapping,Prior verified fixed locally: proof layout,VERIFIED FIXED local candidate: compact counts and narrow selector layout
+P1-08,P1,Shared process token with user-supplied repository if enabled,Prior fixed source context: ambient token removed; hosted config unverified,PARTIAL: ambient shared token removed; hosted credentials and tenant deployment unverified
+P1-09,P1,Unbounded archive decompression,Prior bounded archive collector; final rerun,VERIFIED FIXED in bounded local tests: archive size/stream cap regressions; not general security certification
+P1-10,P1,Runner cwd/env restrictions no network/filesystem sandbox; timeout direct child,PARTIAL: constrained runtime isolation pending,"PARTIAL: local process group, allowlist/budgets and fail-closed container plan; runtime isolation unavailable, cancellation is not rollback"
+P1-11,P1,Experiment plan omits approved constraints; comparison does not enforce fault-schedule identity,"PARTIAL: compatible scope, authorized fault schedules pending","PARTIAL: explicit approved six modes, comparison scope/fault/isolation identity; other fault adapters unsupported"
+P2-02,P2,"No independent external target suite, onboarding benchmark or PMF evidence","PARTIAL: sealed external + StudyPilot; equivalent baseline, human adoption unverified","PARTIAL: sealed external 8/8, two StudyPilot workflows, Cooked, unfamiliar Express; human effort and PMF not measured"

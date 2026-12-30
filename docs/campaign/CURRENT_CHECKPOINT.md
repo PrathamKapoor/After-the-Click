@@ -1,5 +1,7 @@
 # Current checkpoint
 
+> **Builds 41–48 local review candidate:** see [integrated independent acceptance](../campaign-41-48/ACCEPTANCE.md). New review branch is not deployed; previous evidence is historical.
+
 ## 2026-12-30 — Builds 34–40 independent hardening candidate
 
 See [campaign acceptance and reproduction](BUILD34-40-ACCEPTANCE.md). This supersedes broad readiness claims in the earlier historical checkpoint; prior releases/results are preserved below. Exact tested product code `57b4fa31c43dd25e195385f111103d696cc02703`, integrated from `d56a3462f5cf34005ee7318d14b948016a5907a6` on a separate local campaign branch, not pushed or deployed.
