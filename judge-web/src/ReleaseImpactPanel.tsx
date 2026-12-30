@@ -1,19 +1,19 @@
 import {useRef,useState} from 'react';
 
 type Obj=Record<string,unknown>;
-type Impact={version:1;baseRevision:string;candidateRevision:string;changes:Obj[];nodes:Obj[];edges:Obj[];obligations:Obj[];selection:Obj};
+type Impact={version:1;baseRevision:string;candidateRevision:string;changes:Obj[];nodes:Obj[];edges:Obj[];obligations:Obj[];selection:Obj;fallbackReasons:unknown[]};
 const object=(v:unknown):v is Obj=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const display=(v:unknown):string=>v===undefined||v===null?'Not supplied':typeof v==='string'?v:typeof v==='object'?JSON.stringify(v,null,2):String(v);
 const rows=(v:unknown):Obj[]=>Array.isArray(v)?v.filter(object):[];
 const values=(v:unknown):unknown[]=>Array.isArray(v)?v:[];
-const classes=['STATIC','INFERRED','REVIEWED','STALE','UNKNOWN'];
+const classes=['STATIC','INFERRED','OBSERVED','REVIEWED','VERIFIED','STALE','UNKNOWN'];
 const dispositions=['affected','unaffected','unknown','stale'];
 function parseReport(v:unknown):Impact{
  if(!object(v)||v.version!==1||typeof v.baseRevision!=='string'||typeof v.candidateRevision!=='string'||!object(v.selection))throw Error('A version 1 release-impact report with exact revisions and selection is required.');
  for(const key of ['changes','nodes','edges','obligations'])if(!Array.isArray(v[key])||!(v[key] as unknown[]).every(object)||(v[key] as unknown[]).length>20000)throw Error('Malformed or oversized '+key+' collection.');
  const nodes=v.nodes as Obj[],obligations=v.obligations as Obj[];
  if(nodes.some(n=>typeof n.id!=='string')||new Set(nodes.map(n=>n.id)).size!==nodes.length||obligations.some(o=>typeof o.id!=='string'||!dispositions.includes(String(o.disposition))||typeof o.selected!=='boolean'))throw Error('Invalid impact node identity or obligation disposition.');
- if(!Array.isArray(v.selection.selectedIds)||!Array.isArray(v.selection.omitted)||!Array.isArray(v.selection.fallbackReasons))throw Error('Selection, omissions and fallback reasons are required.');
+ if(!Array.isArray(v.selection.selectedIds)||!Array.isArray(v.selection.omitted)||!Array.isArray(v.fallbackReasons))throw Error('Selection, omissions and fallback reasons are required.');
  return v as unknown as Impact;
 }
 const Details=({label,value}:{label:string;value:unknown})=><div><dt>{label}</dt><dd><pre>{display(value)}</pre></dd></div>;
@@ -65,15 +65,15 @@ export default function ReleaseImpactPanel({signedIn}:{signedIn:boolean}){
  <dl className="impact-revisions"><Details label="Exact base revision" value={report.baseRevision}/><Details label="Exact candidate revision" value={report.candidateRevision}/></dl>
  <div className="impact-summary">{dispositions.map(d=><button key={d} className="secondary-button" aria-pressed={filter===d} onClick={()=>setFilter(filter===d?'all':d)}><strong>{report.obligations.filter(o=>o.disposition===d).length}</strong> {d}</button>)}</div>
  <dl><Details label="Requested mode" value={report.selection.requestedMode}/><Details label="Effective mode" value={report.selection.effectiveMode}/><Details label="Selected obligation IDs" value={report.selection.selectedIds}/></dl>
- <details><summary>Selection fallback reasons ({values(report.selection.fallbackReasons).length})</summary><List items={values(report.selection.fallbackReasons)}/></details>
+ <details><summary>Selection fallback reasons ({values(report.fallbackReasons).length})</summary><List items={values(report.fallbackReasons)}/></details>
  <details><summary>Omitted obligations — not evaluated ({values(report.selection.omitted).length})</summary><List items={values(report.selection.omitted)}/></details>
  <h4>Obligations and causal paths</h4><label className="impact-filter">Filter obligations<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All obligations</option>{dispositions.map(d=><option key={d}>{d}</option>)}<option value="selected">Selected</option><option value="omitted">Omitted (not evaluated)</option></select></label>
  <ul className="impact-list">{report.obligations.filter(o=>filter==='all'||o.disposition===filter||filter==='selected'&&o.selected||filter==='omitted'&&!o.selected).map(o=><li key={String(o.id)}><button className="secondary-button" aria-pressed={o.id===selected} onClick={()=>setSelected(String(o.id))}><span>{display(o.wording??o.id)}</span><small>{display(o.disposition)} · {o.selected?'Selected for experiment':'Not evaluated'}</small></button></li>)}</ul>
- {chosen&&<article className="impact-inspector" aria-label="Selected obligation"><h4>{display(chosen.wording??chosen.id)}</h4><p><strong>{display(chosen.disposition)}</strong> · {chosen.selected?'Selected, not yet verified':'Omitted — not evaluated'}</p><dl><Details label="Obligation ID / operation" value={{id:chosen.id,operation:chosen.operation}}/><Details label="Why this disposition" value={chosen.reason}/><Details label="Historical verification references (not a current verdict)" value={chosen.verificationHistory}/><Details label="Remaining uncertainty" value={chosen.remainingUncertainty}/></dl>
+ {chosen&&<article className="impact-inspector" aria-label="Selected obligation"><h4>{display(chosen.wording??chosen.id)}</h4><p><strong>{display(chosen.disposition)}</strong> · {chosen.selected?'Selected, not yet verified':'Omitted — not evaluated'}</p><dl><Details label="Obligation ID / operation" value={{id:chosen.id,operation:chosen.operation}}/><Details label="Why this disposition" value={chosen.reason}/><Details label="Historical verification references (not a current verdict)" value={chosen.verificationHistory}/><Details label="Remaining uncertainty" value={chosen.remainingUncertainty}/><Details label="Recommended verification" value={chosen.recommendedVerification}/></dl>
  <h5>Reported causal paths</h5>{!values(chosen.paths).length&&<p className="workspace-empty">No causal path supplied. Missing links remain unknown.</p>}{values(chosen.paths).map((path,i)=><ol className="impact-path" key={i}>{values(path).map((id,j)=>{const n=nodesById.get(String(id));return <li key={j}><button type="button" className="secondary-button" onClick={()=>setNodeId(String(id))}>{display(n?.label??id)} <small>{display(n?.classification??'UNKNOWN')}</small></button></li>})}</ol>)}</article>}
  <h4>Changed files ({report.changes.length})</h4><details><summary>Inspect changed files and symbols</summary><List items={report.changes}/></details>
  <h4>Evidence graph · accessible node and edge list</h4><label className="impact-filter">Filter graph classification<select value={nodeFilter} onChange={e=>setNodeFilter(e.target.value)}><option value="all">All classifications</option>{classes.map(c=><option key={c}>{c}</option>)}</select></label>
- <p className="workspace-empty">STATIC, INFERRED and REVIEWED describe source evidence, not observed runtime state. STALE and UNKNOWN cannot establish current correctness.</p>
+ <p className="workspace-empty">Source classifications describe reported provenance, not a fresh runtime verdict. STALE and UNKNOWN cannot establish current correctness.</p>
  <ul className="impact-list">{report.nodes.filter(n=>nodeFilter==='all'||n.classification===nodeFilter).map(n=><li key={String(n.id)}><button type="button" className="secondary-button" aria-pressed={n.id===nodeId} onClick={()=>setNodeId(String(n.id))}><span>{display(n.label??n.id)}</span><small>{display(n.classification??'UNKNOWN')}</small></button></li>)}</ul>
  {nodeId&&<article className="impact-inspector" aria-label="Selected graph node"><h4>{display(node?.label??nodeId)}</h4><dl><Details label="Classification" value={node?.classification??'UNKNOWN'}/><Details label="Source location" value={{file:node?.file??null,line:node?.line??null}}/></dl><h5>Reported connected edges</h5><List items={rows(report.edges).filter(e=>e.from===nodeId||e.to===nodeId)}/></article>}
  <details><summary>All reported edges ({report.edges.length})</summary><List items={report.edges}/></details>
