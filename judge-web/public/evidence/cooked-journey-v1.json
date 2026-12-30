@@ -1,0 +1,345 @@
+{
+  "schema": "atc.cooked-journey.v1",
+  "mode": "recorded-local",
+  "synthetic": true,
+  "sourceRevision": "9016008fe72f8beda0ceb06d33056025e92b8fb4",
+  "runId": "563a62cd-90c8-4c03-8f90-b66bc5c7f48e",
+  "createdAt": "2026-12-30T18:23:33.782Z",
+  "description": "Four isolated real Cooked sessions. Deliberately seeded B/C; D reverses that isolated seed. Cooked stores pickup orders as tickets. Separate local simulated charge ledger; no real payments.",
+  "cases": [
+    {
+      "id": "A",
+      "label": "Authentic pickup",
+      "runId": "f04985a8-59df-4d75-b6b4-e5c5749df5f3",
+      "correlation": "ccc8fc0b223b5b7f22e7f03ade663a856b454466e440fd82383c307350e45ec6",
+      "sourceDigest": "9d925610ab73951a222bf438f48e033576cc9b06082bee67d03ada29ac761dda",
+      "sourceInventory": "426f5ce45c4a3352028195b173deb7991599d41b04d58c40299ab99d97e4e8ff",
+      "sourceRevision": "9016008fe72f8beda0ceb06d33056025e92b8fb4",
+      "variant": "original",
+      "verdict": "supported",
+      "before": 0,
+      "after": 1,
+      "attempts": [
+        {
+          "phase": "initial",
+          "visible": "response-lost",
+          "requestDigest": "0eca595af23e81c2d2209d07ed3565da174283c8f3226e735711d5d7b242499c"
+        },
+        {
+          "phase": "retry",
+          "visible": "success",
+          "status": 200,
+          "requestDigest": "0eca595af23e81c2d2209d07ed3565da174283c8f3226e735711d5d7b242499c"
+        }
+      ],
+      "records": [
+        {
+          "id": "99231531-6a18-419f-abcf-087d6eb5fc85",
+          "totalRupees": 699,
+          "status": "Confirmed"
+        }
+      ],
+      "ledger": {
+        "simulated": true,
+        "unit": "INR",
+        "collector": "read-only SQLite:synthetic_debits",
+        "rows": [
+          {
+            "id": "1eb1f837-afbf-48a2-93ce-74c67d5a9dfc",
+            "ticketId": "99231531-6a18-419f-abcf-087d6eb5fc85",
+            "amountRupees": 699
+          }
+        ],
+        "totalRupees": 699
+      },
+      "reason": "One durable pickup ticket after both attempts.",
+      "evidence": [
+        {
+          "id": "f9171ece-2a18-42ac-ae51-f00835402ff0",
+          "collector": "sqlite",
+          "authority": "primary-record",
+          "completeness": "full",
+          "scope": "f04985a8-59df-4d75-b6b4-e5c5749df5f3",
+          "runId": "f04985a8-59df-4d75-b6b4-e5c5749df5f3",
+          "sourceRevisionDigest": "9d925610ab73951a222bf438f48e033576cc9b06082bee67d03ada29ac761dda",
+          "effectId": "scoped_pickup_ticket",
+          "payload": {
+            "collectorId": "cooked_scoped_sqlite",
+            "correlationKey": "ccc8fc0b223b5b7f22e7f03ade663a856b454466e440fd82383c307350e45ec6",
+            "operation": "same-key pickup retry",
+            "table": "state",
+            "rows": [
+              {
+                "id": "99231531-6a18-419f-abcf-087d6eb5fc85"
+              }
+            ]
+          },
+          "rawPayload": "{\"collectorId\":\"cooked_scoped_sqlite\",\"correlationKey\":\"ccc8fc0b223b5b7f22e7f03ade663a856b454466e440fd82383c307350e45ec6\",\"operation\":\"same-key pickup retry\",\"table\":\"state\",\"rows\":[{\"id\":\"99231531-6a18-419f-abcf-087d6eb5fc85\"}]}",
+          "payloadDigest": "bb01a137e4667671cfa0242e7cfd8cffa7cf49c0be5a5018fc58e203c842991d",
+          "withdrawn": false,
+          "recordedAt": "2026-12-30T18:23:05.913Z"
+        }
+      ],
+      "observations": [
+        {
+          "phase": "first-commit-before-client-reply",
+          "scope": "ccc8fc0b223b5b7f22e7f03ade663a856b454466e440fd82383c307350e45ec6",
+          "recordDigest": "a0d96dfa014254498a0d71dff963d0b45686fbab6aed4c27ce62fa194806461e",
+          "count": 1
+        }
+      ],
+      "terminalRead": {
+        "statePayloadDigest": "81f066d6d9c3a51441362f47950a1ced35e1c71130fe0f645f19be0e5dd5a4d6",
+        "collector": "read-only SQLite:state/pickup:v1.orders by owner"
+      },
+      "repair": null,
+      "elapsedMs": 6740,
+      "receiptDigest": "61c1849251f0384157c924547db5a637292669998ad550193364c23045682aad"
+    },
+    {
+      "id": "B",
+      "label": "Seeded retry regression",
+      "runId": "86920869-1c20-4974-9443-861ee51f3f36",
+      "correlation": "14b49725d66ae97d114b67a777111da57fab1601e6974ba5e3993f3f5e796a1a",
+      "sourceDigest": "37cecc9c7d6fa61995c39f344b233f68b3ce63731bbe55df7fae125b54753700",
+      "sourceInventory": "426f5ce45c4a3352028195b173deb7991599d41b04d58c40299ab99d97e4e8ff",
+      "sourceRevision": "9016008fe72f8beda0ceb06d33056025e92b8fb4",
+      "variant": "intentional-seed",
+      "verdict": "contradicted",
+      "before": 0,
+      "after": 2,
+      "attempts": [
+        {
+          "phase": "initial",
+          "visible": "response-lost",
+          "requestDigest": "f623c84485bcb082115541dc3e4d7169f98104cf2ee26e662fb7deccfaf84194"
+        },
+        {
+          "phase": "retry",
+          "visible": "success",
+          "status": 200,
+          "requestDigest": "f623c84485bcb082115541dc3e4d7169f98104cf2ee26e662fb7deccfaf84194"
+        }
+      ],
+      "records": [
+        {
+          "id": "08c41cd1-610e-410b-8977-df7970a2ecb3",
+          "totalRupees": 699,
+          "status": "Confirmed"
+        },
+        {
+          "id": "2240e047-bbf4-412b-9aa1-ab4ff74546b5",
+          "totalRupees": 699,
+          "status": "Confirmed"
+        }
+      ],
+      "ledger": {
+        "simulated": true,
+        "unit": "INR",
+        "collector": "read-only SQLite:synthetic_debits",
+        "rows": [
+          {
+            "id": "363988ee-ab8b-45d6-a2e6-c2d274053954",
+            "ticketId": "08c41cd1-610e-410b-8977-df7970a2ecb3",
+            "amountRupees": 699
+          },
+          {
+            "id": "c0038598-5563-438c-8f59-68137c78145f",
+            "ticketId": "2240e047-bbf4-412b-9aa1-ab4ff74546b5",
+            "amountRupees": 699
+          }
+        ],
+        "totalRupees": 1398
+      },
+      "reason": "Two durable pickup tickets followed one order request.",
+      "evidence": [
+        {
+          "id": "ce08778f-8be7-421b-b4e7-33393bb5e932",
+          "collector": "sqlite",
+          "authority": "primary-record",
+          "completeness": "full",
+          "scope": "86920869-1c20-4974-9443-861ee51f3f36",
+          "runId": "86920869-1c20-4974-9443-861ee51f3f36",
+          "sourceRevisionDigest": "37cecc9c7d6fa61995c39f344b233f68b3ce63731bbe55df7fae125b54753700",
+          "effectId": "scoped_pickup_ticket",
+          "payload": {
+            "collectorId": "cooked_scoped_sqlite",
+            "correlationKey": "14b49725d66ae97d114b67a777111da57fab1601e6974ba5e3993f3f5e796a1a",
+            "operation": "same-key pickup retry",
+            "table": "state",
+            "rows": [
+              {
+                "id": "08c41cd1-610e-410b-8977-df7970a2ecb3"
+              },
+              {
+                "id": "2240e047-bbf4-412b-9aa1-ab4ff74546b5"
+              }
+            ]
+          },
+          "rawPayload": "{\"collectorId\":\"cooked_scoped_sqlite\",\"correlationKey\":\"14b49725d66ae97d114b67a777111da57fab1601e6974ba5e3993f3f5e796a1a\",\"operation\":\"same-key pickup retry\",\"table\":\"state\",\"rows\":[{\"id\":\"08c41cd1-610e-410b-8977-df7970a2ecb3\"},{\"id\":\"2240e047-bbf4-412b-9aa1-ab4ff74546b5\"}]}",
+          "payloadDigest": "a205450db4e77ddba07baa21c5c1519a8e5c8ec3e8745b8dac928bd5b15586c8",
+          "withdrawn": false,
+          "recordedAt": "2026-12-30T18:23:14.818Z"
+        }
+      ],
+      "observations": [
+        {
+          "phase": "first-commit-before-client-reply",
+          "scope": "14b49725d66ae97d114b67a777111da57fab1601e6974ba5e3993f3f5e796a1a",
+          "recordDigest": "677906dd88e69d3fc32c91e5f6513aa36ec0b98083893a792e94a1c75c351766",
+          "count": 1
+        }
+      ],
+      "terminalRead": {
+        "statePayloadDigest": "8cb3168e47e2c69db33c00fd4c3e1fed515326398da4e2ff68d63bc73bc4acf2",
+        "collector": "read-only SQLite:state/pickup:v1.orders by owner"
+      },
+      "repair": null,
+      "elapsedMs": 6552,
+      "receiptDigest": "3c6d9d6e0627ebfd13179a56b1d858eb7976e699458102487ed62c0fab7d3a16"
+    },
+    {
+      "id": "C",
+      "label": "Final readback withheld",
+      "runId": "f5d9731a-7c91-4165-ad28-f6b14b8b547c",
+      "correlation": "2156d048237b056272bac47ba9cfd2db02b51e76de2bb69d5c2482779158a6de",
+      "sourceDigest": "37cecc9c7d6fa61995c39f344b233f68b3ce63731bbe55df7fae125b54753700",
+      "sourceInventory": "426f5ce45c4a3352028195b173deb7991599d41b04d58c40299ab99d97e4e8ff",
+      "sourceRevision": "9016008fe72f8beda0ceb06d33056025e92b8fb4",
+      "variant": "intentional-seed",
+      "verdict": "unresolved",
+      "before": null,
+      "after": null,
+      "attempts": [
+        {
+          "phase": "initial",
+          "visible": "response-lost",
+          "requestDigest": "a30bbf235af43aca366c71b4152057c0d46dd7608126d97edbbf5cd0cc808e6c"
+        },
+        {
+          "phase": "retry",
+          "visible": "success",
+          "status": 200,
+          "requestDigest": "a30bbf235af43aca366c71b4152057c0d46dd7608126d97edbbf5cd0cc808e6c"
+        }
+      ],
+      "records": [],
+      "ledger": null,
+      "reason": "Final readback intentionally withheld; HTTP success does not prove a ticket count.",
+      "evidence": [],
+      "observations": [
+        {
+          "phase": "first-commit-before-client-reply",
+          "scope": "2156d048237b056272bac47ba9cfd2db02b51e76de2bb69d5c2482779158a6de",
+          "recordDigest": "117cb70d3d60d411eb42d65eb859dd7bab1ea98f1be12ae2f3950f534bd0bc91",
+          "count": 1
+        }
+      ],
+      "terminalRead": null,
+      "repair": null,
+      "elapsedMs": 6378,
+      "receiptDigest": "3828123c17dae1c7a1d05d05e3221e5203a485a0c720a3318d1105cc02ed8eff"
+    },
+    {
+      "id": "D",
+      "label": "Isolated repair",
+      "runId": "bcdbc0c4-5d5a-4e53-8eae-64b22c6de29b",
+      "correlation": "d9ab3d2461dde7f00d0d1031e9d49deeca37ce3219c0518a3d1363cdf725984f",
+      "sourceDigest": "9d925610ab73951a222bf438f48e033576cc9b06082bee67d03ada29ac761dda",
+      "sourceInventory": "426f5ce45c4a3352028195b173deb7991599d41b04d58c40299ab99d97e4e8ff",
+      "sourceRevision": "9016008fe72f8beda0ceb06d33056025e92b8fb4",
+      "variant": "seed-applied-then-repaired",
+      "verdict": "supported",
+      "before": 0,
+      "after": 1,
+      "attempts": [
+        {
+          "phase": "initial",
+          "visible": "response-lost",
+          "requestDigest": "41060a547150fa6ba9a1b2c088f75781ac8f678a0442aade364ab11795b6f430"
+        },
+        {
+          "phase": "retry",
+          "visible": "success",
+          "status": 200,
+          "requestDigest": "41060a547150fa6ba9a1b2c088f75781ac8f678a0442aade364ab11795b6f430"
+        }
+      ],
+      "records": [
+        {
+          "id": "e553da17-1e10-4669-a01c-bc37557cf81c",
+          "totalRupees": 699,
+          "status": "Confirmed"
+        }
+      ],
+      "ledger": {
+        "simulated": true,
+        "unit": "INR",
+        "collector": "read-only SQLite:synthetic_debits",
+        "rows": [
+          {
+            "id": "56482c42-d884-46e7-b176-719ec081fd7f",
+            "ticketId": "e553da17-1e10-4669-a01c-bc37557cf81c",
+            "amountRupees": 699
+          }
+        ],
+        "totalRupees": 699
+      },
+      "reason": "One durable pickup ticket after both attempts.",
+      "evidence": [
+        {
+          "id": "13cba632-4251-44de-8631-52b8bccad1c8",
+          "collector": "sqlite",
+          "authority": "primary-record",
+          "completeness": "full",
+          "scope": "bcdbc0c4-5d5a-4e53-8eae-64b22c6de29b",
+          "runId": "bcdbc0c4-5d5a-4e53-8eae-64b22c6de29b",
+          "sourceRevisionDigest": "9d925610ab73951a222bf438f48e033576cc9b06082bee67d03ada29ac761dda",
+          "effectId": "scoped_pickup_ticket",
+          "payload": {
+            "collectorId": "cooked_scoped_sqlite",
+            "correlationKey": "d9ab3d2461dde7f00d0d1031e9d49deeca37ce3219c0518a3d1363cdf725984f",
+            "operation": "same-key pickup retry",
+            "table": "state",
+            "rows": [
+              {
+                "id": "e553da17-1e10-4669-a01c-bc37557cf81c"
+              }
+            ]
+          },
+          "rawPayload": "{\"collectorId\":\"cooked_scoped_sqlite\",\"correlationKey\":\"d9ab3d2461dde7f00d0d1031e9d49deeca37ce3219c0518a3d1363cdf725984f\",\"operation\":\"same-key pickup retry\",\"table\":\"state\",\"rows\":[{\"id\":\"e553da17-1e10-4669-a01c-bc37557cf81c\"}]}",
+          "payloadDigest": "08921df197e42d9c54fdaf4e1281dba78f588dede4824458d0866cd5ae7e94c1",
+          "withdrawn": false,
+          "recordedAt": "2026-12-30T18:23:31.453Z"
+        }
+      ],
+      "observations": [
+        {
+          "phase": "first-commit-before-client-reply",
+          "scope": "d9ab3d2461dde7f00d0d1031e9d49deeca37ce3219c0518a3d1363cdf725984f",
+          "recordDigest": "a72b8d5ab94cc25c3477c186f3b43595d83bfcdb156ed7ff55a33be4a8455434",
+          "count": 1
+        }
+      ],
+      "terminalRead": {
+        "statePayloadDigest": "e84dc487ccc599e9dd1e02f186e9f4e2f01194fceb9d9cd45ec31fea2495712b",
+        "collector": "read-only SQLite:state/pickup:v1.orders by owner"
+      },
+      "repair": {
+        "before": "37cecc9c7d6fa61995c39f344b233f68b3ce63731bbe55df7fae125b54753700",
+        "after": "9d925610ab73951a222bf438f48e033576cc9b06082bee67d03ada29ac761dda"
+      },
+      "elapsedMs": 5813,
+      "unaffectedControl": {
+        "correlation": "376b6cbc5951e63fa640313e081c629e653ceddaf3c78d6783034a1a4dd54359",
+        "before": 0,
+        "after": 1,
+        "id": "6c2a5e64-8ee0-4744-8b02-0e73d7587f19",
+        "originalIdsUnchanged": true,
+        "stateDigest": "e704e917a9d374fd1f4cb05147d7ef87f5057317a0a96f81eeddfa3a2d539614"
+      },
+      "receiptDigest": "335281aeee58fffef20e6169d4c3799e313107a1771b8dbb4c4dedda6d7f1681"
+    }
+  ],
+  "elapsedMs": 34603
+}
