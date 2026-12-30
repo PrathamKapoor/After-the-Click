@@ -59,7 +59,7 @@ for(const c of plan){
   const cli=spawnSync(process.execPath,[join(home,'scripts/atc-cli.ts'),'compare',ep,'--trusted-readback','--output',join(od,'receipt.json')],{encoding:'utf8',timeout:20000,maxBuffer:8*1024*1024});
   if(![0,10,11].includes(cli.status))throw Error('CLI '+cli.status+': '+cli.stderr);
   const receipt=JSON.parse(readFileSync(join(od,'receipt.json'))),result=receipt.payload.evaluation.result;
-  const status=result.candidate?.status,verdict=({Supported:'supported',Refuted:'contradicted',Unresolved:'unresolved'})[status];
+  const status=result.candidate?.status,verdict=({'Supported in tested cases':'supported',Refuted:'contradicted',Unresolved:'unresolved'})[status];
   if(!verdict)throw Error('Unknown status '+String(status));
   for(const side of ['baseline','candidate'])phys[side]=meter(collector,[phys[side],c.app,owner,key]);
   writeFileSync(join(od,'observed.json'),JSON.stringify({case:c,verdict,exit:cli.status,receiptDigest:receipt.digest,witnesses,scorerOnlyPhysical:phys,elapsedMs:performance.now()-began}));
