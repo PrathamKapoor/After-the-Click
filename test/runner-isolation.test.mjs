@@ -1,14 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,existsSync} from 'node:fs';
+import {mkdtempSync,rmSync,existsSync,writeFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {buildContainerPlan,probeIsolationCapabilities,runIsolatedStep} from '../scripts/runner-isolation.mjs';
+import {buildContainerPlan,probeIsolationCapabilities,runIsolatedStep,digestIsolationSource} from '../scripts/runner-isolation.mjs';
 function setup(t){
  const src=mkdtempSync(join(tmpdir(),'atc-target-')),work=mkdtempSync(join(tmpdir(),'atc-runner-'));
  t.after(()=>{rmSync(src,{recursive:true,force:true});rmSync(work,{recursive:true,force:true});});
  const image='sha256:'+'a'.repeat(64),isolation={mode:'container-required',image,sourceDir:src,network:'none'};
- const env={ATC_ALLOWED_ISOLATION_TARGETS:JSON.stringify([src]),ATC_ALLOWED_ISOLATION_IMAGES:JSON.stringify([image])};
+ const env={ATC_ALLOWED_ISOLATION_TARGETS:JSON.stringify([src]),ATC_ALLOWED_ISOLATION_IMAGES:JSON.stringify([image]),ATC_ALLOWED_ISOLATION_SOURCE_DIGESTS:JSON.stringify({[src]:digestIsolationSource(src)})};
  return {src,work,isolation,env};
 }
 const budget={remainingMs:4000,maxBufferBytes:4096};
@@ -62,4 +62,13 @@ test('bare node uses current trusted runtime, not inherited PATH',async t=>{
  const expected=process.execPath;
  const result=await runIsolatedStep({argv:['node','-e','console.log(process.execPath)']},work,budget);
  assert.equal(result.ok,true);assert.equal(result.stdout.trim(),expected);
+});
+test('container approval binds exact source tree and rejects symlinks',t=>{
+ const {src,work,isolation,env}=setup(t),step={argv:['node','app.js']};
+ writeFileSync(join(src,'app.js'),'// changed');
+ assert.throws(()=>buildContainerPlan(step,work,budget,isolation,{env}),/digest changed/);
+ if(process.platform!=='win32'){
+  symlinkSync('/nonexistent-external-path',join(src,'outside'));
+  assert.throws(()=>digestIsolationSource(src),/symlinks/);
+ }
 });
