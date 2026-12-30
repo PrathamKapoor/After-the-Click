@@ -1,6 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {executeApprovedReconciliation} from '../scripts/reconcile-cancelled.mjs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
@@ -28,7 +31,8 @@ async function session(t){
   const token=(await api(base+'/runners',{capabilities:['node']})).token;
   const runner=async(path,body)=>{const r=await handleRunnerRequest(setup,new Request(origin+'/api/runner'+path,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(body)}));assert.equal(r.status,200);return r.json();};
   const native=fn=>{const d=new DatabaseSync(file);try{return fn(d);}finally{d.close();}};
-  return {api,request,run,runner,native,reopen:async()=>{await setup.db.destroy();setup=createAuthSetup(config);await initializeAuthStorage(setup);}};
+  const readRunner=async path=>{const r=await handleRunnerRequest(setup,new Request(origin+'/api/runner'+path,{headers:{authorization:'Bearer '+token}}));assert.equal(r.status,200);return r.json();};
+  return {api,request,run,runner,readRunner,native,dir,snapshot,base,reopen:async()=>{await setup.db.destroy();setup=createAuthSetup(config);await initializeAuthStorage(setup);}};
 }
 test('authorized API: interrupted predispatch transaction retains original budget and single recoverable start across DB reopen',async t=>{
   const s=await session(t),route=await s.run();s.native(d=>d.exec("CREATE TRIGGER b56_pause BEFORE INSERT ON execution_jobs BEGIN SELECT RAISE(ABORT,'synthetic outbox fault'); END"));
@@ -52,4 +56,36 @@ test('authorized runner API: unswept expired heartbeat and completion fail close
   assert.equal((await s.runner('/poll',{progress:{jobId:next.id,leaseId:next.leaseId}})).status,'failed');
   const states=s.native(d=>d.prepare('SELECT status FROM execution_jobs ORDER BY id').all());assert.ok(states.every(x=>x.status==='failed'));assert.equal((await s.runner('/poll',{})).lease,null);
   assert.equal((await s.api(r1+'/advance',{})).verdict,'unresolved');assert.equal((await s.api(r2+'/advance',{})).verdict,'unresolved');
+});
+
+test('actual generic expired run: separately approved original SQLite reader observes a committed HTTP booking without reviving the verdict',async t=>{
+  const s=await session(t),file=join(s.dir,'probe.db'),script='fixtures/retry-probe-target.mjs',digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+  await s.api(s.base+'/bindings',{revisionDigest:s.snapshot.digest,repositoryRef:'local/synthetic-bookings',runnerSelection:'local',startupManifest:JSON.stringify(['node',script]),readinessCheck:'process-exit',authorizedEndpoints:JSON.stringify(['POST /bookings']),collectorConfig:JSON.stringify({version:1,scriptSha256:digest(readFileSync(script)),sqlite:{file,table:'bookings',idColumn:'id',correlationColumn:'correlation_key',fresh:true}}),cleanupProcedure:'remove isolated test directory',runtimeBudgetMs:9000,consent:true});
+  const run=await s.run();await s.api(run+'/advance',{});const {lease}=await s.runner('/poll',{}),argv=lease.manifest.steps[0].argv;
+  assert.ok(argv[1].endsWith('retry-probe-target.mjs'));assert.equal(digest(readFileSync(argv[1])),digest(readFileSync(script)));
+  const executed=spawnSync(process.execPath,argv.slice(1),{env:{ATC_WORK_DIR:s.dir},stdio:'ignore',timeout:12000});assert.equal(executed.status,0);
+  // Drop the completion packet. Age only the persisted lease; the original
+  // successful application stdout is deliberately never ingested.
+  s.native(db=>db.prepare('UPDATE execution_jobs SET heartbeat_at=? WHERE id=?').run(new Date(Date.now()-150000).toISOString(),lease.id));
+  assert.equal((await s.runner('/poll',{progress:{jobId:lease.id,leaseId:lease.leaseId}})).status,'failed');
+  assert.equal((await s.api(run+'/advance',{})).verdict,'unresolved');
+  const before=await s.api(run+'/cancellation-receipt');assert.equal(before.status,'lease-expired');assert.equal(before.cancelRequested,false);assert.equal(before.durableTargetEffect,'unknown');
+  assert.deepEqual(before.availableCollectors.map(c=>c.collectorId),['sqlite']);
+  assert.equal((await s.request(run+'/reconciliation',{collectorId:'sqlite'})).status,400);
+  const approval=await s.api(run+'/reconciliation',{collectorId:'sqlite',consent:true});const scoped=await s.readRunner('/reconciliations/'+approval.id);
+  assert.equal(executeApprovedReconciliation(scoped,{env:{}}).status,'unavailable');
+  const receipt=executeApprovedReconciliation(scoped,{env:{ATC_ALLOWED_RECONCILIATION_SQLITE_PATHS:JSON.stringify([file])}});
+  assert.equal(receipt.recordIds.length,1);assert.equal((await s.runner('/reconciliations/'+approval.id+'/receipt',receipt)).accepted,true);
+  assert.equal((await s.runner('/reconciliations/'+approval.id+'/receipt',receipt)).accepted,false);
+  const after=await s.api(run+'/cancellation-receipt');assert.equal(after.durableTargetEffect,'observed');assert.equal(after.reconciliations[0].receipt.rowCount,1);assert.equal(after.rollbackGuaranteed,false);
+  const detail=await s.api(run);assert.equal(detail.currentVerdict,'unresolved');assert.equal(detail.receipts.length,0);assert.equal(detail.findings.length,0);
+  assert.equal(s.native(db=>db.prepare('SELECT count(*) n FROM execution_jobs').get().n),1);
+  // Same-revision replacement plus a matching new digest cannot supply the
+  // original queue receipt. A runner-authored failure string also cannot
+  // create the control-plane expiry stamp.
+  s.native(db=>{const row=db.prepare('SELECT manifest FROM execution_jobs WHERE id=?').get(lease.id),body=JSON.parse(row.manifest);body.scenario='ordinary';const changed=JSON.stringify(body);db.prepare('UPDATE execution_jobs SET manifest=?,manifest_digest=? WHERE id=?').run(changed,digest(changed),lease.id);});
+  assert.equal((await s.request(run+'/cancellation-receipt')).status,400);
+  const ordinary=await s.run();await s.api(ordinary+'/advance',{});const second=(await s.runner('/poll',{})).lease;
+  await s.runner('/jobs/'+second.id+'/complete',{leaseId:second.leaseId,ok:false,failure:'Runner lease expired; external outcome may be ambiguous. Explicit review required.'});
+  await s.api(ordinary+'/advance',{});assert.equal((await s.request(ordinary+'/cancellation-receipt')).status,400);
 });

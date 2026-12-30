@@ -1,19 +1,31 @@
 import {createHash,randomUUID} from 'node:crypto';
 import type {WorkspaceDb} from './db.ts';
-import type {RunnerIdentity} from './execution.ts';
+import {EXPIRED_LEASE_RESULT,type RunnerIdentity} from './execution.ts';
 import {WorkspaceError,requireProjectMembership,appendAudit,type AuthenticatedRequest} from './workspace.ts';
 
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 const APPROVAL_TTL_MS=15*60*1000;
 const text=(v:unknown)=>typeof v==='string'&&v.trim()!==''&&v.length<=256;
 type Scope={kind:'sqlite-readback-v1'|'postgres-readback-v1';collectorId:string;effectId:string;revisionDigest:string;operation:string;correlationKey:string;config:Record<string,unknown>};
-async function cancelledCase(db:WorkspaceDb,projectId:string,invId:string){
+async function recoverableCase(db:WorkspaceDb,projectId:string,invId:string){
  const inv=await db.selectFrom('investigations_ext').where('project_id','=',projectId).where('id','=',invId).selectAll().executeTakeFirst();
  if(!inv)throw new WorkspaceError('not-found','Investigation not found',404);
- if(inv.status!=='cancelled')throw new WorkspaceError('invalid-input','Reconciliation is only for cancelled investigations',400);
+ if(inv.status!=='cancelled'){
+   if(inv.status!=='complete'||inv.verdict!=='unresolved')throw new WorkspaceError('invalid-input','Reconciliation requires cancellation or a terminal, unresolved, verified expired attempt',400);
+   // Never select a merely recent job, trust error text, or follow a modified
+   // manifest. Only an original unique coordinator queue receipt can bind it.
+   const steps=await db.selectFrom('investigation_steps').where('investigation_id','=',inv.id).where('kind','=','experiment').select(['job_id','detail']).limit(2).execute();
+   if(steps.length!==1||!steps[0].job_id)throw new WorkspaceError('invalid-input','No unique original job receipt',400);
+   let anchor;try{anchor=JSON.parse(steps[0].detail);}catch{/* no anchor */}
+   const job=await db.selectFrom('execution_jobs').where('project_id','=',projectId).where('id','=',steps[0].job_id).selectAll().executeTakeFirst();
+   if(!job||!job.leased_at||!job.runner_id||job.status!=='failed'||job.result!==EXPIRED_LEASE_RESULT||job.result_digest!==digest(EXPIRED_LEASE_RESULT)||
+     anchor?.queued!==job.id||anchor?.manifestDigest!==job.manifest_digest||digest(job.manifest)!==job.manifest_digest||!text(anchor?.correlationKey))
+     throw new WorkspaceError('invalid-input','Original verified expired attempt is unavailable or changed',400);
+   return {inv,job,kind:'lease-expired' as const,correlation:anchor.correlationKey as string};
+ }
  let checkpoint:Record<string,unknown>={};try{checkpoint=JSON.parse(inv.checkpoint??'{}')??{};}catch{/* malformed prior checkpoint cannot establish a job */}
  const job=typeof checkpoint.jobId==='string'?await db.selectFrom('execution_jobs').where('project_id','=',projectId).where('id','=',checkpoint.jobId).selectAll().executeTakeFirst():undefined;
- return {inv,job};
+ return {inv,job,kind:'cancelled' as const,correlation:null};
 }
 function scopesFor(job:{manifest:string;manifest_digest:string}|undefined):Scope[]{
  if(!job||digest(job.manifest)!==job.manifest_digest)return [];
@@ -51,9 +63,9 @@ function readReceipt(row:{status:string;receipt_json:string|null;receipt_digest:
 }
 export async function getCancellationReceipt(db:WorkspaceDb,actor:AuthenticatedRequest,projectId:string,invId:string){
  await requireProjectMembership(db,actor.user.id,projectId);
- const {inv,job}=await cancelledCase(db,projectId,invId);
+ const {inv,job,kind,correlation}=await recoverableCase(db,projectId,invId);
  const reconciliations=await db.selectFrom('cancellation_reconciliations').where('project_id','=',projectId).where('investigation_id','=',invId).select(['id','collector_id','status','approved_at','observed_at','receipt_json','receipt_digest','scope_json','scope_digest','job_id','runner_id']).orderBy('approved_at','desc').limit(100).execute();
- const currentScopes=scopesFor(job);
+ const currentScopes=scopesFor(job).filter(s=>!correlation||s.correlationKey===correlation);
  const records=reconciliations.map(r=>{
    const parsed=readReceipt(r);
    const scoped=!!job&&r.job_id===job.id&&r.runner_id===job.runner_id&&currentScopes.some(scope=>JSON.stringify(scope)===r.scope_json);
@@ -62,7 +74,7 @@ export async function getCancellationReceipt(db:WorkspaceDb,actor:AuthenticatedR
  });
  // A completed/historic cancellation cannot claim rollback, cleanup or
  // process termination merely from control-plane state.
- return {version:1,investigationId:inv.id,status:'cancelled',cancelRequested:true,executionStopped:job&&!job.leased_at?'not-started':'unknown',
+ return {version:1,investigationId:inv.id,status:kind,cancelRequested:kind==='cancelled',executionStopped:job&&!job.leased_at?'not-started':'unknown',
    evidencePublicationStopped:true,durableTargetEffect:records.some(r=>r.status==='observed'&&r.receiptIntegrity==='verified'&&r.receipt?.rowCount>0)?'observed':'unknown',
    cleanup:'unknown',compensation:'unavailable',rollbackGuaranteed:false,
    availableCollectors:job?.runner_id?currentScopes.map(s=>({collectorId:s.collectorId,kind:s.kind,effectId:s.effectId})):[],
@@ -74,13 +86,13 @@ export async function approveCancellationReconciliation(db:WorkspaceDb,actor:Aut
  const body=input as Record<string,unknown>;
  if(!body||body.consent!==true||!text(body.collectorId))throw new WorkspaceError('invalid-input','Explicit read-only reconciliation consent and collector ID required',400);
  return db.transaction().execute(async trx=>{
-  const {job}=await cancelledCase(trx,projectId,invId);
+  const {job,kind,correlation}=await recoverableCase(trx,projectId,invId);
   if(!job?.runner_id||!job.leased_at)throw new WorkspaceError('invalid-input','No previously assigned runner available',400);
-  const scopes=scopesFor(job).filter(s=>s.collectorId===body.collectorId);
+  const scopes=scopesFor(job).filter(s=>s.collectorId===body.collectorId&&(!correlation||s.correlationKey===correlation));
   if(scopes.length!==1)throw new WorkspaceError('invalid-input','No unique persistent reviewed collector available',400);
   const scopeJson=JSON.stringify(scopes[0]),now=new Date().toISOString(),id='recon-'+randomUUID();
   await trx.insertInto('cancellation_reconciliations').values({id,project_id:projectId,investigation_id:invId,job_id:job.id,runner_id:job.runner_id,collector_id:scopes[0].collectorId,scope_json:scopeJson,scope_digest:digest(scopeJson),status:'approved',approved_by:actor.user.id,approved_at:now,receipt_json:null,receipt_digest:null,observed_at:null}).execute();
-  await appendAudit(trx,member.workspaceId,actor.user.id,'cancellation.reconciliation.approved',id,JSON.stringify({investigationId:invId,collectorId:scopes[0].collectorId}));
+  await appendAudit(trx,member.workspaceId,actor.user.id,kind==='cancelled'?'cancellation.reconciliation.approved':'expiry.reconciliation.approved',id,JSON.stringify({investigationId:invId,collectorId:scopes[0].collectorId}));
   return {id,status:'approved',runnerId:job.runner_id,scopeDigest:digest(scopeJson),expiresAt:new Date(Date.parse(now)+APPROVAL_TTL_MS).toISOString()};
  });
 }
@@ -88,8 +100,8 @@ async function readRequest(db:WorkspaceDb,identity:RunnerIdentity,id:string){
  const row=await db.selectFrom('cancellation_reconciliations').where('id','=',id).where('project_id','=',identity.projectId).where('runner_id','=',identity.runnerId).selectAll().executeTakeFirst();
  if(!row)throw new WorkspaceError('not-found','Reconciliation not found',404);
  if(digest(row.scope_json)!==row.scope_digest)throw new WorkspaceError('invalid-input','Reconciliation scope integrity failed',400);
- const {job}=await cancelledCase(db,row.project_id,row.investigation_id);
- if(!job||job.id!==row.job_id||job.runner_id!==row.runner_id||!scopesFor(job).some(s=>JSON.stringify(s)===row.scope_json))throw new WorkspaceError('invalid-input','Original approved collector scope unavailable or changed',400);
+ const {job,correlation}=await recoverableCase(db,row.project_id,row.investigation_id);
+ if(!job||job.id!==row.job_id||job.runner_id!==row.runner_id||!scopesFor(job).some(s=>(!correlation||s.correlationKey===correlation)&&JSON.stringify(s)===row.scope_json))throw new WorkspaceError('invalid-input','Original approved collector scope unavailable or changed',400);
  return row;
 }
 export async function getApprovedReconciliation(db:WorkspaceDb,identity:RunnerIdentity,id:string){
