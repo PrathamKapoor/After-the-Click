@@ -9,7 +9,7 @@ const ev = (expectation:string, evidence: EvidenceRecordView[], ctx: Parameters<
 const row = {id:'1'};
 const pair = [{attempt:1,outcomeId:'a'},{attempt:2,outcomeId:'a'}];
 test('Build 34 evaluator version, nested data and key-order canonicality', () => {
-  assert.equal(EVALUATOR_VERSION,'atc-eval-6');
+  assert.equal(EVALUATOR_VERSION,'atc-eval-7');
   assert.equal(ev('same_value_on_repeat',[r({valueBefore:{state:{status:'pending'}},valueAfter:{state:{status:'paid'}}})]).verdict,'contradicted');
   assert.equal(ev('same_value_on_repeat',[r({valueBefore:{state:{x:1,y:2}},valueAfter:{state:{y:2,x:1}}})]).verdict,'supported');
   assert.equal(ev('same_value_on_repeat',[r({valueBefore:[{x:1}],valueAfter:[{x:2}]})]).verdict,'contradicted');

@@ -1,15 +1,15 @@
-// Campaign · typed obligations and deterministic evaluation (atc-eval-6).
+// Campaign · typed obligations and deterministic evaluation (atc-eval-7).
 //
 // Obligations are typed correctness candidates derived from discovery.
 // Evaluation is a separately identified evaluator version with strict
 // three/four-valued semantics: missing evidence is never proof of absence,
 // telemetry never proves durable persistence, and contradictory evidence
 // stays unresolved rather than picking a side.
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import type { WorkspaceDb } from './db.ts';
 import { WorkspaceError, appendAudit, requireProjectMembership, type AuthenticatedRequest } from './workspace.ts';
 
-export const EVALUATOR_VERSION = 'atc-eval-6';
+export const EVALUATOR_VERSION = 'atc-eval-7';
 
 export type ObligationKind =
   | 'at_most_once'
@@ -169,7 +169,7 @@ export async function reviewObligation(db: WorkspaceDb, actor: AuthenticatedRequ
 }
 
 // ---------------------------------------------------------------------------
-// atc-eval-6 · deterministic evaluation of evidence against a predicate.
+// atc-eval-7 · deterministic evaluation of evidence against a predicate.
 // ---------------------------------------------------------------------------
 
 export interface EvidenceRecordView {
@@ -182,6 +182,9 @@ export interface EvidenceRecordView {
   withdrawn: boolean;
   payload: Record<string, unknown>;
   recordedAt: string;
+  sourceRevisionDigest?: string | undefined;
+  runId?: string | undefined;
+  rawPayload?: string | undefined;
   /** Explicit effect binding declared by the collector. Evidence whose
    *  effect identity does not match the obligation is never usable. */
   effectId?: string | undefined;
@@ -203,7 +206,7 @@ function parsePredicate(raw: string): ObligationPredicate {
   } catch {
     throw new WorkspaceError('invalid-input', 'Obligation predicate is malformed JSON', 400);
   }
-  if (typeof parsed.effect !== 'string' || typeof parsed.expectation !== 'string') {
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.effect !== 'string' || typeof parsed.expectation !== 'string') {
     throw new WorkspaceError('invalid-input', 'Obligation predicate is missing effect or expectation', 400);
   }
   const knownExpectations = ['count_exactly_one', 'count_at_most_one', 'no_new_rows_on_repeat', 'same_value_on_repeat'];
@@ -357,6 +360,9 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       limitations.push('Excluded malformed payload: ' + record.id); return false;
     }
+    if (context.expectedRevisionDigest && (record.sourceRevisionDigest !== context.expectedRevisionDigest || record.runId !== selectedScope || createHash('sha256').update(record.rawPayload ?? JSON.stringify(payload)).digest('hex') !== record.payloadDigest || (record.rawPayload !== undefined && record.rawPayload !== JSON.stringify(payload)))) {
+      limitations.push('Excluded evidence with missing, mismatched or changed source/run provenance: ' + record.id); return false;
+    }
     if (context.correlationKey !== undefined && payload.correlationKey !== context.correlationKey) {
       limitations.push('Excluded missing or mismatched correlation key: ' + record.id); return false;
     }
@@ -434,6 +440,7 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
       if (!Array.isArray(attempts)) { malformed = true; continue; }
       for (const entry of attempts) {
         if (!entry || typeof entry !== 'object' || ![1, 2].includes(entry.attempt)) { malformed = true; continue; }
+        if (context.expectedRevisionDigest && (entry.operation !== context.operation || entry.correlationKey !== context.correlationKey || !Number.isInteger(entry.status) || entry.status < 200 || entry.status >= 300)) { malformed = true; continue; }
         const values = [entry.outcomeId, entry.bookingId, entry.ticketId].filter(value => value !== undefined);
         if (!values.length || values.some(value => typeof value !== 'string' || !value.trim()) || new Set(values).size !== 1) { malformed = true; continue; }
         outcomes.get(entry.attempt)!.add(values[0]);
@@ -445,6 +452,9 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
     if ([...outcomes.get(1)!][0] !== [...outcomes.get(2)!][0]) {
       return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'contradicted', reason: 'The scoped retry returned a different outcome than the original attempt.', countedRows: distinctRecords, usedEvidence, limitations };
     }
+  }
+  if (needsResponseOutcome && context.expectedRevisionDigest && distinctRecords === 0) {
+    return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Matching responses alone cannot identify an original durable outcome.', countedRows: 0, usedEvidence, limitations };
   }
   // Upper-bound style expectations (at most once / no new rows).
   if (predicate.expectation === 'count_at_most_one' || predicate.expectation === 'no_new_rows_on_repeat') {
@@ -474,6 +484,7 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
       return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Completeness is not established; exactly-once cannot be claimed from a partial read.', countedRows: distinctRecords, usedEvidence, limitations };
     }
     if (distinctRecords === 1) {
+      if (context.obligationKind === 'exactly_once') return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'One persisted record does not establish exactly-once terminal delivery; no independent delivery collector is available.', countedRows: 1, usedEvidence, limitations };
       return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'supported', reason: 'Exactly one durable record was observed under a complete read.', countedRows: distinctRecords, usedEvidence, limitations };
     }
     // Complete read, zero records: separate applicability from behaviour.
