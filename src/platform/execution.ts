@@ -371,7 +371,8 @@ function validateCompletionEvidence(manifest: ExecutionManifest, jobId: string, 
             attempt.operation === config.operation && attempt.correlationKey === config.correlationKey &&
             digestValid(meta.requestDigest) && digestValid(meta.responseDigest);
         });
-        if(!valid||!payload.attemptsMeta.every(meta=>meta.requestDigest===payload.attemptsMeta[0].requestDigest))continue;
+        const metaList=payload.attemptsMeta;
+        if(!valid||!metaList.every(meta=>meta.requestDigest===metaList[0].requestDigest))continue;
         if(config.scenario!==undefined){
           if(payload.scenario!==scenario||!payload.attemptsMeta.every(meta=>typeof meta.dispatchedNs==='string'&&/^\d{1,30}$/.test(meta.dispatchedNs)&&typeof meta.observedNs==='string'&&/^\d{1,30}$/.test(meta.observedNs)&&BigInt(meta.observedNs)>BigInt(meta.dispatchedNs)))continue;
           const meta=payload.attemptsMeta;
