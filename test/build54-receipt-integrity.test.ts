@@ -133,6 +133,7 @@ test('current receipt integrity fails closed consistently without rewriting hist
   const db=user.setup.db;
   const primary=await db.selectFrom('evidence_records').where('job_id','=',jobId).where('authority','=','primary-record').selectAll().executeTakeFirstOrThrow();
   const original=primary.payload;
+  const job=await db.selectFrom('execution_jobs').where('id','=',jobId).select(['manifest','manifest_digest']).executeTakeFirstOrThrow();
   const projectPath=`/api/workspace/projects/${project.id}`;
   const runPath=`${projectPath}/investigation-runs/${started.id}`;
   const request=async(path:string,body?:unknown)=>{
@@ -152,6 +153,7 @@ test('current receipt integrity fails closed consistently without rewriting hist
     const ref=JSON.parse(finding.evidence_refs);
     assert.equal(ref.version,2);
     assert.equal(ref.jobId,jobId);
+    assert.equal(ref.manifestDigest,job.manifest_digest);
     assert.ok(ref.evaluation.usedEvidence.includes(primary.id));
     assert.ok(ref.receipts.some((x:Record<string,unknown>)=>x.id===primary.id && x.payload_digest===primary.payload_digest && x.source_identity===snapshot.digest && x.run_id===jobId));
     const list=await request(`${projectPath}/investigation-runs`);
@@ -185,6 +187,14 @@ test('current receipt integrity fails closed consistently without rewriting hist
   await db.deleteFrom('evidence_records').where('id','=',primary.id).execute();
   await check('unresolved','historical-evidence-unverifiable','superseded',null);
   await db.insertInto('evidence_records').values(primary).execute();
+  await check('supported','current-recorded','verified','supported');
+  // A same-revision manifest change must not silently re-scope a historical
+  // record, even when the stored self-digest is recomputed.
+  const alteredManifest=JSON.stringify({...JSON.parse(job.manifest),scenario:'different-fault-schedule'});
+  assert.notEqual(alteredManifest,job.manifest);
+  await db.updateTable('execution_jobs').where('id','=',jobId).set({manifest:alteredManifest,manifest_digest:collectorHash('sha256').update(alteredManifest).digest('hex')}).execute();
+  await check('unresolved','historical-evidence-unverifiable','superseded',null);
+  await db.updateTable('execution_jobs').where('id','=',jobId).set(job).execute();
   await check('supported','current-recorded','verified','supported');
   // Finally withdraw using the supported public action rather than editing
   // storage. This should permanently mark the dependent historical finding.
