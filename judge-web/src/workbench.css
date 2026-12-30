@@ -230,3 +230,11 @@
 .impact-result>h3{scroll-margin-top:1rem}
 .impact-summary button{gap:.35rem}
 .impact-inspector[tabindex]{scroll-margin-top:1rem}
+
+/* Build 59: one synchronized evidence position, not a simulated live feed. */
+.judge-lanes,.judge-recommendation,.judge-decision{min-width:0;padding:clamp(12px,2vw,24px);border:1px solid #33534b;border-radius:12px;background:#11221e;color:#e7f5f0;margin:1rem 0}
+.judge-lanes h4,.judge-decision h4{margin:.55rem 0 1rem}.judge-recommendation p{margin:.5rem 0}.judge-recommendation a{color:#93efcd;text-underline-offset:3px}
+.judge-lanes-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:clamp(.78rem,1.5vw,.95rem)}
+.judge-lanes-table th,.judge-lanes-table td{border-bottom:1px solid #3e5b53;padding:.7rem .45rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.judge-lanes-table td small,.judge-lanes-table td code{display:block;color:#bfd0ca;margin-top:.3rem;font-size:.78em}
+.judge-lanes-table th{color:#c6e0d5}.judge-lanes-table thead th{color:#7fe1bd}

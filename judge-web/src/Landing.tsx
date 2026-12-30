@@ -209,9 +209,9 @@ export default function Landing({onRun, onExplore, busy, session, authState, onS
     <div className="atc-landing__content">
       <div className="atc-landing__eyebrow"><span className="atc-landing__mini-line"/> RELEASE BEHAVIOR VERIFICATION <span className="atc-landing__mini-line"/></div>
       <h1>Same success. <span>Different consequences.</span></h1>
-      <p className="atc-landing__subtitle">Catch release regressions hidden behind successful retries. Compare user-facing promises with independently observed durable records.</p>
+      <p className="atc-landing__subtitle">The booking timed out. You tried again. Both releases say success, but did the second one queue two confirmations?</p>
       <div className="atc-landing__actions">
-        <button type="button" className="atc-landing__primary" onClick={run} disabled={busy}>{busy ? 'Running comparison…' : 'Run live comparison'}<IconArrow/></button>
+        <button type="button" className="atc-landing__primary" onClick={run} disabled={busy}>{busy ? 'Investigating…' : 'Run live investigation'}<IconArrow/></button>
         <LandingMagnet disabled={false} padding={20} magnetStrength={7} maxOffset={3} wrapperClassName="atc-landing__magnet"><button type="button" className="atc-landing__secondary" onClick={explore}>Explore the workbench <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M8 2.5v10M4 8.5l4 4 4-4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg></button></LandingMagnet>
       </div>
       <div className="atc-landing__proof-strip" aria-label="Illustrative seeded scenario">

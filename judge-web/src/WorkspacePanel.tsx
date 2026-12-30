@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import ExecutionOnboarding from './ExecutionOnboarding';
+import AdaptiveDecision from './AdaptiveDecision';
 import CancellationReceiptPanel from './CancellationReceiptPanel';
 import { type WorkspaceOverview, type AtcSession } from './platform/authClient';
 
@@ -17,7 +18,7 @@ interface Obligation { id: string; kind: string; title: string; review_state: st
 interface InvestigationRun { id: string; obligation_id: string; status: string; verdict: string | null; conclusion: string | null; spent_steps: number; created_at: string }
 interface InvestigationStep { seq: number; kind: string; detail: string; state: string; created_at: string }
 interface EvidenceReceipt {id:string;job_id:string;collector:string;collector_version:string;scope:string;authority:string;completeness:string;source_identity:string;run_id:string;recorded_at:string;payload_digest:string;withdrawn_at:string|null;withdrawal_reason:string|null;effect_id:string|null;collectorId?:string;observedAtBefore?:string;observedAtAfter?:string;operation?:string;correlationKey?:string;scenario?:string;failureMechanism?:string;boundary?:unknown;event?:string}
-interface InvestigationDetail extends InvestigationRun { currentVerdict?:string|null;verdictStatus?:'historical-superseded'|'historical-evidence-unverifiable'|'current-recorded';integrityProblems?:string[];receipts?:EvidenceReceipt[]; steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string; superseded_at: string | null; superseded_reason: string | null }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
+interface InvestigationDetail extends InvestigationRun { adaptiveState?:unknown; currentVerdict?:string|null;verdictStatus?:'historical-superseded'|'historical-evidence-unverifiable'|'current-recorded';integrityProblems?:string[];receipts?:EvidenceReceipt[]; steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string; superseded_at: string | null; superseded_reason: string | null }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
 // The detail API retains plan as persisted JSON text. Normalize it explicitly
 // rather than treating a serialized plan or unavailable subfield as an array.
 function normalizeInvestigation(raw:unknown):InvestigationDetail{
@@ -638,7 +639,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
             </li>
           )}</ul>
         )}
-        {openRun && <div className="investigation-detail">
+        {openRun && <div className="investigation-detail"><AdaptiveDecision state={openRun.adaptiveState}/>
           <h4 className="workspace-subheading">Run {openRun.id.slice(0, 18)}… · {openRun.status}</h4>
           <div className="workspace-notice"><strong>Current verdict: {openRun.verdictStatus==='current-recorded'||openRun.verdictStatus?.startsWith('historical-')?(openRun.currentVerdict??'Not established'):'Not supplied by this API'}</strong>{openRun.verdict&&<p>Recorded verdict: {openRun.verdict}{openRun.verdictStatus?.startsWith('historical-')?' · historical, supporting evidence no longer current':''}</p>}</div>
           {canWrite&&['planning','running','awaiting_runner'].includes(openRun.status)&&<button type="button" className="secondary-button" onClick={()=>void cancelOpenInvestigation()}>Cancel investigation (not rollback)</button>}{openRun.plan && <div className="investigation-plan">
