@@ -34,6 +34,8 @@ export async function executeDownstreamExperiment(cap,approvedDigest){
  if(cap.budget.interactions<required[0]||cap.budget.launches<required[1]||cap.budget.collectorReads<required[2]||cap.budget.wallMs<1000)
    return denied('Budget cannot accommodate minimum required experiment and readback; no target launched.');
  const work=mkdtempSync(join(tmpdir(),'atc-downstream-')),dbPath=join(work,'target.sqlite'),key=randomUUID();
+ const runId='downstream:'+key;
+ let terminalEvidence=null;
  let rows=null,boundaryEstablished=false,status='unavailable',reason='Experiment did not complete',cleanupComplete=false;
  const remaining=()=>Math.max(0,cap.budget.wallMs-(performance.now()-start));
  const check=()=>{if(remaining()<=0)throw Error('Wall budget exhausted');};
@@ -63,7 +65,18 @@ export async function executeDownstreamExperiment(cap,approvedDigest){
   try{
    const ids=table=>db.prepare('SELECT id FROM '+table+' WHERE key=? ORDER BY id').all(key).map(r=>String(r.id));
    const value={kind:'independent-sqlite',label,observedAtMs:performance.now()-start,orders:ids('orders'),jobs:db.prepare('SELECT id,state FROM jobs WHERE key=? ORDER BY id').all(key),deliveries:ids('deliveries'),failedAttempts:ids('failed_attempts')};
-   observations.push(value);return value;
+   observations.push(value);
+   if(['after-worker','after-identical-webhook','after-retry'].includes(label)){
+    // Bind the actual independent SQL read to the host run and verified source
+    // at collection time, not to caller-supplied evaluator context.
+    const sourceRevisionDigest=hash(readFileSync(target));
+    if(sourceRevisionDigest!==cap.scope.revisionDigest)throw Error('Source digest changed at collection');
+    const ids=label==='after-retry'?value.orders:value.deliveries;
+    const payload={correlationKey:key,operation:cap.scope.operation,table:label==='after-retry'?'orders':'deliveries',collectorId:'fixture_readonly_sqlite',rows:ids.map(id=>({id}))};
+    const rawPayload=JSON.stringify(payload);
+    terminalEvidence={id:randomUUID(),collector:'sqlite',authority:'primary-record',completeness:'full',scope:runId,runId,sourceRevisionDigest,payload,payloadDigest:hash(rawPayload),rawPayload,withdrawn:false,effectId:cap.scope.effectId,recordedAt:new Date().toISOString()};
+   }
+   return value;
   }finally{db.close();}
  }
  async function readiness(proc,marker){
@@ -151,5 +164,5 @@ export async function executeDownstreamExperiment(cap,approvedDigest){
   // another channel. Boundary observations are retained; terminal read is withheld.
   const last=observations.at(-1);if(['after-worker','after-identical-webhook','after-retry'].includes(last.label))observations.pop();
  }
- return {status,reason,scenario:cap.scenario,scope:cap.scope,key,boundaryEstablished,rows,observations,receipts,actual:{...actual,wallMs:performance.now()-start},cleanupComplete};
+ return {status,reason,scenario:cap.scenario,scope:cap.scope,key,runId,boundaryEstablished,rows,evidence:status==='collected'&&boundaryEstablished&&cleanupComplete&&terminalEvidence?[terminalEvidence]:[],observations,receipts,actual:{...actual,wallMs:performance.now()-start},cleanupComplete};
 }

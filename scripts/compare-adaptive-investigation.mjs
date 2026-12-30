@@ -1,9 +1,7 @@
 // Local scenario-specific, independently measured strategy comparison.
 import {runAdaptiveInvestigation} from '../src/platform/adaptive-investigation.ts';
 import {reviewedFixtureCapability,executeDownstreamExperiment,approvalDigest} from './approved-downstream-experiment.mjs';
-import {createHash,randomUUID} from 'node:crypto';
 import {writeFileSync} from 'node:fs';
-const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const modes=['delayed-processing','partial-failure','worker-restart','repeated-webhook'];
 const kinds=scenario=>['durable-records','terminal','fault-observation',...(scenario==='repeated-webhook'?['retry-pair']:[]),...(scenario==='worker-restart'?['restart-checkpoint']:[])];
 const configs=new Map(),descriptors=[];
@@ -15,12 +13,11 @@ function build(id,scenario,seeded=false,withheld=false){
  // Declared limits are hard caps. Expected costs are heuristic estimates not
  // measurements; choose a stable estimate before each compared execution.
  const expectedMs={'delayed-processing':600,'partial-failure':900,'worker-restart':1000,'repeated-webhook':300}[scenario];
- const c={id,...cfg.scope,scenario,collectorIds:['fixture-readonly-sqlite'],evidenceKinds:kinds(scenario),estimated:{steps:1,costCents:0,timeoutMs:expectedMs},permission:'approved',approvalDigest:approvalDigest(cfg),physicalLimit:available};
+ const c={id,...cfg.scope,scenario,collectorIds:['fixture_readonly_sqlite'],evidenceKinds:kinds(scenario),estimated:{steps:1,costCents:0,timeoutMs:expectedMs},permission:'approved',approvalDigest:approvalDigest(cfg),physicalLimit:available};
  configs.set(id,cfg);return c;
 }
 function obs(result,c){
- const scope='experiment:'+result.key, payload={correlationKey:result.key,operation:result.scope.operation,table:result.scope.effectId,collectorId:'fixture-readonly-sqlite',rows:(result.rows??[]).map(id=>({id}))};
- const evidence=result.status==='collected'&&result.boundaryEstablished&&Array.isArray(result.rows)?[{id:randomUUID(),collector:'sqlite',authority:'primary-record',completeness:'full',scope,payloadDigest:hash(payload),withdrawn:false,effectId:c.effectId,recordedAt:new Date().toISOString(),payload}]:[];
+ const scope=result.runId, evidence=result.evidence??[];
  return {capabilityId:c.id,scenario:c.scenario,scope:result.scope,approvalDigest:c.approvalDigest,executionScope:scope,correlationKey:result.key,observedAtMs:Date.now(),boundaryEstablished:result.boundaryEstablished,collectorAvailable:result.status==='collected',cleanupComplete:result.cleanupComplete,evidence,actual:result.actual,informedKinds:c.evidenceKinds};
 }
 export async function runComparativeDemo(){

@@ -9,7 +9,7 @@ const input=(caps:AdaptiveCapability[],overrides:Partial<AdaptiveInput>={}):Adap
 const observation=(c:AdaptiveCapability,count:number|null,overrides:Partial<AdaptiveObservation>={}):AdaptiveObservation=>{
  const payload={table:'orders',collectorId:'verified_db',operation:scope.operation,correlationKey:'key-'+c.id,rows:Array.from({length:count??0},(_,i)=>({id:'r'+i}))};
  const now=Date.now();
- return {scope,capabilityId:c.id,scenario:c.scenario,approvalDigest:c.approvalDigest,executionScope:'scope-'+c.id,correlationKey:payload.correlationKey,observedAtMs:now,boundaryEstablished:true,collectorAvailable:count!==null,cleanupComplete:true,evidence:count===null?[]:[{id:'e-'+c.id,collector:'sqlite',authority:'primary-record',completeness:'full',scope:'scope-'+c.id,payloadDigest:createHash('sha256').update(JSON.stringify(payload)).digest('hex'),withdrawn:false,payload,recordedAt:new Date(now).toISOString(),effectId:scope.effectId}],actual:{targetInteractions:2,processLaunches:1,collectorReads:2,wallMs:100},informedKinds:['durable-records','terminal'],...overrides};
+ return {scope,capabilityId:c.id,scenario:c.scenario,approvalDigest:c.approvalDigest,executionScope:'scope-'+c.id,correlationKey:payload.correlationKey,observedAtMs:now,boundaryEstablished:true,collectorAvailable:count!==null,cleanupComplete:true,evidence:count===null?[]:[{id:'e-'+c.id,collector:'sqlite',authority:'primary-record',completeness:'full',scope:'scope-'+c.id,runId:'scope-'+c.id,sourceRevisionDigest:scope.revisionDigest,payloadDigest:createHash('sha256').update(JSON.stringify(payload)).digest('hex'),withdrawn:false,payload,recordedAt:new Date(now).toISOString(),effectId:scope.effectId}],actual:{targetInteractions:2,processLaunches:1,collectorReads:2,wallMs:100},informedKinds:['durable-records','terminal'],...overrides};
 };
 test('adaptive follow-up acquires missing evidence, stops before redundant capability, records costs',async()=>{
  const a=cap('a'),b=cap('b'),c=cap('c');const seen:string[]=[];
@@ -26,7 +26,7 @@ test('admissible fresh existing contradiction stops without spending again',asyn
  assert.equal(r.verdict,'contradicted');assert.equal(calls,0);assert.equal(r.actual.processLaunches,0);assert.equal(r.assessments[0].reused,true);
 });
 test('stale, changed approval, tampered and withdrawn observations cannot establish support',async()=>{
- const a=cap('a');for(const mutate of [(o:AdaptiveObservation)=>({...o,observedAtMs:Date.now()-20000}),(o:AdaptiveObservation)=>({...o,approvalDigest:'c'.repeat(64)}),(o:AdaptiveObservation)=>({...o,evidence:[{...o.evidence[0],payloadDigest:'d'.repeat(64)}]}),(o:AdaptiveObservation)=>({...o,evidence:[{...o.evidence[0],withdrawn:true}]})]){
+ const a=cap('a');for(const mutate of [(o:AdaptiveObservation)=>({...o,observedAtMs:Date.now()-20000}),(o:AdaptiveObservation)=>({...o,approvalDigest:'c'.repeat(64)}),(o:AdaptiveObservation)=>({...o,evidence:[{...o.evidence[0],payloadDigest:'d'.repeat(64)}]}),(o:AdaptiveObservation)=>({...o,evidence:[{...o.evidence[0],withdrawn:true}]}),(o:AdaptiveObservation)=>({...o,evidence:[{...o.evidence[0],runId:'foreign'}]}),(o:AdaptiveObservation)=>({...o,evidence:[{...o.evidence[0],sourceRevisionDigest:'e'.repeat(64)}]})]){
    const r=await runAdaptiveInvestigation(input([a],{initial:[mutate(observation(a,1))]}),async c=>observation(c,null));assert.equal(r.verdict,'unresolved');
  }
 });

@@ -1,13 +1,10 @@
 import {executeDownstreamExperiment,reviewedFixtureCapability,approvalDigest} from './approved-downstream-experiment.mjs';
 import {evaluateObligation} from '../src/platform/obligations.ts';
-import {createHash,randomUUID} from 'node:crypto';
 import {writeFileSync} from 'node:fs';
-const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 export function assessDownstream(result){
- const scope=result.scope,execution='synthetic:'+result.key;
- const payload={correlationKey:result.key,operation:scope.operation,table:scope.effectId,collectorId:'synthetic_sqlite',rows:(result.rows??[]).map(id=>({id}))};
- const evidence=result.status==='collected'&&result.boundaryEstablished&&result.cleanupComplete&&Array.isArray(result.rows)?[{id:randomUUID(),collector:'sqlite',authority:'primary-record',completeness:'full',scope:execution,recordedAt:new Date().toISOString(),payloadDigest:hash(payload),withdrawn:false,effectId:scope.effectId,payload}]:[];
- return evaluateObligation(JSON.stringify({effect:scope.effectId,expectation:'count_at_most_one'}),evidence,{operation:scope.operation,effectId:scope.effectId,correlationScope:execution,correlationKey:result.key,expectedRevisionDigest:scope.revisionDigest,actualRevisionDigest:scope.revisionDigest,triggerEstablished:result.boundaryEstablished});
+ const scope=result.scope,execution=result.runId;
+ const evidence=result.status==='collected'&&result.boundaryEstablished&&result.cleanupComplete?result.evidence:[];
+ return evaluateObligation(JSON.stringify({effect:scope.effectId,expectation:'count_at_most_one'}),evidence,{operation:scope.operation,effectId:scope.effectId,correlationScope:execution,correlationKey:result.key,expectedRevisionDigest:scope.revisionDigest,actualRevisionDigest:evidence[0]?.sourceRevisionDigest});
 }
 async function main(){
  const cases=[];
