@@ -221,7 +221,8 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     if (third === 'mappings' && fourth && method === 'POST') {
       return withSession(setup, request, async actor => {
         const body = await readJsonBody(request);
-        const decision = body.decision === 'rejected' ? 'rejected' : 'confirmed';
+        const decision = body.decision;
+        if (decision !== 'confirmed' && decision !== 'rejected') throw new WorkspaceError('invalid-input', 'Explicit mapping decision required: confirmed or rejected.', 400);
         return jsonResponse(200, await reviewMapping(setup.db, actor, second, fourth, decision));
       });
     }
@@ -272,7 +273,8 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     if (third === 'obligations' && fourth && method === 'POST') {
       return withSession(setup, request, async actor => {
         const body = await readJsonBody(request);
-        const decision = body.decision === 'superseded' ? 'superseded' : 'approved';
+        const decision = body.decision;
+        if (decision !== 'approved' && decision !== 'superseded') throw new WorkspaceError('invalid-input', 'Explicit obligation decision required: approved or superseded.', 400);
         return jsonResponse(200, await reviewObligation(setup.db, actor, second, fourth, decision));
       });
     }

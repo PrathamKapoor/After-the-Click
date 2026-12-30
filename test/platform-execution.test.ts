@@ -102,6 +102,13 @@ test('mapping lifecycle: create, confirm, reject and cross-user denial', async (
   }));
   assert.equal(created.status, 201);
   const mapping = await created.json() as { id: string };
+  for(const body of [{},{decision:'typo'},{decision:false}]){
+    const missing=await handleWorkspaceRequest(alice.setup,authed(alice,`/api/workspace/projects/${projectId}/mappings/${mapping.id}`,{method:'POST',body}));
+    assert.equal(missing.status,400);
+    const obligation=await handleWorkspaceRequest(alice.setup,authed(alice,`/api/workspace/projects/${projectId}/obligations/any-id`,{method:'POST',body}));
+    assert.equal(obligation.status,400);
+  }
+  assert.equal((await alice.setup.db.selectFrom('execution_mappings').select('state').where('id','=',mapping.id).executeTakeFirstOrThrow()).state,'draft');
   const confirmed = await handleWorkspaceRequest(alice.setup, authed(alice, `/api/workspace/projects/${projectId}/mappings/${mapping.id}`, { method: 'POST', body: { decision: 'confirmed' } }));
   assert.equal(confirmed.status, 200);
   assert.equal(((await confirmed.json()) as { state: string }).state, 'confirmed');
@@ -130,6 +137,13 @@ test('importing a new snapshot stales confirmed mappings', async () => {
   }));
   const mappings = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${projectId}/mappings`))).json() as { mappings: { id: string; state: string }[] };
   assert.equal(mappings.mappings[0].state, 'stale', 'confirmed mapping must become stale after source change');
+  for(const decision of ['confirmed','rejected']){
+    const stale=await handleWorkspaceRequest(user.setup,authed(user,`/api/workspace/projects/${projectId}/mappings/${mapping.id}`,{method:'POST',body:{decision}}));
+    assert.equal(stale.status,409);
+  }
+  // A fresh draft for the wrong snapshot cannot bypass invalidation either.
+  const oldDraft=await (await handleWorkspaceRequest(user.setup,authed(user,`/api/workspace/projects/${projectId}/mappings`,{method:'POST',body:{snapshotId:first.snapshotId,interactionId:'old',userInteraction:'Click',provenance:'static'}}))).json() as {id:string};
+  assert.equal((await handleWorkspaceRequest(user.setup,authed(user,`/api/workspace/projects/${projectId}/mappings/${oldDraft.id}`,{method:'POST',body:{decision:'confirmed'}}))).status,409);
 });
 
 test('runner registration, scoped polling, job lifecycle and evidence storage', async () => {
