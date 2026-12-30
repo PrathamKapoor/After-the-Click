@@ -57,11 +57,23 @@ const root = fileURLToPath(new URL('../',import.meta.url));
 const dist = resolve(root,'judge-web/dist');
 
 
+const LOCAL_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'";
+function headersToNode(headers) {
+  const out = {};
+  for (const [key, value] of headers) {
+    if (key.toLowerCase() !== 'set-cookie') out[key] = value;
+  }
+  const cookies = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];
+  if (cookies.length) out['set-cookie'] = cookies;
+  return out;
+}
+
 // A local checkout gets a revision only when the actual source tree is clean.
 delete process.env.ATC_SOURCE_REVISION;
 try {
-  if (!execFileSync('git',['status','--porcelain','--untracked-files=normal'],{cwd:root,encoding:'utf8'}).trim())
-    process.env.ATC_SOURCE_REVISION=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
+  const execOptions = {cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']};
+  if (!execFileSync('git',['status','--porcelain','--untracked-files=normal'],execOptions).trim())
+    process.env.ATC_SOURCE_REVISION=execFileSync('git',['rev-parse','HEAD'],execOptions).trim();
 } catch {/* Source identity can remain unavailable; never guess. */}
 const mime={
   '.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8',
@@ -93,11 +105,7 @@ const server=createServer(async (req,res)=>{
       const response=url.pathname.startsWith('/api/auth')
         ? await handleAuthRequest(localDemo,request)
         : await handleWorkspaceRequest(localDemo,request);
-      const responseHeaders={};
-      for (const [key,value] of response.headers) { if (key.toLowerCase()!=='set-cookie') responseHeaders[key]=value; }
-      const cookies=response.headers.getSetCookie();
-      if (cookies.length) responseHeaders['set-cookie']=cookies;
-      res.writeHead(response.status,responseHeaders);
+      res.writeHead(response.status,headersToNode(response.headers));
       res.end(Buffer.from(await response.arrayBuffer()));
       return;
     }
@@ -111,7 +119,7 @@ const server=createServer(async (req,res)=>{
       const init={method,headers:req.headers,signal:controller.signal,
         ...(method==='GET'||method==='HEAD'?{}:{body:Readable.toWeb(req),duplex:'half'})};
       const answer=await route.fetch(new Request(url,init));
-      res.writeHead(answer.status,Object.fromEntries(answer.headers));
+      res.writeHead(answer.status,headersToNode(answer.headers));
       if (answer.body) await pipeline(Readable.fromWeb(answer.body),res);
       else res.end();
       return;
@@ -128,10 +136,14 @@ const server=createServer(async (req,res)=>{
       res.end(decoded==='/'?'Build the public judge UI first: npm --prefix judge-web ci && npm run build:judge':'Not found');
       return;
     }
+    const contentType = mime[extname(file).toLowerCase()]??'application/octet-stream';
     res.writeHead(200,{
-      'content-type':mime[extname(file).toLowerCase()]??'application/octet-stream',
+      'content-type':contentType,
       'x-content-type-options':'nosniff',
       'x-frame-options':'DENY',
+      'referrer-policy':'strict-origin-when-cross-origin',
+      'permissions-policy':'camera=(), microphone=(), geolocation=()',
+      ...(contentType.startsWith('text/html') ? {'content-security-policy':LOCAL_CSP} : {}),
       'cache-control':'no-store'
     });
     if (req.method==='HEAD') res.end();
