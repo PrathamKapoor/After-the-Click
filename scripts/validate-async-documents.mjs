@@ -29,13 +29,14 @@ const maintenance=[
  {id:'maintenance-route',mode:'safe',readback:'full',changes:{endpoint:'/documents/process'}}
 ];
 const plan=selection==='maintenance'?maintenance:cases;
-async function run(c, strategy='reviewed') {
+export async function runAsyncDocumentCase(c, strategy='reviewed', options={}) {
+ const referenceFiles=options.referenceFiles??baseSources;
  const begin=performance.now(),dir=mkdtempSync(join(tmpdir(),'atc54-async-')),targetDir=join(dir,'target'),dataDir=join(dir,'data');
  let target,child,control,setup;
  try{
   mkdirSync(targetDir);mkdirSync(dataDir);symlinkSync(join(root,'node_modules'),join(targetDir,'node_modules'),'dir');
   const changed={...shape,...c.changes},patchStarted=performance.now();
-  const files=baseSources.map(f=>({path:f.path,content:Object.entries(c.changes??{}).reduce((text,[k,v])=>text.replaceAll(shape[k],v),f.content)}));
+  const files=options.files??baseSources.map(f=>({path:f.path,content:Object.entries(c.changes??{}).reduce((text,[k,v])=>text.replaceAll(shape[k],v),f.content)}));
   for(const f of files)writeFileSync(join(targetDir,f.path),f.content);
   const targetPatchMs=performance.now()-patchStarted;
   const entry=join(targetDir,'server.mjs');const flag=c.mode==='safe'?[]:['--'+c.mode];
@@ -49,8 +50,10 @@ async function run(c, strategy='reviewed') {
   const contexts=await request.newContext({baseURL:baseUrl});
   const post=async b=>{const res=await contexts.post(baselineCfg.endpoint,{data:b});return {status:res.status(),body:await res.json()}};
   const readRows=(k,o,table=baselineCfg.table)=>{const db=new DatabaseSync(dbPath,{readOnly:true});try{return db.prepare('SELECT * FROM "'+table+'" WHERE request_id=? AND owner=? ORDER BY id').all(k,o)}finally{db.close()}};
+  const performConventional=!options.paired||strategy==='conventional';
   const baselineStart=performance.now();
-  let visible;
+  let visible, baseline;
+  if(performConventional){
   try{
    if(c.unrelated){await post({...body,owner:'foreign-owner'});await post({...body,request_id:'unrelated-request'});}
    visible=[await post(body),await post(body)];
@@ -59,8 +62,9 @@ async function run(c, strategy='reviewed') {
   const until=performance.now()+3000;let rows;
   do{rows=readRows(key,owner);if(rows.length&&rows.every(x=>x.status==='complete'))break;await sleep(25)}while(performance.now()<until);
   assert.ok(rows.length&&rows.every(x=>x.status==='complete'),'Independent worker did not durably complete');
-  const baseline={durationMs:performance.now()-baselineStart,configurationMs:conventionalConfigurationMs,http:visible,jobRows:rows,unrelatedCount:c.unrelated?readRows(key,'foreign-owner').length+readRows('unrelated-request',owner).length:0,sqlCount:rows.length,httpIdentityEqual:visible[0].body.submission_id===visible[1].body.submission_id,verdict:c.readback==='full'?(rows.length===1?'supported':'contradicted'):'unresolved'};
-  if(strategy==='conventional')return {id:c.id,strategy,targetPatchMs,targetChangedFiles:files.filter((f,i)=>f.content!==baseSources[i].content).map(f=>f.path),configuredFields:Object.keys(baselineCfg),changedConfigFields:Object.keys(c.changes??{}),baseline,wallMs:performance.now()-begin};
+  baseline={durationMs:performance.now()-baselineStart,configurationMs:conventionalConfigurationMs,http:visible,jobRows:rows,unrelatedCount:c.unrelated?readRows(key,'foreign-owner').length+readRows('unrelated-request',owner).length:0,sqlCount:rows.length,httpIdentityEqual:visible[0].body.submission_id===visible[1].body.submission_id,verdict:c.readback==='full'?(rows.length===1?'supported':'contradicted'):'unresolved'};
+  }else{await contexts.dispose();}
+  if(strategy==='conventional')return {id:c.id,strategy,targetPatchMs,targetChangedFiles:files.filter(f=>f.content!==referenceFiles.find(o=>o.path===f.path)?.content).map(f=>f.path),configuredFields:Object.keys(baselineCfg),changedConfigFields:Object.keys(c.changes??{}),baseline,wallMs:performance.now()-begin};
   const onboardStart=performance.now();
   setup=createAuthSetup({environment:{databaseUrl:'sqlite-memory://async-validation',googleClientId:'local-demo-client',googleClientSecret:'local-demo-secret',authSecret:'synthetic-local-demo-secret',allowTestPasswordAuth:true,rateLimitEnabled:false,publicOrigin:origin},databaseConfig:{sqliteFile:':memory:'}});
   await initializeAuthStorage(setup);
@@ -70,7 +74,7 @@ async function run(c, strategy='reviewed') {
   const ws=(await api('/api/workspace/overview')).workspaces[0].id;
   const project=await api('/api/workspace/workspaces/'+ws+'/projects','POST',{name:'Independent async '+c.id+' '+strategy}),p='/api/workspace/projects/'+project.id;
   let referenceSnapshot,referenceDiscovery,referenceGuidance,comparison,impactSelection;
-  if(selection==='maintenance'&&Object.keys(c.changes??{}).length){referenceSnapshot=await api(p+'/source','POST',{files:baseSources});referenceDiscovery=await api(p+'/source');referenceGuidance=await api(p+'/guidance');await api(p+'/obligations','POST',{snapshotId:referenceSnapshot.snapshotId});}
+  if((selection==='maintenance'&&Object.keys(c.changes??{}).length)||options.compareReference){referenceSnapshot=await api(p+'/source','POST',{files:referenceFiles});referenceDiscovery=await api(p+'/source');referenceGuidance=await api(p+'/guidance');await api(p+'/obligations','POST',{snapshotId:referenceSnapshot.snapshotId});}
   const importStart=performance.now(),snapshot=await api(p+'/source','POST',{files}),proposalMs=performance.now()-importStart;
   const proposed=snapshot.proposal?.fields??{};
   const discovered=await api(p+'/source');await api(p+'/obligations','POST',{snapshotId:snapshot.snapshotId});
@@ -98,7 +102,7 @@ async function run(c, strategy='reviewed') {
    const {analyzeReleaseImpact}=await import(pathToFileURL(impactPath).href);
    const reviewed={id:'reviewed-queue-once',wording:shape.wording,operation:'POST '+shape.endpoint,sourcePaths:['server.mjs','worker.mjs'],reviewedRevision:referenceSnapshot.digest};
    const candidateReview={...reviewed,wording:changed.wording,operation:'POST '+changed.endpoint,reviewedRevision:snapshot.digest};
-   const report=analyzeReleaseImpact({base:{revision:referenceSnapshot.digest,files:baseSources,complete:true},candidate:{revision:snapshot.digest,files,complete:true},obligations:[reviewed],candidateObligations:[candidateReview],mode:'impact'});
+   const report=analyzeReleaseImpact({base:{revision:referenceSnapshot.digest,files:referenceFiles,complete:true},candidate:{revision:snapshot.digest,files,complete:true},obligations:[reviewed],candidateObligations:[candidateReview],mode:'impact'});
    releaseImpact={elapsedMs:performance.now()-impactStart,analyzerSha256:sha(readFileSync(impactPath)),expectedSelected:['reviewed-queue-once'],report};
    // Fail closed rather than silently skipping required verification.
    assert.ok(report.selection.selectedIds.includes('reviewed-queue-once'),'Impact omitted reviewed changed queue requirement');
@@ -133,17 +137,19 @@ async function run(c, strategy='reviewed') {
    const oldWording=guidanceTexts(referenceGuidance,referenceSnapshot.digest),newWording=guidanceTexts(afterGuidance,snapshot.digest);
    impactSelection={elapsedMs:performance.now()-impactStart,changedProposalFields,added,removed,oldWording,newWording,expectedChangedFields:Object.keys(c.changes??{}),method:'actual returned proposal/source-candidate/guidance deltas; no automated semantic impact claim'};
   }
-  return {id:c.id,strategy,targetPatchMs,targetChangedFiles:files.filter((f,i)=>f.content!==baseSources[i].content).map(f=>f.path),baseline,proposalMs,onboardingMs,bindingConfigurationMs,assistedAccepted,manualFields,manualRuntimeFields:['absolute target entry','loopback URL','absolute disposable database','request body and owner scope','approved operation','exact revision and consent'],approvalActions:2,proposal:proposed,changedConfigFields:Object.keys(c.changes??{}),snapshotDigest:snapshot.digest,executionMs,status:detail.status,verdict:detail.verdict,conclusion:detail.conclusion,runnerError,physicalRows:actualRows,receipts,report:report.machine,comparison,impactSelection,releaseImpact,wallMs:performance.now()-begin};
+  return {id:c.id,strategy,targetPatchMs,targetChangedFiles:files.filter(f=>f.content!==referenceFiles.find(o=>o.path===f.path)?.content).map(f=>f.path),baseline,proposalMs,onboardingMs,bindingConfigurationMs,assistedAccepted,manualFields,manualRuntimeFields:['absolute target entry','loopback URL','absolute disposable database','request body and owner scope','approved operation','exact revision and consent'],approvalActions:2,proposal:proposed,changedConfigFields:Object.keys(c.changes??{}),snapshotDigest:snapshot.digest,executionMs,status:detail.status,verdict:detail.verdict,conclusion:detail.conclusion,runnerError,physicalRows:actualRows,receipts,report:report.machine,comparison,impactSelection,releaseImpact,wallMs:performance.now()-begin};
  } finally {
   if(child&&child.exitCode===null){const ex=once(child,'exit');child.kill('SIGTERM');await ex;}
   if(target&&target.exitCode===null){const ex=once(target,'exit');target.kill('SIGTERM');await ex;}
   control?.closeAllConnections();control?.close();await setup?.db?.destroy();rmSync(dir,{recursive:true,force:true});
  }
 }
+if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
 const results=[];
 for(const c of plan)for(const strategy of selection==='maintenance'?['conventional','reviewed','assisted']:['reviewed']){
- try{results.push(await run(c,strategy));}catch(e){results.push({id:c.id,strategy,status:'harness-error',error:String(e)});}
+ try{results.push(await runAsyncDocumentCase(c,strategy));}catch(e){results.push({id:c.id,strategy,status:'harness-error',error:String(e)});}
  console.log(c.id,strategy,results.at(-1).verdict??results.at(-1).baseline?.verdict??results.at(-1).error);
  if(output)writeFileSync(output,JSON.stringify({schema:1,scope:selection,sourceSha256:sha(baseSources[0].content),node:process.version,results},null,2)+'\n');
 }
 if(results.some(r=>r.status==='harness-error'))process.exitCode=1;
+}
