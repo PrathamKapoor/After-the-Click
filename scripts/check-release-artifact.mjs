@@ -1,5 +1,5 @@
 // Read-only, exact-SHA local analogue of the prepared workflow artifact check.
-import {readFileSync,existsSync,lstatSync,realpathSync} from 'node:fs';
+import {readFileSync,lstatSync,statSync,realpathSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join,relative,isAbsolute,sep,resolve} from 'node:path';
 import {buildSavedReport} from './atc-report.mjs';
@@ -11,14 +11,16 @@ const sha=b=>createHash('sha256').update(b).digest('hex'),hex=/^[a-f0-9]{64}$/;
 const check=(v,m)=>{if(!v)throw Error(m);};
 try{
  check([base,head].every(v=>/^[a-f0-9]{40}$/.test(v))&&(extra.length===0||extra.length===2&&extra[0]==='--policy'),'Specify evidence directory, exact baseline/candidate SHA and optional --policy TRUSTED_JSON');
- const has=n=>existsSync(join(dir,n));const read=n=>{const f=join(dir,n),s=lstatSync(f);check(s.isFile()&&s.size<=8*1024*1024,'Invalid '+n);return readFileSync(f);};
+ const has=n=>{try{lstatSync(join(dir,n));return true;}catch(e){if(e&&e.code==='ENOENT')return false;throw e;}};const read=n=>{const f=join(dir,n),s=lstatSync(f);check(s.isFile()&&s.size<=8*1024*1024,'Invalid '+n);return readFileSync(f);};
  const json=n=>JSON.parse(read(n));
  // An explicit policy comes from the trusted baseline installation, never from
  // the artifact. Without it only fail-closed results are eligible for this check.
  let policy=null,policyDigest=null,collectorDigest=null;
  if(extra.length){
-   const contained=p=>{const f=realpathSync(resolve(root,p)),rel=relative(root,f);check(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep),'Trusted policy/collector escapes installation');return f;};
-   const bytes=readFileSync(contained(extra[1]));check(bytes.length<=65536,'Policy too large');policy=JSON.parse(bytes);policyDigest=sha(bytes);
+   const canonicalRoot=realpathSync(root);
+   const contained=p=>{check(typeof p==='string'&&p.length>0,'Invalid trusted policy or collector path');const f=realpathSync(resolve(canonicalRoot,p)),rel=relative(canonicalRoot,f);check(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep)&&statSync(f).isFile(),'Trusted policy/collector escapes installation or is not a file');return f;};
+   const policyFile=contained(extra[1]);check(statSync(policyFile).size<=65536,'Policy too large');
+   const bytes=readFileSync(policyFile);policy=JSON.parse(bytes);policyDigest=sha(bytes);
    check(policy.schemaVersion===1&&['fail','warn'].includes(policy.gate?.contradicted)&&['fail','warn'].includes(policy.gate?.unresolved),'Invalid reviewed gate policy');
    collectorDigest=sha(readFileSync(contained(policy.collectorPath)));
  }

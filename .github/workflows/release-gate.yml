@@ -34,7 +34,7 @@ permissions:
 
 jobs:
   not-authorized:
-    if: ${{ !inputs.authorized_disposable_target }}
+    if: ${{ github.event_name != 'workflow_call' || !inputs.authorized_disposable_target }}
     runs-on: ubuntu-latest
     steps:
       - name: Do not run unreviewed candidate code
@@ -42,7 +42,7 @@ jobs:
           echo "Not verified. The owner must authorize both exact revisions of a disposable synthetic target." >> "$GITHUB_STEP_SUMMARY"
           exit 1
   release-evidence:
-    if: ${{ inputs.authorized_disposable_target == true }}
+    if: ${{ github.event_name == 'workflow_call' && inputs.authorized_disposable_target == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -63,6 +63,7 @@ jobs:
           node-version: '24.21.0'
           package-manager-cache: false
       - name: Select trusted baseline gate and policy
+        id: select-gate
         shell: bash
         run: |
           set -euo pipefail
@@ -99,7 +100,7 @@ jobs:
           exit "$rc"
       - name: Retain comparison qualification at exact revisions
         id: local-check
-        if: always()
+        if: always() && steps.select-gate.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail

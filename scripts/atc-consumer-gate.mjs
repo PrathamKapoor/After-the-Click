@@ -2,7 +2,7 @@
 // It may block the run, but it cannot widen the separately trusted policy.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs';
+import { readFileSync, mkdirSync, writeFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const installation=fileURLToPath(new URL('../',import.meta.url));
@@ -15,8 +15,8 @@ try{
  for(const k of ['--repo','--base','--head','--policy','--out'])if(!opts[k])throw Error('Missing '+k);
  const repo=realpathSync(opts['--repo']),root=realpathSync(opts['--trusted-policy-root']??installation),out=resolve(opts['--out']);
  const file=realpathSync(resolve(root,opts['--policy'])),rel=relative(root,file);
- if(isAbsolute(rel)||rel==='..'||rel.startsWith('..'+sep))throw Error('Policy must be inside explicitly trusted root');
- const bytes=readFileSync(file);if(bytes.length>65536)throw Error('Policy too large');const policy=JSON.parse(bytes),rule=policy.consumerContract;
+ if(isAbsolute(rel)||rel==='..'||rel.startsWith('..'+sep)||!statSync(file).isFile())throw Error('Policy must be a regular file inside explicitly trusted root');
+ if(statSync(file).size>65536)throw Error('Policy too large');const bytes=readFileSync(file);const policy=JSON.parse(bytes),rule=policy.consumerContract;
  if(policy.schemaVersion!==1||rule?.version!==1||!boundedName(rule.path)||!Array.isArray(policy.reviewed?.obligations)||!policy.reviewed.obligations.length||!Array.isArray(rule.prerequisites)||rule.prerequisites.length<1||rule.prerequisites.some(k=>!['node24','sqlite'].includes(k)))throw Error('Expected a reviewed, supported consumerContract version 1 in trusted policy');
  const git=(...a)=>execFileSync('git',['-C',repo,...a],{encoding:'utf8',timeout:20000,maxBuffer:131072,stdio:['ignore','pipe','pipe']});
  const declarations={},reasons=[];let kind='compatible';
@@ -32,10 +32,10 @@ try{
     }
     const samePrereqs=canonical([...d.prerequisites].sort())===canonical([...rule.prerequisites].sort());
     if(!samePrereqs){if(kind!=='incompatible')kind='unsupported';reasons.push(side+': execution prerequisites differ from trusted supported runtime');}
-  }catch{kind='incompatible';reasons.push(side+': declaration cannot be read or parsed at exact revision');}
+  }catch{if(!declarations[side])declarations[side]={revision,sha256:null,path:rule.path};kind='incompatible';reasons.push(side+': declaration cannot be read or parsed at exact revision');}
  }
  if(rule.prerequisites.includes('node24')&&!process.versions.node.startsWith('24.')){if(kind!=='incompatible')kind='unsupported';reasons.push('Local Node 24 prerequisite unavailable');}
- if(rule.prerequisites.includes('sqlite'))try{const {DatabaseSync}=await import('node:sqlite');const d=new DatabaseSync(':memory:');d.prepare('select 1').get();d.close();}catch{if(kind!=='incompatible')kind='unsupported';reasons.push('Local SQLite prerequisite unavailable');}
+ if(rule.prerequisites.includes('sqlite'))try{const {DatabaseSync}=await import('node:sqlite');const d=new DatabaseSync(':memory:');try{d.prepare('select 1').get();}finally{d.close();}}catch{if(kind!=='incompatible')kind='unsupported';reasons.push('Local SQLite prerequisite unavailable');}
  const preflight={version:1,authority:'trusted policy compared to immutable consumer data; no target code loaded by preflight',policyDigest:digest(bytes),declarations,decision:kind,reasons};
  if(kind!=='compatible'){
   mkdirSync(out);writeFileSync(resolve(out,'preflight-result.json'),JSON.stringify({...preflight,targetLaunches:0,verdict:null,exit:11},null,2)+'\n');
