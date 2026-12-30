@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+import {readFileSync,writeFileSync,lstatSync} from 'node:fs';
+import {compareGitRevisions} from '../src/platform/release-impact.ts';
+try { const [repo,base,candidate,reviewPath,out,...rest]=process.argv.slice(2);if(!repo||!base||!candidate||!reviewPath||rest.length)throw Error('Usage: node scripts/atc-impact.mjs REPO BASE CANDIDATE REVIEW.json [REPORT.json]');const st=lstatSync(reviewPath);if(!st.isFile()||st.isSymbolicLink()||st.size>1024*1024)throw Error('Review file must be a bounded regular JSON file');const parsed=JSON.parse(readFileSync(reviewPath,'utf8'));const {obligations,candidateObligations,mode,selectedIds}=Array.isArray(parsed)?{obligations:parsed}:parsed;const report=compareGitRevisions(repo,base,candidate,obligations,{candidateObligations,mode,selectedIds});const json=JSON.stringify(report,null,2)+'\n';if(out)writeFileSync(out,json);else process.stdout.write(json); }catch(error){console.error(error.message);process.exitCode=1;}
