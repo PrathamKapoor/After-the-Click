@@ -73,6 +73,7 @@ export default function CookedJourney(){
         <p className="micro">To run fresh, use <code>scripts/cooked-judge-journey.mjs</code> with the pinned, approved local Cooked checkout. The hosted browser cannot start arbitrary application code.</p>
         <a href={download} download="cooked-journey-v1.json">Download the recorded casebook JSON</a><p className="micro">Matched the asset digest pinned by this frontend. A matching digest does not authenticate an external authority or report current live state.</p>
       </>}
+      <details className="journey-local"><summary>Run fresh on your own machine</summary><p>This local setup is separate from the recorded casebook. With the verified prepared Cooked snapshot and its pinned Node 24.21.0 runtime, run:</p><pre><code>{'node scripts/serve-local-cooked.mjs "PATH_TO_VERIFIED_PREPARED_COOKED" "NEW_PRIVATE_STATE_DIRECTORY"'}</code></pre><p>Open the loopback URL printed in that terminal. Start the four fresh cases there; the server supplies new scoped run IDs. Nothing here sends code, starts a payment, or launches that runner for you.</p></details>
     </div>
   </section>
 }
