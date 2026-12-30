@@ -95,11 +95,7 @@ jobs:
           fi
           node "$GATE_ROOT/scripts/$gate_script" --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --policy "$POLICY_PATH" --out "$output"
           rc=$?
-          if [[ -f "$output/summary.md" ]]; then
-            cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "After the Click: infrastructure or invalid input (exit $rc). No supported verdict." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          echo "Gate command exit=$rc; artifact checks follow. No verdict until checked." >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
       - name: Retain comparison qualification at exact revisions
         id: local-check
@@ -107,7 +103,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node "$GATE_ROOT/scripts/check-release-artifact.mjs" "$RUNNER_TEMP/atc-evidence" "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/atc-artifact-check.json"
+          node "$GATE_ROOT/scripts/check-release-artifact.mjs" "$RUNNER_TEMP/atc-evidence" "$BASE_SHA" "$HEAD_SHA" --policy "$POLICY_PATH" > "$RUNNER_TEMP/atc-artifact-check.json"
           cat "$RUNNER_TEMP/atc-artifact-check.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Retain comparison evidence on pass or failure
         id: evidence

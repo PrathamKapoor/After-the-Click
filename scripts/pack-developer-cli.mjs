@@ -12,7 +12,7 @@ try{
  if(existsSync(join(root,'scripts/atc-adaptive.mjs')))entries.push('scripts/atc-adaptive.mjs');
  const r=spawnSync(process.execPath,[join(root,'node_modules/typescript/bin/tsc'),'--allowJs','--outDir',out,'--rootDir','.','--target','ES2024','--module','NodeNext','--rewriteRelativeImportExtensions','--strict','--skipLibCheck',...entries],{cwd:root,encoding:'utf8',timeout:90000});
  if(r.status!==0)throw Error('Install the locked root dependencies first. '+(r.error?.message??r.stdout+r.stderr).slice(-1500));
- for(const name of ['atc.mjs','atc-quickstart.mjs','atc-report.mjs','atc-release-gate.mjs','atc-consumer-gate.mjs','atc-device-info.mjs'].filter(n=>existsSync(join(root,'scripts',n))))cpSync(join(root,'scripts',name),join(out,'scripts',name));
+ for(const name of ['atc.mjs','atc-quickstart.mjs','atc-report.mjs','atc-gate-views.mjs','atc-release-gate.mjs','atc-consumer-gate.mjs','atc-device-info.mjs'].filter(n=>existsSync(join(root,'scripts',n))))cpSync(join(root,'scripts',name),join(out,'scripts',name));
  cpSync(join(root,'examples/ci'),join(out,'examples/ci'),{recursive:true});
  const dependencies={typescript:JSON.parse(readFileSync(join(root,'node_modules/typescript/package.json'))).version};
  const pkg={name:'after-the-click-developer-local',version:'1.0.0',description:'Private local After the Click CLI. Not published.',private:true,type:'module',bin:{atc:'scripts/atc.mjs'},engines:{node:'24.x'},dependencies};

@@ -1,4 +1,5 @@
 // Run from a TRUSTED checkout. Never load candidate policy or collector code.
+import {receiptViews} from './atc-gate-views.mjs';
 import {createHash} from 'node:crypto';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync,realpathSync,existsSync} from 'node:fs';
@@ -58,13 +59,8 @@ while(args.length){const k=args.shift();if(k==='--withhold-candidate'){options.w
   const receipt=JSON.parse(readFileSync(receiptPath,'utf8')), evaluation=receipt.payload.evaluation.result;
   const decision=result.status===10?p.gate.contradicted:result.status===11?p.gate.unresolved:'pass';
   writeFileSync(join(out,'gate-result.json'),JSON.stringify({...provenance,evaluatorExit:result.status,gateDecision:decision,gateExit:decision==='fail'?result.status:0,receiptDigest:receipt.digest},null,2)+'\n',{flag:'wx'});
-  const findings=p.reviewed.obligations.map((o,i)=>({obligationId:o.id,text:o.text,expected:o.predicate,baselineStatus:evaluation.baseline.clauses[i]?.status??'Unresolved',candidateStatus:evaluation.candidate.clauses[i]?.status??'Unresolved',sourceMapping:mappings.filter(m=>m.obligationId===o.id)}));
-  writeFileSync(join(out,'findings.json'),JSON.stringify({schemaVersion:1,baseline:input.comparison.baseline.revision,candidate:input.comparison.candidate.revision,receiptDigest:receipt.digest,impact,findings},null,2)+'\n',{flag:'wx'});
-  const summary=['## After the Click — '+text(evaluation.finding),'','Gate: **'+decision.toUpperCase()+'** (evaluator exit '+result.status+')','','Baseline: `'+input.comparison.baseline.revision+'`','Candidate: `'+input.comparison.candidate.revision+'`','','| Reviewed obligation | Baseline | Candidate |','|---|---|---|'];
-  for(const [i,ob] of p.reviewed.obligations.entries())summary.push('| '+text(ob.text)+' | '+text(evaluation.baseline.clauses[i]?.status??'Unresolved')+' | '+text(evaluation.candidate.clauses[i]?.status??'Unresolved')+' |');
-  summary.push('','### Independent durable readback','| Release | Effect | Record count |','|---|---|---|');
-  for(const side of ['baseline','candidate']) {const s=input.comparison[side],rs=input.readbacks.filter(r=>r.revision===s.revision&&s.cases.some(c=>c.cutoffNs===r.cutoffNs));if(!rs.length)summary.push('| '+side+' | Unavailable | Unknown |');for(const r of rs)for(const read of r.reads)summary.push('| '+side+' | '+text(read.effect)+' | '+read.count+' |');}
-  summary.push('','Reviewed target: `'+text(impact.reviewedTarget)+'` — '+(impact.targetChanged?'changed':'unchanged')+'. '+impact.otherChangedPaths.length+' other changed path(s) outside the verified scope.','','Artifacts: `input.json`, `receipt.json`, `findings.json` and `gate-result.json` (download the after-the-click-evidence artifact).','Receipt SHA-256: `'+receipt.digest+'`','','Reproduce offline from the gate installation: `node scripts/atc-cli.'+(cliPath.endsWith('.js')?'js':'ts')+' compare input.json --trusted-readback`','', 'A receipt records a scoped evaluation; its digest alone does not authenticate evidence. No response-equivalence or delivery claim.');
-  writeFileSync(join(out,'summary.md'),summary.join('\n')+'\n',{flag:'wx'});
-  console.log(summary.join('\n'));process.exitCode=decision==='fail'?result.status:0;
+  const views=receiptViews(receipt,{...provenance,gateDecision:decision,evaluatorExit:result.status},cliPath.endsWith('.js')?'js':'ts');
+  writeFileSync(join(out,'findings.json'),JSON.stringify(views.findings,null,2)+'\n',{flag:'wx'});
+  writeFileSync(join(out,'summary.md'),views.summary,{flag:'wx'});
+  console.log(views.summary.trimEnd());process.exitCode=decision==='fail'?result.status:0;
 }catch(error){console.error(error.message);process.exitCode=2;}finally{if(temp)rmSync(temp,{force:true,recursive:true});}

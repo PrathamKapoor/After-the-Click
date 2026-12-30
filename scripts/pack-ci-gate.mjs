@@ -9,7 +9,7 @@ const stage=execFileSync(process.execPath,['scripts/pack-portable.mjs'],{encodin
 try{
  mkdirSync(destination);
  cpSync(stage,destination,{recursive:true});
- for(const path of ['scripts/check-release-artifact.mjs','scripts/atc-report.mjs','scripts/atc-release-gate.mjs','scripts/atc-consumer-gate.mjs','scripts/verify-consumer-matrix.mjs','scripts/atc-remediation.mjs','examples/ci','.github/workflows/release-gate.yml','docs/CI-RELEASE-GATE.md','docs/CI-COMMERCE-REMEDIATION.md']){
+ for(const path of ['scripts/check-release-artifact.mjs','scripts/atc-report.mjs','scripts/atc-gate-views.mjs','scripts/atc-release-gate.mjs','scripts/atc-consumer-gate.mjs','scripts/verify-consumer-matrix.mjs','scripts/atc-remediation.mjs','examples/ci','.github/workflows/release-gate.yml','docs/CI-RELEASE-GATE.md','docs/CI-COMMERCE-REMEDIATION.md']){
    const sub=join(destination,path);
    if(path.startsWith('.github'))mkdirSync(join(destination,'.github/workflows'),{recursive:true});
    if(path.startsWith('docs'))mkdirSync(join(destination,'docs'),{recursive:true});
