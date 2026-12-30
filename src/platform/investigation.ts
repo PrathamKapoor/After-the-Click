@@ -152,13 +152,14 @@ const MAX_WALL_CLOCK_MS = 30 * 60 * 1000;
  *  PostgreSQL. Returns the re-read row when the claim was won. */
 async function claimStep(db: WorkspaceDb, investigationId: string, seq: number, previousCheckpoint: string, nextCheckpoint: Record<string, unknown>): Promise<{ checkpoint: string; spent_steps: number } | null> {
   const nextJson = JSON.stringify(nextCheckpoint);
-  await db.updateTable('investigations_ext')
+  const change=await db.updateTable('investigations_ext')
     .set({ spent_steps: seq + 1, checkpoint: nextJson, updated_at: new Date().toISOString() })
     .where('id', '=', investigationId)
     .where('spent_steps', '=', seq)
     .where('checkpoint', '=', previousCheckpoint)
     .where('status','in',['planning','running','awaiting_runner'])
-    .execute();
+    .executeTakeFirst();
+  if (change.numUpdatedRows !== 1n) return null;
   const row = await db.selectFrom('investigations_ext')
     .where('id', '=', investigationId)
     .select(['checkpoint', 'spent_steps'])
@@ -176,7 +177,16 @@ async function claimStep(db: WorkspaceDb, investigationId: string, seq: number, 
  *  Only meaningful transitions (queuing an experiment, evaluating evidence,
  *  revising, finishing) consume steps. Claims are atomic via checkpoint
  *  compare-and-swap with re-read verification. */
+// There is no external action inside this transaction. Only the committed
+// outbox job may be dispatched by the runner. A killed coordinator therefore
+// rolls back its claim, budget charge and proposed publications as one unit.
+async function atomic<T>(db: WorkspaceDb, fn:(trx: WorkspaceDb)=>Promise<T>): Promise<T> {
+  return db.isTransaction ? fn(db) : db.transaction().execute(fn);
+}
 export async function advanceInvestigation(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, investigationId: string): Promise<StepOutcome> {
+  return atomic(db,trx=>advanceInTransaction(trx,actor,projectId,investigationId));
+}
+async function advanceInTransaction(db:WorkspaceDb,actor:AuthenticatedRequest,projectId:string,investigationId:string):Promise<StepOutcome>{
   const project = await requireProjectMembership(db, actor.user.id, projectId);
   if (project.role === 'viewer') throw new WorkspaceError('forbidden', 'Viewers may not mutate investigations', 403);
   const investigation = await db.selectFrom('investigations_ext').where('id', '=', investigationId).where('project_id', '=', projectId).selectAll().executeTakeFirst();
@@ -322,7 +332,7 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
     const manifestDigest = JSON.stringify(experiment.manifest);
     const jobId = 'job-' + randomUUID();
     const manifestJson = JSON.stringify(experiment.manifest);
-    const queued = await db.transaction().execute(async trx => {
+    const queued = await atomic(db,async trx => {
       // Claim the investigation row before the job is published: cancellation
       // either wins first (no job), or sees the committed job in the checkpoint.
       const changed = await trx.updateTable('investigations_ext').set({
@@ -404,19 +414,12 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
       await finish(db, investigation.id, 'supported', evaluation.reason, project.workspaceId, actor.user.id, evaluation, jobId);
       return { status: 'complete', verdict: 'supported', message: evaluation.reason, spentSteps: seq + 1 };
     }
-    // Unresolved: one revision attempt is authorized before stopping.
-    if (seq + 1 >= MAX_STEPS || seq >= 2 || views.some(view=>view.payload.collectorProtocol==='http-readback-v1')) {
-      await finish(db, investigation.id, 'unresolved', evaluation.reason + ' (revision budget exhausted)', project.workspaceId, actor.user.id, evaluation, jobId);
-      return { status: 'complete', verdict: 'unresolved', message: evaluation.reason, spentSteps: seq + 1 };
-    }
-    const revision = await db.updateTable('investigations_ext').set({
-      status: 'running',
-      checkpoint: JSON.stringify({ phase: 'start', revision: seq + 1 }),
-      updated_at: new Date().toISOString()
-    }).where('id', '=', investigation.id).where('status','in',['planning','running','awaiting_runner']).where('spent_steps','=',seq+1).executeTakeFirst();
-    if(revision.numUpdatedRows!==1n)return {status:'cancelled',message:'Investigation ended before revision.',spentSteps:seq+1};
-    await addStep(db, investigation.id, seq + 1, 'revision', JSON.stringify({ reason: evaluation.reason, next: 'repeat experiment with a fresh correlation scope' }));
-    return { status: 'running', message: 'Evidence was insufficient (' + evaluation.reason + '); replanning a second experiment.', spentSteps: seq + 1 };
+    // An incomplete or conflicting observation is not authority to repeat
+    // the user's action. Reconciliation or a separately approved fresh run,
+    // with a new scope, must be explicit. The recorded uncertainty survives.
+    const reason=evaluation.reason+' No automatic redispatch: review an additional independent source or approve a fresh isolated investigation.';
+    await finish(db,investigation.id,'unresolved',reason,project.workspaceId,actor.user.id,evaluation,jobId);
+    return {status:'complete',verdict:'unresolved',message:reason,spentSteps:seq+1};
   }
 
   await finish(db, investigation.id, 'unresolved', 'Unknown checkpoint phase; stopping safely.', project.workspaceId, actor.user.id);
@@ -435,7 +438,7 @@ function resolveProbeTarget(): string {
 }
 
 async function finish(db: WorkspaceDb, investigationId: string, verdict: Verdict, conclusion: string, workspaceId: string, actorId: string, evaluation?: Evaluation, jobId?: string, terminalStatus: 'complete' | 'cancelled' = 'complete'): Promise<void> {
-  await db.transaction().execute(async trx => {
+  await atomic(db,async trx => {
     // A reread of matching status cannot prove the writer won. Require one
     // affected row, then append all terminal evidence in the same transaction.
     const won = await trx.updateTable('investigations_ext').set({
@@ -549,7 +552,18 @@ export async function getInvestigationDetail(db: WorkspaceDb, actor: Authenticat
       }
     }
   }
-  return {...investigation,steps,findings,receipts,currentVerdict:superseded||integrityProblems.length?'unresolved':investigation.verdict,
+  const cp=safeJson(investigation.checkpoint??'{}') as {phase?:string};
+  const phase=investigation.status==='cancelled'?'cancelled':cp?.phase??'unknown';
+  const decision=phase==='start'?'verify-approval-before-dispatch':phase==='awaiting_runner'?'wait-for-scoped-runner':
+    phase==='cancelled'?'stop-without-rollback':phase==='done'?'stop-and-revalidate-cited-evidence':'inspect-checkpoint';
+  const reasons=phase==='awaiting_runner'?['The job is already queued or leased. Poll its outcome without creating a second action.']:
+    phase==='cancelled'?['Cancelled. A committed effect may survive; reconciliation is a separate permission.']:
+    phase==='done'?[investigation.conclusion??'No further action is scheduled.']:
+    ['Only the exact reviewed application and collector binding can authorize an action.'];
+  const adaptiveState={schemaVersion:1,phase,decision,reasons,attempts:{used:investigation.spent_steps,max:MAX_STEPS},deadline:new Date(Date.parse(investigation.created_at)+MAX_WALL_CLOCK_MS).toISOString(),
+    currentVerdict:superseded||integrityProblems.length?'unresolved':investigation.verdict,
+    evidenceIds:receipts.filter(r=>!r.withdrawn_at).map(r=>r.id)};
+  return {...investigation,steps,findings,receipts,adaptiveState,currentVerdict:superseded||integrityProblems.length?'unresolved':investigation.verdict,
     verdictStatus:superseded?'historical-superseded':integrityProblems.length?'historical-evidence-unverifiable':'current-recorded',integrityProblems};
 }
 
@@ -573,7 +587,7 @@ export async function exportInvestigationReport(db: WorkspaceDb, actor: Authenti
     reportVersion: 'atc-report-1',
     investigation: {
       id: detail.id, status: detail.status, verdict: detail.verdict, conclusion: detail.conclusion,
-      currentVerdict:detail.currentVerdict,verdictStatus:detail.verdictStatus,integrityProblems:detail.integrityProblems,plan: detail.plan ? JSON.parse(detail.plan as string) : null, budgetCents: detail.budget_cents, spentSteps: detail.spent_steps
+      currentVerdict:detail.currentVerdict,verdictStatus:detail.verdictStatus,integrityProblems:detail.integrityProblems,adaptiveState:detail.adaptiveState,plan: detail.plan ? JSON.parse(detail.plan as string) : null, budgetCents: detail.budget_cents, spentSteps: detail.spent_steps
     },
     timeline: steps.map(step => ({ seq: step.seq, kind: step.kind, state: step.state, detail: safeJson(step.detail) })),
     findings,receipts:detail.receipts
