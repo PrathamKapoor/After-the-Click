@@ -89,7 +89,7 @@ test('original receipt anchor rejects withdrawn, deleted and changed-and-rehashe
     if(command==='withdraw')rows(d,'UPDATE observations SET withdrawn=1');
     else if(command==='delete')rows(d,'DELETE FROM observations');
     else{const v=JSON.parse(receipt.payload);v.recordedAt=new Date(Date.now()+1000).toISOString();const payload=JSON.stringify(v);rows(d,'UPDATE observations SET payload=?,digest=?',payload,createHash('sha256').update(payload).digest('hex'));}
-    const r=invoke('status',d);assert.equal(r.exit,11);assert.equal(r.recordedVerdict,'supported');assert.equal(r.recordedEvidenceVerifiable,false);assert.equal(r.currentVerdict,'unresolved');
+    const r=invoke('status',d);assert.equal(r.exit,11);assert.equal(r.recordedVerdict,'supported');assert.equal(r.recordedEvidenceVerifiable,false);assert.equal(r.currentVerdict,'unresolved');assert.equal(r.decision,'revalidate-evidence');assert.match(r.reasons[0],/historical.*unresolved/i);
   }
 });
 test('one immutable deadline across restart, no work when expired, fresh isolation requires a separate approval',async t=>{
@@ -109,4 +109,11 @@ test('CLI fresh isolated run requires distinct new budget approval and preserves
   assert.equal(start.collectionRounds.used,0);assert.equal(start.collectionRounds.max,2);
   const again=invoke('run',second);assert.equal(again.exit,10);assert.equal(again.attempts.used,1);
   assert.deepEqual(invoke('status',first),old);
+});
+
+test('cancel between physical submissions prevents the second attempt and never calls the partial write a verdict',{timeout:15000},async t=>{
+  const d=directories(t)('torn');initialize(d);const w=await parked(t,d,'afterSubmission');
+  assert.deepEqual(physical(d),{attempts:1,records:1,terminal:0});assert.equal(invoke('cancel',d).phase,'cancelled');
+  await w.release();assert.deepEqual(physical(d),{attempts:1,records:1,terminal:0});
+  const view=invoke('run',d);assert.equal(view.exit,11);assert.equal(view.recordedVerdict,null);assert.deepEqual(view.evidenceIds,[]);
 });

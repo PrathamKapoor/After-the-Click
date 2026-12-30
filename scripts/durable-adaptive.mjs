@@ -35,6 +35,7 @@ function state(db){
   const row=db.prepare('SELECT * FROM state WHERE id=1').get();check(row,'Missing durable plan');
   const p=JSON.parse(row.plan);
   check(sha(p)===row.approval&&p.version===1&&p.adapter==='disposable-submission/v1'&&modes.has(p.mode)&&p.revision===revision()&&p.operation===operation&&p.effect===effect&&p.maxDispatches===1&&bounded(p.maxReads,1,12)&&bounded(p.leaseMs,50,10000)&&bounded(p.maxMs,200,180000)&&row.deadline===p.created+p.maxMs,'Unavailable or changed reviewed plan/revision; new review required');
+  check(['ready','dispatched','reconcile','collecting','approval-required','complete','exhausted','cancelled'].includes(row.phase)&&bounded(row.dispatches,0,p.maxDispatches)&&bounded(row.reads,0,p.maxReads)&&Number.isSafeInteger(row.epoch)&&row.epoch>=0,'Malformed durable checkpoint or budget; refusing further work');
   return {...row,p};
 }
 export function initAdaptive(dir,mode,{approve=false,maxReads=4,maxMs=30000,leaseMs=750,parent=null}={}){
@@ -107,7 +108,8 @@ function checkedReceipts(db,r){
 }
 export function statusAdaptive(dir){return ledger(dir,db=>{
   const r=state(db);const receipts=checkedReceipts(db,r);const last=db.prepare('SELECT kind,reason FROM decisions ORDER BY seq DESC LIMIT 1').get();
-  return {schemaVersion:1,adapter:r.p.adapter,scope:'live-local-isolated-synthetic',runId:r.p.runId,parent:r.p.parent,approvalDigest:r.approval,revision:r.p.revision,phase:r.phase,decision:last.kind,reasons:[last.reason],currentVerdict:receipts?r.recorded:'unresolved',recordedVerdict:r.recorded,
+  const unverifiable=r.phase==='complete'&&!receipts;
+  return {schemaVersion:1,adapter:r.p.adapter,scope:'live-local-isolated-synthetic',runId:r.p.runId,parent:r.p.parent,approvalDigest:r.approval,revision:r.p.revision,phase:r.phase,decision:unverifiable?'revalidate-evidence':last.kind,reasons:unverifiable?['The historical outcome is retained, but a cited observation is missing, withdrawn, outside scope or changed. Current result: unresolved.']:[last.reason],currentVerdict:receipts?r.recorded:'unresolved',recordedVerdict:r.recorded,
     evidenceIds:receipts?.map(v=>v.id)??[],recordedEvidenceVerifiable:!!receipts,deadline:new Date(r.deadline).toISOString(),attempts:{used:r.dispatches,max:r.p.maxDispatches},collectionRounds:{used:r.reads,max:r.p.maxReads},lease:{epoch:r.epoch,expiresAtMs:r.until_ms},nextObservationAtMs:r.next_ms,decisions:db.prepare('SELECT seq,at,kind,reason FROM decisions ORDER BY seq').all()};
 },true);}
 function stop(db,phase,kind,reason){db.prepare('UPDATE state SET phase=?,lease=NULL,until_ms=NULL,epoch=epoch+1 WHERE id=1').run(phase);event(db,kind,reason);}
@@ -141,7 +143,7 @@ function persistSubmission(db,p,attempt){
   const projected=p.mode==='conflict'?'record-'+attempt:id;
   db.prepare('INSERT INTO mirror VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING').run(projected,p.runId,p.key,p.revision);
 }
-function dispatch(dir,c){
+async function dispatch(dir,c,hooks){
   // Planner and application have different transaction boundaries. An open
   // boundary after even one committed submission is not safe to retry.
   for(const attempt of [1,2]){
@@ -152,6 +154,7 @@ function dispatch(dir,c){
       else{persistSubmission(db,p,attempt);
         if(attempt===2)db.prepare('INSERT INTO terminal VALUES(?,?,?)').run(p.runId,p.key,p.revision);}
     }));
+    await hooks.afterSubmission?.(attempt,c);
   }
 }
 export function completeDelayed(dir,approved){
@@ -185,7 +188,7 @@ export async function advanceAdaptive(dir,hooks={}){
   const c=claim(dir);if(!c)return statusAdaptive(dir);
   await hooks.afterIntent?.(c);
   if(c.action==='dispatch'){
-    dispatch(dir,c);await hooks.afterEffect?.(c);
+    await dispatch(dir,c,hooks);await hooks.afterEffect?.(c);
     ledger(dir,db=>tx(db,()=>{if(!active(db,c))return;db.prepare("UPDATE state SET phase='reconcile',lease=NULL,until_ms=NULL WHERE id=1").run();
       event(db,'reconcile','Dispatch returned. Its acknowledgement is not a finding; use an independent read-only observation.');}));
   }else{
