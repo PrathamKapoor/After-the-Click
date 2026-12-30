@@ -316,17 +316,26 @@ test('evidence withdrawal invalidates dependent findings (Build 18F)', { concurr
   assert.ok(jobId);
   await runQueuedJob(user,project.id,jobId);
   await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}/advance`, { method: 'POST' }));
-  let runDetail = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}`))).json() as { status: string; verdict: string | null; findings: { verdict: string }[] };
+  let runDetail = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}`))).json() as { status: string; verdict: string | null; currentVerdict?: string; findings: { verdict: string }[] };
   assert.equal(runDetail.status, 'complete');
   // Withdraw the supporting evidence; the finding must be superseded.
   const evidence = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/jobs/${jobId}/evidence`))).json() as { evidence: { id: string; authority?:string }[] };
   assert.ok(evidence.evidence.length >= 1);
+  const unrelated=evidence.evidence.find(e=>e.authority==='telemetry');
+  assert.ok(unrelated);
+  await handleWorkspaceRequest(user.setup,authed(user,`/api/workspace/projects/${project.id}/jobs/${jobId}/evidence`,{method:'POST',body:{evidenceId:unrelated.id,reason:'irrelevant child telemetry withdrawn'}}));
+  const unaffected=await user.setup.db.selectFrom('findings').where('investigation_id','=',started.id).select('superseded_at').execute();
+  assert.ok(unaffected.every(f=>f.superseded_at===null),'unused telemetry withdrawal retains valid unaffected conclusion');
+  const unrelatedDetail=await (await handleWorkspaceRequest(user.setup,authed(user,`/api/workspace/projects/${project.id}/investigation-runs/${started.id}`))).json() as {currentVerdict:string};
+  assert.equal(unrelatedDetail.currentVerdict,'supported');
   const withdrawn = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/jobs/${jobId}/evidence`, {
     method: 'POST', body: { evidenceId: (evidence.evidence.find(e=>e.authority==='primary-record') ?? evidence.evidence[0]).id, reason: 'collector window exceeded the run' }
   }))).json() as { withdrawn_at: string | null };
   assert.ok(withdrawn.withdrawn_at);
   runDetail = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/investigation-runs/${started.id}`))).json() as typeof runDetail;
   assert.ok(runDetail.findings.length >= 1, 'a finding was recorded before withdrawal');
+  assert.equal(runDetail.verdict,'supported','historical recorded verdict retained');
+  assert.equal(runDetail.currentVerdict,'unresolved','dependent withdrawal invalidates current verdict');
   const findings = await user.setup.db.selectFrom('findings').where('investigation_id', '=', started.id).selectAll().execute();
   assert.ok(findings.every(finding => finding.superseded_at !== null), 'dependent findings must be marked superseded after withdrawal');
 });
