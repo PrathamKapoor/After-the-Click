@@ -2,7 +2,7 @@
 
 **Question:** If an application says “try again,” is a second click safe?
 
-> **Standalone Build 65 judge URL (LIVE & independently QA-approved):** [`https://after-the-click-openverse-65.vercel.app`](https://after-the-click-openverse-65.vercel.app) (`dpl_9fFZoiDUrsxqNjmRESc9nBUwK99B`, isolated Vercel project `prj_Fl9qXDDbnWdjaaKpLbMNQyN2eyOZ`, `0` env vars, unlinked from GitHub). Both original sites (`https://aftertheclick.vercel.app/` at `edab464` and `https://aftertheclick-next.vercel.app/` at `d176673`) remain intact and unchanged.
+> **Standalone Build 65.1 judge URL (LIVE):** [`https://after-the-click-openverse-651.vercel.app`](https://after-the-click-openverse-651.vercel.app) (isolated Vercel project `prj_HSESgn469dT0KgCrbOVJO5DAZNhx`, `0` env vars, unlinked from GitHub). All three prior deployments remain intact: `https://aftertheclick.vercel.app/` (`edab464`), `https://aftertheclick-next.vercel.app/` (`d176673`), and `https://after-the-click-openverse-65.vercel.app/` (Build 65 fallback).
 
 1. Open the standalone Build 65 judge URL (once published) or follow [START-HERE](../../START-HERE.md) to start the stateless Workshop preview locally. No account, provider key, or private app is required.
 2. Open the ₹699 Cooked receipt explorer. It is an actual **recorded local experiment** on a pinned approved source (`9016008`), with deliberately lost response, seeded duplicate, and a **simulated (not real money)** debit ledger (**₹699** vs **₹1,398**). A and B look successful, but independent terminal rows differ. Inspect the evidence, then C: no readback, no conclusion. D: isolated repair; the original failure stays available.

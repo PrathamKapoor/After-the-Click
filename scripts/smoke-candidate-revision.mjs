@@ -225,7 +225,8 @@ async function run() {
     if (version.protocol !== judgeProtocol) failures.push(`version:protocol:${version.protocol}`);
     if (version.evaluator !== judgeEvaluator) failures.push(`version:evaluator:${version.evaluator}`);
     if (version.engine !== 'managed-sqlite') failures.push(`version:engine:${version.engine}`);
-    if (version.sourceAttested !== (version.sourceRevision !== null)) failures.push('version:sourceAttested-inconsistent');
+    const expectedAttested = version.sourceRevision !== null && version.sourceRevisionOrigin !== 'build-manifest';
+    if (version.sourceAttested !== expectedAttested) failures.push('version:sourceAttested-inconsistent');
   }
 
   // 4. GET /api/health
@@ -277,7 +278,7 @@ async function run() {
     if (new Set(revisions).size !== 1) failures.push(`revision:mismatch:${JSON.stringify(revisions)}`);
     if (new Set(origins).size !== 1) failures.push(`revision-origin:mismatch:${JSON.stringify(origins)}`);
     if (expectedSha) {
-      if (version.sourceRevision !== expectedSha || version.sourceAttested !== true) {
+      if (version.sourceRevision !== expectedSha || (version.sourceRevisionOrigin !== 'build-manifest' && version.sourceAttested !== true)) {
         failures.push(`revision:expected:${expectedSha}:got:${version.sourceRevision ?? 'null'}`);
       }
     } else if (version.sourceRevision === null && !allowUnavailableRevision) {

@@ -27,17 +27,18 @@
 
 ---
 
-## Build 65 candidate status
+## Build 65.1 candidate status
 
-> **Candidate branch (local, unpushed for preview-isolation safety):** `feature/build65-release-engineering` (see external `ATC65-Records/RELEASE-MANIFEST.json` for final SHA/tree; live deployment built from `c96f9acc692b44edf36dea458bd99ee628e37a3f`)
-> **Standalone Build 65 judge URL (LIVE & independently QA-approved):** [`https://after-the-click-openverse-65.vercel.app`](https://after-the-click-openverse-65.vercel.app) (`dpl_9fFZoiDUrsxqNjmRESc9nBUwK99B`, isolated Vercel project `after-the-click-openverse-65` / `prj_Fl9qXDDbnWdjaaKpLbMNQyN2eyOZ`, `0` env vars, unlinked from GitHub)
+> **Candidate branch (local, unpushed pending `aftertheclick-next` preview isolation):** `feature/build65-1-final-qualification` (see external `ATC651-Records/RELEASE-MANIFEST.json` for exact SHA/tree)
+> **Standalone Build 65.1 judge URL (LIVE):** [`https://after-the-click-openverse-651.vercel.app`](https://after-the-click-openverse-651.vercel.app) (isolated Vercel project `after-the-click-openverse-651` / `prj_HSESgn469dT0KgCrbOVJO5DAZNhx`, `0` env vars, unlinked from GitHub, honest `build-manifest` provenance)
 >
-> Built on top of the frozen Build 64 baseline (`079c69b4e0585fb6db7012360fd330079c25e027`, tree `5a24a4d0b11d9dde859a3e46627b8cd43488604a`). Do not treat either pre-existing site as this candidate:
+> All three pre-existing deployments remain intact and unchanged:
 >
-> - [`https://aftertheclick.vercel.app/`](https://aftertheclick.vercel.app/) — original stable public Workshop demo (`edab464`, **intact and unchanged**).
-> - [`https://aftertheclick-next.vercel.app/`](https://aftertheclick-next.vercel.app/) — separate earlier developer site (`d176673`, **intact and unchanged**).
+> - [`https://aftertheclick.vercel.app/`](https://aftertheclick.vercel.app/) — original stable public Workshop demo (`edab464`, **intact**).
+> - [`https://aftertheclick-next.vercel.app/`](https://aftertheclick-next.vercel.app/) — separate earlier developer site (`d176673`, **intact**).
+> - [`https://after-the-click-openverse-65.vercel.app/`](https://after-the-click-openverse-65.vercel.app/) — preserved Build 65 judge fallback (**intact**).
 >
-> **Note on branch publication:** GitHub push is intentionally held local because the existing `aftertheclick-next` project auto-deploys previews for every branch push and currently shares `[preview,production]` database/auth environment variables. Pushing `feature/build65-release-engineering` safely waits on splitting those preview vars. See [the judge guide](docs/campaign-55-64/JUDGE-GUIDE.md) and [release boundaries](docs/campaign-55-64/RELEASE-BOUNDARIES.md).
+> **Note on branch publication:** GitHub push is intentionally held local because `aftertheclick-next` auto-deploys previews for every branch push and shares `[preview,production]` database/auth environment variables. See [the judge guide](docs/campaign-55-64/JUDGE-GUIDE.md) and [release boundaries](docs/campaign-55-64/RELEASE-BOUNDARIES.md).
 
 ## Pitch
 
