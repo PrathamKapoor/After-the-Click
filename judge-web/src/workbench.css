@@ -250,3 +250,4 @@
   .trace-card code,.trace-card details{max-width:100%;overflow-wrap:anywhere}
   .judge-lanes{padding:.65rem}.judge-lanes-table th,.judge-lanes-table td{padding:.5rem .25rem}
 }
+.journey-local pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;padding:.65rem;background:#0c1714}
