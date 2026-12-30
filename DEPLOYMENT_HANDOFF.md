@@ -1,4 +1,6 @@
-# DEPLOYMENT_HANDOFF · release candidate `dc25bd9`
+# DEPLOYMENT_HANDOFF · historical release candidate `dc25bd9`
+
+> **Historical reference only.** This document records the Build 33 (`dc25bd9`) handoff for `aftertheclick-next`. Both existing sites (`aftertheclick.vercel.app` and `aftertheclick-next.vercel.app`) remain intact and unchanged. For Build 64/65 manual release, isolation, smoke, and rollback procedures, follow [docs/campaign-55-64/PUBLICATION-MANUAL.md](docs/campaign-55-64/PUBLICATION-MANUAL.md) and [docs/campaign-55-64/RELEASE-BOUNDARIES.md](docs/campaign-55-64/RELEASE-BOUNDARIES.md).
 
 For the authorized Vercel connector (project **aftertheclick-next**,
 `prj_AVNuP2RkiYfqjMjirP2mOCO9iSec`, team **hex-sembly**).

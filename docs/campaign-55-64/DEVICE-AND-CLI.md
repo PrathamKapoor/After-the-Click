@@ -6,12 +6,14 @@ Vercel credential into the synthetic quickstart.
 
 ## Windows x64 (8 GB) / Snapdragon Windows ARM64
 Install **matching-architecture Node 24 with npm** and Git. Start from a short
-local folder such as C:\ATC. Open PowerShell in the extracted After-the-Click
+local folder such as `C:\ATC`. Open PowerShell in the extracted After-the-Click
 repository (not its parent). No administrator shell or execution-policy change
-is needed for Node. Stop if either architecture is unexpected. Do not copy x64
-node_modules or browser binaries to ARM64. Run the optional browser install
-only if the installed Playwright version offers a compatible local browser.
-Windows native execution must be verified on the actual device.
+is needed for `node`. When invoking `npm` or `npx` directly in PowerShell, use
+`npm.cmd` and `npx.cmd` if `npm.ps1` is blocked by execution policy. Stop if
+either architecture is unexpected. Do not copy x64 `node_modules` or browser
+binaries to ARM64. Run the optional browser install only if the installed
+Playwright version offers a compatible local browser. Build 64 qualification ran
+on Linux x64; Windows native execution must be verified on the actual device.
 
 ~~~powershell
 node --version
@@ -49,21 +51,21 @@ platform-specific dependency caches. **First** setup may need registry access.
 On an 8 GB device, keep one Node/browser test worker and run suites sequentially.
 
 ## Private packed CLI, external consumer
-No public package is published. From the source checkout after root npm ci:
+No public package is published. From the source checkout after root `npm ci` (`npm.cmd ci` on Windows PowerShell if needed):
 
 ~~~powershell
 $Repo = (Get-Location).Path
-$Scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("atc63-" + [guid]::NewGuid())
+$Scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("atc65-" + [guid]::NewGuid())
 New-Item -ItemType Directory $Scratch | Out-Null
 node scripts/pack-developer-cli.mjs (Join-Path $Scratch 'package')
 Push-Location (Join-Path $Scratch 'package')
-npm pack --ignore-scripts --pack-destination $Scratch
+npm.cmd pack --ignore-scripts --pack-destination $Scratch
 Pop-Location
 $Consumer = Join-Path $Scratch 'consumer'
 New-Item -ItemType Directory $Consumer | Out-Null
 Push-Location $Consumer
-npm init -y
-npm install --ignore-scripts --no-audit --no-fund (Join-Path $Scratch 'after-the-click-developer-local-1.0.0.tgz')
+npm.cmd init -y
+npm.cmd install --ignore-scripts --no-audit --no-fund (Join-Path $Scratch 'after-the-click-developer-local-1.0.0.tgz')
 .\node_modules\.bin\atc.cmd doctor
 .\node_modules\.bin\atc.cmd quickstart demo --approve-local-synthetic
 Pop-Location
