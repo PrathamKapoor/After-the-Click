@@ -1,8 +1,10 @@
-/** Read-only check of actual served frontend artifacts and stateless backend.
+/** Verify actual served frontend artifacts and bounded disposable Workshop backend.
  * Use only a disposable local wrapper, or an explicitly owner-approved preview.
  * No auth, migration, deployment, or reset actions here. */
 import { createHash } from 'node:crypto';
 import { verifyEntryClosure } from './frontend-build-manifest.mjs';
+import { createJudgeRequest, judgeDefaults, judgeProtocol, judgeEvaluator } from '../src/judge-contract.ts';
+import { validateJudgeResponse } from '../src/judge-response.ts';
 const [rawUrl,expected]=process.argv.slice(2);
 if (!rawUrl||!expected||!(/^[a-f0-9]{40}$/i.test(expected))) {
  console.error('Usage: node scripts/verify-release-readiness.mjs http://127.0.0.1:4174 EXPECTED_FULL_SHA');
@@ -38,4 +40,26 @@ for(const [name,declared] of entries) {
  const bytes=Buffer.from(await (await get('/'+name.split('/').map(encodeURIComponent).join('/'))).arrayBuffer());
  if(bytes.length!==declared.bytes||createHash('sha256').update(bytes).digest('hex')!==declared.sha256) throw Error('Frontend artifact mismatch: '+name);
 }
-console.log(JSON.stringify({status:'passed',expected,filesVerified:entries.length,referencedEntryAssets,health,ready,backendVersion:version,frontendRevision:manifest.sourceRevision,limits:'Loopback stateless Workshop only; not hosted runner, auth, DB, or external attestation'},null,2));
+// The live route itself must exist and be bound to the very same runtime. A health
+// endpoint is not evidence that the promised comparison can execute.
+const metadata=await (await get('/api/compare')).json();
+const keys=['mode','version','protocol','evaluator','sourceRevision','sourceRevisionOrigin','engine','runtime'];
+if(keys.some(key=>typeof version[key]!=='string'||!version[key]||metadata.provenance?.[key]!==version[key])||
+   version.mode!=='stateless-judge'||version.protocol!==judgeProtocol||version.evaluator!==judgeEvaluator||
+   version.engine!=='managed-sqlite'||ready.revisionOrigin!==version.sourceRevisionOrigin||
+   manifest.revisionOrigin!==version.sourceRevisionOrigin||metadata.limits?.persistence!==false||
+   metadata.limits?.liveCooked!==false||metadata.defaults?.workflow!=='workshop')
+ throw Error('Comparison-route identity or capability mismatch');
+const comparisonChecks=[];
+for(const withhold of [false,true]) {
+ const input=await createJudgeRequest({...judgeDefaults,withhold},metadata,crypto.randomUUID(),1);
+ const response=await fetch(new URL('/api/compare',base),{method:'POST',
+   headers:{'content-type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(30000),redirect:'error'});
+ if(!response.ok) throw Error('Actual Workshop comparison failed: '+response.status);
+ const result=await response.json();
+ await validateJudgeResponse(result,input,metadata);
+ const expected=withhold?'Unresolved comparison':'Regression';
+ if(result.comparison?.finding!==expected)throw Error('Unexpected bounded Workshop outcome');
+ comparisonChecks.push({withhold,status:response.status,finding:result.comparison.finding,receiptDigest:result.evidence.receiptDigest});
+}
+console.log(JSON.stringify({status:'passed',expected,filesVerified:entries.length,referencedEntryAssets,comparisonChecks,health,ready,backendVersion:version,frontendRevision:manifest.sourceRevision,limits:'Loopback stateless Workshop only; not hosted runner, auth, DB, or external attestation'},null,2));
