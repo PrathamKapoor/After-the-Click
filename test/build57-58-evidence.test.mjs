@@ -32,3 +32,13 @@ test('stale cache does not mask document queue duplicate; terminal withholding r
   assert.ok(r.reads.some(x=>x.phase==='primary-has-effect'&&x.rowCount===1));if(v==='insufficient')assert.ok(!r.reads.some(x=>x.phase==='terminal'));
  }
 });
+test('new release capture cannot bless malformed terminal, client response, boundary digest or duplicate debit identities',()=>{
+ for(const mutate of [
+  j=>{j.cases[0].terminalRead=null;},j=>{j.cases[0].attempts[1].status=503;},
+  j=>{delete j.cases[2].observations[0].recordDigest;},j=>{j.cases[1].ledger.rows[1].id=j.cases[1].ledger.rows[0].id;},
+  j=>{j.cases[0].ledger.collector='other';},j=>{j.cases[0].sourceInventory='A'.repeat(64);}
+ ]){
+  const j=JSON.parse(read());mutate(j);for(const c of j.cases){delete c.receiptDigest;c.receiptDigest=h(JSON.stringify(c));}
+  const bytes=JSON.stringify(j);assert.throws(()=>verifyJourney(bytes,h(bytes)));
+ }
+});
