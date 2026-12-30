@@ -219,7 +219,7 @@ function stableJson(value: unknown): string {
 
 export function comparisonExecutionContext(raw: string): string | null {
   try {
-    const manifest = JSON.parse(raw) as {scenario?: unknown; faultSchedule?: unknown; steps?: unknown};
+    const manifest = JSON.parse(raw) as {scenario?: unknown; faultSchedule?: unknown; isolation?: unknown; steps?: unknown};
     if (typeof manifest.scenario !== 'string' || !manifest.scenario.trim() || !Array.isArray(manifest.steps) || !manifest.steps.length) return null;
     const steps = manifest.steps.map(rawStep => {
       if (!rawStep || typeof rawStep !== 'object') throw new Error('invalid step');
@@ -236,11 +236,16 @@ export function comparisonExecutionContext(raw: string): string | null {
           if (collector.collector === 'sqlite' && config.kind === 'sqlite-readback-v1') {
             if (typeof config.table !== 'string' || typeof config.idColumn !== 'string' || typeof config.correlationColumn !== 'string' || typeof config.operation !== 'string') throw new Error('malformed readback binding');
             semanticBinding = stableJson({kind:config.kind,table:config.table,idColumn:config.idColumn,correlationColumn:config.correlationColumn,
-              operation:config.operation,fixedScope:config.fixedScope??null,jsonState:config.jsonState??null,fresh:config.fresh===true});
+              operation:config.operation,collectorId:config.collectorId??null,fixedScope:config.fixedScope??null,jsonState:config.jsonState??null,fresh:config.fresh===true});
+          } else if (collector.collector === 'postgres' && config.kind === 'postgres-readback-v1') {
+            if (typeof config.schema !== 'string' || typeof config.table !== 'string' || typeof config.idColumn !== 'string' ||
+                typeof config.correlationColumn !== 'string' || typeof config.operation !== 'string') throw new Error('malformed PostgreSQL readback binding');
+            semanticBinding = stableJson({kind:config.kind,collectorId:config.collectorId??null,schema:config.schema,table:config.table,
+              idColumn:config.idColumn,correlationColumn:config.correlationColumn,operation:config.operation,stateColumn:config.stateColumn??null});
           } else if (collector.collector === 'http' && config.kind === 'http-readback-v1') {
             if (typeof config.endpoint !== 'string' || typeof config.operation !== 'string' || (typeof config.correlationField === 'string') === (typeof config.correlationHeader === 'string') || typeof config.outcomeIdField !== 'string') throw new Error('malformed response binding');
             semanticBinding = stableJson({kind:config.kind,endpoint:config.endpoint,operation:config.operation,correlationField:config.correlationField??null,correlationHeader:config.correlationHeader??null,responseCorrelationField:config.responseCorrelationField??null,
-              outcomeIdField:config.outcomeIdField,body:config.body??null,timeoutMs:config.timeoutMs??null});
+              outcomeIdField:config.outcomeIdField,body:config.body??null,timeoutMs:config.timeoutMs??null,scenario:config.scenario??'sequential-retry',faultAdapter:config.faultAdapter??null});
           } else throw new Error('unknown collector contract');
         }
         // Keep actual user data and secrets out of even the internal comparison identity.
@@ -249,7 +254,12 @@ export function comparisonExecutionContext(raw: string): string | null {
       }).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
     });
     const schedule = typeof manifest.faultSchedule === 'string' ? manifest.faultSchedule : manifest.scenario;
-    return JSON.stringify({scenario:manifest.scenario,schedule,steps});
+    const isolationRaw=manifest.isolation as {mode?:unknown;image?:unknown;network?:unknown}|undefined;
+    let isolation:Record<string,unknown>;
+    if (isolationRaw===undefined || isolationRaw.mode==='trusted-local') isolation={mode:'trusted-local'};
+    else if(isolationRaw.mode==='container-required'&&typeof isolationRaw.image==='string'&&/^sha256:[a-f0-9]{64}$/.test(isolationRaw.image)&&isolationRaw.network==='none') isolation={mode:'container-required',image:isolationRaw.image,network:'none'};
+    else return null;
+    return JSON.stringify({scenario:manifest.scenario,schedule,isolation,steps});
   } catch { return null; }
 }
 

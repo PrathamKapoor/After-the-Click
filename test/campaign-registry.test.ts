@@ -113,3 +113,17 @@ test('execution context rejects malformed metadata and distinguishes schedules a
   assert.notEqual(context,comparisonExecutionContext(manifest('saved-lost','telemetry')));
   assert.notEqual(context,comparisonExecutionContext(manifest('saved-lost','primary-record','a','other_table')));
 });
+
+test('comparison identifies PostgreSQL schema, fault mechanism and isolation changes but not revision-specific host paths', async()=>{
+  const {comparisonExecutionContext}=await import('../src/platform/registry.ts');
+  const pg=(schema='public',port=43123)=>({collector:'postgres',authority:'primary-record',scope:'scoped:pg',uri:JSON.stringify({kind:'postgres-readback-v1',collectorId:'pg',schema,table:'orders',idColumn:'id',correlationColumn:'key',operation:'POST /order',stateColumn:'state',port})});
+  const http=(faultAdapter='runner-withhold-after-commit-v1')=>({collector:'http',authority:'response',scope:'response',uri:JSON.stringify({kind:'http-readback-v1',endpoint:'/order',operation:'POST /order',correlationField:'key',outcomeIdField:'id',scenario:'response-loss',faultAdapter})});
+  const manifest=(collector:unknown, isolation?:Record<string,unknown>)=>JSON.stringify({scenario:'response-loss',steps:[{producesEvidence:[collector,http()]}],...(isolation?{isolation}:{})});
+  const context=comparisonExecutionContext(manifest(pg()));
+  assert.ok(context);assert.equal(context,comparisonExecutionContext(manifest(pg('public',43124))));
+  assert.notEqual(context,comparisonExecutionContext(manifest(pg('different'))));
+  assert.notEqual(context,comparisonExecutionContext(manifest(pg(),{mode:'container-required',image:'sha256:'+'a'.repeat(64),network:'none',sourceDir:'/other'})));
+  const change=JSON.stringify({scenario:'response-loss',steps:[{producesEvidence:[pg(),http('fixture-precommit-reject-v1')]}]});
+  assert.notEqual(context,comparisonExecutionContext(change));
+  assert.equal(comparisonExecutionContext(manifest(pg(),{mode:'container-required',image:'mutable',network:'host'})),null);
+});
