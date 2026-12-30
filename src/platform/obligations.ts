@@ -245,35 +245,48 @@ function rowIdentity(row: Record<string, unknown>): string | null {
 /** Full observations assert a complete set, not merely a lower bound. A
  * malformed row, contradictory complete set, or contradictory identity is
  * unresolved rather than silently omitted. */
-function collectObservations(records: EvidenceRecordView[]) {
+function collectObservations(records: EvidenceRecordView[], mappedCollectors: boolean) {
   const rowsByIdentity = new Map<string, string>();
   const fullSets: Set<string>[] = [];
   const tables = new Set<string>();
+  const tablesByCollector=new Map<string,string>();
   const conflicts: string[] = [];
+  const excluded: string[]=[];
   for (const record of records) {
     const witness = recordRows(record);
-    if (!witness) { conflicts.push('Missing or malformed row readback: ' + record.id); continue; }
-    if (witness.table) tables.add(witness.table);
-    const identities = new Set<string>();
-    for (const row of witness.rows ?? []) {
-      const identity = rowIdentity(row);
-      if (identity === null || identities.has(identity)) {
-        conflicts.push('Missing or duplicate durable record identity: ' + record.id); continue;
-      }
-      identities.add(identity);
-      const content = canonical(row);
-      if (rowsByIdentity.has(identity) && rowsByIdentity.get(identity) !== content)
-        conflicts.push('Conflicting content for durable record ' + identity);
-      rowsByIdentity.set(identity, content);
+    const rows=witness?.rows??[];
+    const identities=new Set<string>();
+    const valid=!!witness&&rows.every(row=>{
+      const identity=rowIdentity(row);
+      if(identity===null||identities.has(identity))return false;
+      identities.add(identity);return true;
+    });
+    if(!valid){
+      if(record.completeness==='full')conflicts.push('Missing, malformed or duplicate durable readback: '+record.id);
+      else excluded.push(record.id);
+      continue;
     }
-    if (record.completeness === 'full') fullSets.push(identities);
+    if (witness?.table) {
+      tables.add(witness.table);
+      const collector=record.payload.collectorId;
+      if(mappedCollectors&&typeof collector==='string'){
+        if(tablesByCollector.has(collector)&&tablesByCollector.get(collector)!==witness.table) conflicts.push('Collector changed its declared physical table: '+collector);
+        tablesByCollector.set(collector,witness.table);
+      }
+    }
+    for(const row of rows){
+      const identity=rowIdentity(row)!;
+      const content=canonical(row);
+      if(rowsByIdentity.has(identity)&&rowsByIdentity.get(identity)!==content)conflicts.push('Conflicting content for durable record '+identity);
+      rowsByIdentity.set(identity,content);
+    }
+    if(record.completeness==='full')fullSets.push(identities);
   }
-  if (tables.size > 1) conflicts.push('Conflicting durable record tables within the same effect binding.');
-  for (const full of fullSets) {
-    if (full.size !== rowsByIdentity.size || [...rowsByIdentity.keys()].some(id => !full.has(id)))
-      conflicts.push('Conflicting complete read: complete identity set disagrees with other observations.');
+  if(tables.size>1&&!mappedCollectors)conflicts.push('Conflicting durable record tables within the same effect binding.');
+  for(const full of fullSets){
+    if(full.size!==rowsByIdentity.size||[...rowsByIdentity.keys()].some(id=>!full.has(id)))conflicts.push('Conflicting complete read: complete identity set disagrees with other observations.');
   }
-  return { distinctRecords: rowsByIdentity.size, sawComplete: fullSets.length > 0, conflicts };
+  return {distinctRecords:rowsByIdentity.size,sawComplete:fullSets.length>0,conflicts,excluded};
 }
 
 export interface Evaluation {
@@ -363,7 +376,13 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
   const rowReads = predicate.expectation === 'same_value_on_repeat'
     ? inScope.filter(record => 'rows' in record.payload || 'readback' in record.payload || 'result' in record.payload)
     : inScope;
-  const { distinctRecords, sawComplete, conflicts } = collectObservations(rowReads);
+  const mappedCollectors=Boolean(context.effectId&&context.correlationScope&&context.correlationKey&&context.operation&&context.operation!=='idempotent_retry')&&
+    rowReads.every(record=>typeof record.payload.collectorId==='string'&&/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(record.payload.collectorId)&&record.payload.correlationKey===context.correlationKey&&record.payload.operation===context.operation);
+  const {distinctRecords,sawComplete,conflicts,excluded}=collectObservations(rowReads,mappedCollectors);
+  for(const id of excluded){
+    limitations.push('Excluded invalid incomplete observation: '+id);
+    if(predicate.expectation!=='same_value_on_repeat'){const i=usedEvidence.indexOf(id);if(i>=0)usedEvidence.splice(i,1);}
+  }
   if (conflicts.length > 0) {
     limitations.push(...conflicts);
     return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Malformed or conflicting durable readback; the conflict must be resolved before any verdict.', countedRows: null, usedEvidence, limitations };
