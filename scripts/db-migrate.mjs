@@ -11,16 +11,18 @@ const { betterAuth } = await import('better-auth');
 const { getMigrations } = await import('better-auth/db/migration');
 const { buildAuthOptions } = await import('../src/platform/auth.ts');
 
-const databaseUrl = process.env.DATABASE_URL;
+const {resolveDatabaseUrl}=await import('../src/platform/server-env.ts');
+const {url:databaseUrl,source:databaseVariable}=resolveDatabaseUrl(process.env);
 if (!databaseUrl || !/^postgres/i.test(databaseUrl)) {
-  console.error('DATABASE_URL must be set to a postgres:// URL.');
+  console.error('DATABASE_URL or POSTGRES_URL must be set to a postgres:// URL.');
   process.exit(2);
 }
 if (/DO_NOT_CONNECT|placeholder/i.test(databaseUrl)) {
-  console.error('DATABASE_URL looks like a placeholder. Refusing to connect.');
+  console.error('Selected database variable looks like a placeholder. Refusing to connect.');
   process.exit(2);
 }
 
+console.log('Migration database variable: '+databaseVariable);
 const { db, engine } = createWorkspaceDb({ databaseUrl });
 if (engine !== 'postgres') {
   console.error('Expected a postgres database URL.');
