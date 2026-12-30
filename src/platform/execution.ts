@@ -80,11 +80,21 @@ export async function reviewMapping(db: WorkspaceDb, actor: AuthenticatedRequest
   if (mapping.provenance !== 'inferred' && mapping.provenance !== 'static' && mapping.provenance !== 'unknown') {
     throw new WorkspaceError('invalid-input', 'Only static, inferred or unknown mappings require human review', 400);
   }
+  if (decision !== 'confirmed' && decision !== 'rejected') throw new WorkspaceError('invalid-input', 'An explicit mapping review decision is required', 400);
   const now = new Date().toISOString();
-  await db.updateTable('execution_mappings')
+  // Compare and update in one statement: a newer import must not be followed
+  // by an approval for the older bytes. Conflicting timestamps abstain rather
+  // than choosing a random UUID as evidence of import ordering.
+  const projectSnapshots = db.selectFrom('source_snapshots').where('project_id', '=', projectId);
+  const latestTime = projectSnapshots.select('created_at').orderBy('created_at', 'desc').limit(1);
+  const latestDigest = projectSnapshots.select('digest').orderBy('created_at', 'desc').limit(1);
+  const result = await db.updateTable('execution_mappings')
     .set({ state: decision, confirmed_by: actor.user.id, confirmed_at: now, updated_at: now })
-    .where('id', '=', mappingId)
-    .execute();
+    .where('id', '=', mappingId).where('project_id', '=', projectId)
+    .where('state', '!=', 'stale').where('revision_digest', '=', latestDigest)
+    .where(eb => eb.not(eb.exists(projectSnapshots.select('id').where('created_at', '=', latestTime).where('digest', '!=', mapping.revision_digest))))
+    .executeTakeFirst();
+  if (Number(result.numUpdatedRows) !== 1) throw new WorkspaceError('stale-mapping', 'Mapping is not eligible for the current source. Review a new mapping against the current snapshot.', 409);
   await appendAudit(db, project.workspaceId, actor.user.id, 'mapping.' + decision, mappingId, JSON.stringify({ projectId, provenance: mapping.provenance }));
   const updated = await db.selectFrom('execution_mappings').where('id', '=', mappingId).selectAll().executeTakeFirst();
   return updated as unknown as Record<string, unknown>;
