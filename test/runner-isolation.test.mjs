@@ -57,3 +57,9 @@ test('combined output and wall time are bounded; no credential inheritance',asyn
  const slow=await runIsolatedStep({argv:[process.execPath,'-e','setInterval(()=>{},1000)'],timeoutMs:30},work,budget);
  assert.equal(slow.ok,false);assert.match(slow.failure,/timeout/);
 });
+test('bare node uses current trusted runtime, not inherited PATH',async t=>{
+ const {work}=setup(t);
+ const expected=process.execPath;
+ const result=await runIsolatedStep({argv:['node','-e','console.log(process.execPath)']},work,budget);
+ assert.equal(result.ok,true);assert.equal(result.stdout.trim(),expected);
+});
