@@ -27,8 +27,8 @@ try{
  const wording='Document accepted. Retrying does not schedule a second job.';
  add('wording-change',base,touch(files,s=>s.replaceAll(baseWording,wording)),{wording});
  // A real shared helper imported by both the HTTP app and its worker: a source mutation changes insertion policy.
- const withShared=touch(files,(s,path)=>path==='server.mjs'?"import {shouldSchedule} from './scheduling.mjs';\n"+s.replace("first||process.argv.includes('--seeded-duplicate')","shouldSchedule(first)"):path==='worker.mjs'?"import {workerDelay} from './scheduling.mjs';\n"+s.replace('setTimeout(', 'setTimeout('):s);
- const helper=safe=>"export const workerDelay = 20;\nexport const shouldSchedule = first => "+(safe?'first':'true')+";\n";
+ const withShared=touch(files,(s,path)=>path==='server.mjs'?"import {shouldSchedule} from './scheduling.mjs';\n"+s.replace("first||process.argv.includes('--seeded-duplicate')","shouldSchedule(first)"):path==='worker.mjs'?"import {workerDelay} from './scheduling.mjs';\n"+s.replace('},30);','},workerDelay);'):s);
+ const helper=safe=>"export const workerDelay = 30;\nexport const shouldSchedule = first => "+(safe?'first':'true')+";\n";
  const addHelper=(safe)=>[...withShared,{path:'scheduling.mjs',content:helper(safe)}];
  const ref=commit('establish shared scheduling policy',addHelper(true));
  const fault=add('shared-dependency',ref,addHelper(false),{},'contradicted');
@@ -44,7 +44,7 @@ try{
     const verdict=result.verdict??result.baseline?.verdict;
     // Full raw, machine-readable evidence (local and synthetic). Timing rows are kept compact below.
     writeFileSync(join(out,[t.id,rep,arm].join('-')+'.json'),JSON.stringify(result));
-    rows.push({task:t.id,rep:rep+1,arm,revision:t.rev,reference:t.base,expected:t.expected??'supported',verdict,wallMs:performance.now()-start,executionMs:result.executionMs??result.baseline.durationMs,processCpuUs:process.cpuUsage(cpu),changedTargetFiles:git('diff','--name-only',t.base,t.rev).split('\n').filter(Boolean),generatedConfigFiles:arm==='conventional'?1:2,approvedActions:result.approvalActions??0,suggestionsAccepted:result.assistedAccepted??[],manualSemanticFields:result.manualFields??[],scope:'automation execution; human effort unmeasured'});
+    rows.push({task:t.id,rep:rep+1,arm,revision:t.rev,reference:t.base,expected:t.expected??'supported',verdict,wallMs:performance.now()-start,executionMs:result.executionMs??result.baseline.durationMs,processCpuUs:process.cpuUsage(cpu),changedTargetFiles:git('diff','--name-only',t.base,t.rev).split('\n').filter(Boolean),generatedConfigFiles:1,approvedActions:result.approvalActions??0,suggestionsAccepted:result.assistedAccepted??[],manualSemanticFields:result.manualFields??[],scope:'automation execution; human effort unmeasured'});
    }catch(e){rows.push({task:t.id,rep:rep+1,arm,revision:t.rev,expected:t.expected??'supported',error:String(e.stack??e),wallMs:performance.now()-start});}
    writeFileSync(join(out,'paired.json'),JSON.stringify({schema:1,environment:{node:process.version,platform:process.platform,arch:process.arch,kernel:release(),cpu:cpus()[0]?.model},tasks,rows},null,2));
    console.log(t.id,rep+1,arm,rows.at(-1).verdict??rows.at(-1).error);

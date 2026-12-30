@@ -45,12 +45,12 @@ export async function runAsyncDocumentCase(c, strategy='reviewed', options={}) {
   const ready=await new Promise((r,j)=>{let buf='';const timeout=setTimeout(()=>j(Error('Target readiness timeout '+targetLogs)),5000);target.stdout.on('data',x=>{buf+=x;try{const p=JSON.parse(buf);if(p.ready){clearTimeout(timeout);r(p)}}catch{}});target.once('exit',code=>{clearTimeout(timeout);j(Error('Target exited '+code))});});
   const baseUrl='http://127.0.0.1:'+ready.port,dbPath=join(dataDir,'documents.sqlite');
   const baselineCfg={endpoint:changed.endpoint,table:changed.table,wording:changed.wording,method:'POST',correlationColumn:'request_id',ownerColumn:'owner',owner:'qa-owner',identityField:'submission_id'};
-  const configStart=performance.now();writeFileSync(join(dir,'conventional-config.json'),JSON.stringify(baselineCfg));const conventionalConfigurationMs=performance.now()-configStart;
+  const performConventional=!options.paired||strategy==='conventional';
+  const configStart=performance.now();if(performConventional)writeFileSync(join(dir,'conventional-config.json'),JSON.stringify(baselineCfg));const conventionalConfigurationMs=performance.now()-configStart;
   const key=randomUUID(),owner='qa-owner',body={request_id:key,owner,payload:'synthetic thesis'};
-  const contexts=await request.newContext({baseURL:baseUrl});
+  const contexts=performConventional?await request.newContext({baseURL:baseUrl}):null;
   const post=async b=>{const res=await contexts.post(baselineCfg.endpoint,{data:b});return {status:res.status(),body:await res.json()}};
   const readRows=(k,o,table=baselineCfg.table)=>{const db=new DatabaseSync(dbPath,{readOnly:true});try{return db.prepare('SELECT * FROM "'+table+'" WHERE request_id=? AND owner=? ORDER BY id').all(k,o)}finally{db.close()}};
-  const performConventional=!options.paired||strategy==='conventional';
   const baselineStart=performance.now();
   let visible, baseline;
   if(performConventional){
@@ -63,7 +63,7 @@ export async function runAsyncDocumentCase(c, strategy='reviewed', options={}) {
   do{rows=readRows(key,owner);if(rows.length&&rows.every(x=>x.status==='complete'))break;await sleep(25)}while(performance.now()<until);
   assert.ok(rows.length&&rows.every(x=>x.status==='complete'),'Independent worker did not durably complete');
   baseline={durationMs:performance.now()-baselineStart,configurationMs:conventionalConfigurationMs,http:visible,jobRows:rows,unrelatedCount:c.unrelated?readRows(key,'foreign-owner').length+readRows('unrelated-request',owner).length:0,sqlCount:rows.length,httpIdentityEqual:visible[0].body.submission_id===visible[1].body.submission_id,verdict:c.readback==='full'?(rows.length===1?'supported':'contradicted'):'unresolved'};
-  }else{await contexts.dispose();}
+  }
   if(strategy==='conventional')return {id:c.id,strategy,targetPatchMs,targetChangedFiles:files.filter(f=>f.content!==referenceFiles.find(o=>o.path===f.path)?.content).map(f=>f.path),configuredFields:Object.keys(baselineCfg),changedConfigFields:Object.keys(c.changes??{}),baseline,wallMs:performance.now()-begin};
   const onboardStart=performance.now();
   setup=createAuthSetup({environment:{databaseUrl:'sqlite-memory://async-validation',googleClientId:'local-demo-client',googleClientSecret:'local-demo-secret',authSecret:'synthetic-local-demo-secret',allowTestPasswordAuth:true,rateLimitEnabled:false,publicOrigin:origin},databaseConfig:{sqliteFile:':memory:'}});
