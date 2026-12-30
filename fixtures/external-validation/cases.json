@@ -1,0 +1,10 @@
+[
+  {"id":"case-101","variant":"dedupe","evidence":"full","input":{"request_id":"intent-101","customer":"customer-A","item":"notebook","qty":2}},
+  {"id":"case-102","variant":"repeat-write","evidence":"full","input":{"request_id":"intent-102","customer":"customer-A","item":"notebook","qty":2}},
+  {"id":"case-103","variant":"dedupe","evidence":"full","unrelated":true,"input":{"request_id":"intent-103","customer":"customer-A","item":"notebook","qty":2}},
+  {"id":"case-104","variant":"repeat-write","evidence":"withheld","input":{"request_id":"intent-104","customer":"customer-A","item":"notebook","qty":2}},
+  {"id":"case-105","variant":"dedupe","evidence":"conflicting","input":{"request_id":"intent-105","customer":"customer-A","item":"notebook","qty":2}},
+  {"id":"case-106","variant":"dedupe","evidence":"full","input":{"request_id":"intent-106","customer":"customer-A","item":"notebook","qty":0}},
+  {"id":"case-107","variant":"repeat-write","evidence":"unavailable","input":{"request_id":"intent-107","customer":"customer-A","item":"notebook","qty":2}},
+  {"id":"case-108","variant":"repeat-write","evidence":"full","unrelated":true,"input":{"request_id":"intent-108","customer":"customer-A","item":"notebook","qty":2}}
+]

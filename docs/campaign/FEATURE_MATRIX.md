@@ -56,3 +56,18 @@ Statuses: **verified** (implemented with passing checks), **unverified**
 ## Build 15–22
 
 Planned. See docs/campaign/MASTER_PLAN.md.
+
+
+## Builds 34–40 superseding candidate status
+
+See [detailed independent gate results](BUILD34-40-ACCEPTANCE.md). This is the new local review branch, not a deployed claim.
+
+| Capability | Current scope |
+|---|---|
+| Independent scoped evidence | Verified SQLite + approved sequential loopback HTTP, bounded; stdout telemetry; no full app attestation |
+| Evaluator / runner | Original evaluator and authorized lifecycle regressions passed; historical verdicts are not current assurance |
+| Release gate | Actual local immutable-ref safe, seeded mutant, withheld; hosted PR gate pending |
+| Generic application validation | External synthetic 7/7 executed, StudyPilot local practice-save 3/3; conflict evaluator-level only; generic Cooked bootstrap unverified |
+| Investigation planner | Eleven explicit scenario descriptors; only implemented approved capabilities selected; no claims for unimplemented faults |
+| Product UI | Result focus, mobile, graph/role views, consent, onboarding and accessible controls tested locally |
+| Enterprise readiness | Existing features preserved; host isolation/tenant/OAuth/Neon/PR/deployment gates open |

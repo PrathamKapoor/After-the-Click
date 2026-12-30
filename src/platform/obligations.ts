@@ -1,4 +1,4 @@
-// Campaign · typed obligations and deterministic evaluation (atc-eval-5).
+// Campaign · typed obligations and deterministic evaluation (atc-eval-6).
 //
 // Obligations are typed correctness candidates derived from discovery.
 // Evaluation is a separately identified evaluator version with strict
@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import type { WorkspaceDb } from './db.ts';
 import { WorkspaceError, appendAudit, requireProjectMembership, type AuthenticatedRequest } from './workspace.ts';
 
-export const EVALUATOR_VERSION = 'atc-eval-5';
+export const EVALUATOR_VERSION = 'atc-eval-6';
 
 export type ObligationKind =
   | 'at_most_once'
@@ -169,7 +169,7 @@ export async function reviewObligation(db: WorkspaceDb, actor: AuthenticatedRequ
 }
 
 // ---------------------------------------------------------------------------
-// atc-eval-5 · deterministic evaluation of evidence against a predicate.
+// atc-eval-6 · deterministic evaluation of evidence against a predicate.
 // ---------------------------------------------------------------------------
 
 export interface EvidenceRecordView {
@@ -213,62 +213,67 @@ function parsePredicate(raw: string): ObligationPredicate {
   return parsed;
 }
 
+/** Canonical JSON without dropping nested keys. Arrays retain their order. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : item);
+}
+
 function recordRows(record: EvidenceRecordView): RowWitness | null {
   const payload = record.payload;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const container = payload as { rows?: unknown[]; readback?: { rows?: unknown[] }; result?: { rows?: unknown[] } };
   const rows = container.rows ?? container.readback?.rows ?? container.result?.rows;
-  if (!Array.isArray(rows)) return null;
+  if (!Array.isArray(rows) || Array.from(rows).some(row => row === null || typeof row !== 'object' || Array.isArray(row))) return null;
   return {
     correlationKey: typeof payload.correlationKey === 'string' ? payload.correlationKey : undefined,
     operation: typeof payload.operation === 'string' ? payload.operation : undefined,
     table: typeof payload.table === 'string' ? payload.table : undefined,
-    rows: rows.filter((row): row is Record<string, unknown> => row !== null && typeof row === 'object' && !Array.isArray(row))
+    rows: rows as Record<string, unknown>[]
   };
 }
 
-interface RecordObservation {
-  recordId: string;
-  scope: string;
-  witness: RowWitness;
+function rowIdentity(row: Record<string, unknown>): string | null {
+  const id = row.id;
+  if (typeof id === 'string' && id.trim() && id.trim() === id) return id;
+  if (typeof id === 'number' && Number.isSafeInteger(id)) return String(id);
+  return null;
 }
 
-/** Deduplicates durable observations by record identity within each execution
- *  scope. Repeated observation of the same record counts once. Conflicting
- *  observations of the same record identity (same id, differing content)
- *  surface as conflicts that force unresolved. */
-function collectObservations(records: EvidenceRecordView[]): { observations: RecordObservation[]; conflicts: string[] } {
-  const byIdentity = new Map<string, RecordObservation[]>();
+/** Full observations assert a complete set, not merely a lower bound. A
+ * malformed row, contradictory complete set, or contradictory identity is
+ * unresolved rather than silently omitted. */
+function collectObservations(records: EvidenceRecordView[]) {
+  const rowsByIdentity = new Map<string, string>();
+  const fullSets: Set<string>[] = [];
+  const tables = new Set<string>();
   const conflicts: string[] = [];
   for (const record of records) {
     const witness = recordRows(record);
-    if (!witness) continue;
+    if (!witness) { conflicts.push('Missing or malformed row readback: ' + record.id); continue; }
+    if (witness.table) tables.add(witness.table);
+    const identities = new Set<string>();
     for (const row of witness.rows ?? []) {
-      const identity = typeof row.id === 'string' || typeof row.id === 'number' ? String(row.id) : null;
-      if (identity === null) {
-        // Rows without durable identity are distinct observations by position,
-        // but they can never support uniqueness claims.
-        const key = 'positional:' + record.id + ':' + (witness.rows ?? []).indexOf(row);
-        byIdentity.set(key, [{ recordId: record.id, scope: record.scope, witness }]);
-        continue;
+      const identity = rowIdentity(row);
+      if (identity === null || identities.has(identity)) {
+        conflicts.push('Missing or duplicate durable record identity: ' + record.id); continue;
       }
-      const key = record.scope + '|' + identity;
-      const existing = byIdentity.get(key);
-      if (existing) {
-        const first = existing[0].witness.rows?.find(row => String((row as Record<string, unknown>).id) === identity);
-        if (first && JSON.stringify(first) !== JSON.stringify(row)) {
-          conflicts.push('Record ' + identity + ' was observed with conflicting content in ' + existing[0].recordId + ' and ' + record.id + '.');
-        }
-        existing.push({ recordId: record.id, scope: record.scope, witness });
-      } else {
-        byIdentity.set(key, [{ recordId: record.id, scope: record.scope, witness }]);
-      }
+      identities.add(identity);
+      const content = canonical(row);
+      if (rowsByIdentity.has(identity) && rowsByIdentity.get(identity) !== content)
+        conflicts.push('Conflicting content for durable record ' + identity);
+      rowsByIdentity.set(identity, content);
     }
+    if (record.completeness === 'full') fullSets.push(identities);
   }
-  const observations: RecordObservation[] = [];
-  for (const [key, occurrences] of byIdentity) {
-    observations.push({ recordId: occurrences[0].recordId, scope: key.split('|')[0], witness: occurrences[0].witness });
+  if (tables.size > 1) conflicts.push('Conflicting durable record tables within the same effect binding.');
+  for (const full of fullSets) {
+    if (full.size !== rowsByIdentity.size || [...rowsByIdentity.keys()].some(id => !full.has(id)))
+      conflicts.push('Conflicting complete read: complete identity set disagrees with other observations.');
   }
-  return { observations, conflicts };
+  return { distinctRecords: rowsByIdentity.size, sawComplete: fullSets.length > 0, conflicts };
 }
 
 export interface Evaluation {
@@ -280,33 +285,16 @@ export interface Evaluation {
   limitations: string[];
 }
 
-/** Evaluates an obligation against collected evidence (atc-eval-5).
- *
- *  Compatibility differences from atc-eval-4 (published, intentional):
- *   1. Strict execution scoping — the scope fallback was removed. A requested
- *      execution scope with no matching records yields unresolved with an
- *      explicit diagnostic; records from a different scope never decide.
- *   2. Correlation-key and operation validation — records whose declared
- *      correlation key or operation differ from the evaluation context are
- *      excluded as misattributed.
- *   3. Revision validation — a revision mismatch between context and
- *      obligation expectation is unresolved.
- *   4. Exactly-once distinguishes applicability: a complete zero-record read
- *      with an established trigger contradicts the claim; an unestablished
- *      trigger stays unresolved; an explicitly non-applicable trigger is
- *      not_applicable.
- *   5. Idempotent-retry requires the retry response outcome to be equivalent
- *      to the original outcome, not merely the presence of response evidence.
- *   6. Durable-state equality uses canonical comparison and validates the
- *      temporal ordering of the before/after observations when provided.
- *  The frozen v1/v2 evaluators and their datasets are untouched. */
-export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecordView[], context: { correlationKey?: string; operation?: string; correlationScope?: string; effectId?: string | undefined; triggerEstablished?: boolean | undefined; expectedRevisionDigest?: string | undefined; actualRevisionDigest?: string | undefined }): Evaluation {
+/** Evaluate evidence only in an established effect, execution and requested
+ * operation/correlation context. Authority is supplied by the trusted caller;
+ * this function checks the semantics of its observations, not their origin. */
+export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecordView[], context: { correlationKey?: string; operation?: string; obligationKind?: ObligationKind; correlationScope?: string; effectId?: string | undefined; triggerEstablished?: boolean | undefined; expectedRevisionDigest?: string | undefined; actualRevisionDigest?: string | undefined }): Evaluation {
   const predicate = parsePredicate(predicateRaw);
   const limitations: string[] = [];
   const usedEvidence: string[] = [];
 
   // ---- Revision validation ----
-  if (context.expectedRevisionDigest && context.actualRevisionDigest && context.expectedRevisionDigest !== context.actualRevisionDigest) {
+  if ((context.expectedRevisionDigest || context.actualRevisionDigest) && (!context.expectedRevisionDigest || !context.actualRevisionDigest || context.expectedRevisionDigest !== context.actualRevisionDigest)) {
     return {
       evaluatorVersion: EVALUATOR_VERSION,
       verdict: 'unresolved',
@@ -342,57 +330,44 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
     };
   }
 
-  // ---- Authority separation: durable records vs attempts ----
-  // Misattributed records: declared correlation key or operation differs from
-  // the evaluation context. They are excluded with a diagnostic, never used.
-  const misattributed: string[] = [];
+  // Scope first, for every authority, before allowing evidence to affect a verdict.
+  const scopes = [...new Set(bound.filter(record => record.authority === 'primary-record').map(record => record.scope))];
+  const selectedScope = context.correlationScope ?? (scopes.length === 1 ? scopes[0] : undefined);
+  if (!selectedScope || !scopes.includes(selectedScope)) {
+    return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Durable readback execution scope is missing or ambiguous; evidence cannot be borrowed from another execution.', countedRows: null, usedEvidence, limitations };
+  }
   const attributed = bound.filter(record => {
-    const payload = record.payload as { correlationKey?: unknown; operation?: unknown };
-    if (context.correlationKey && typeof payload.correlationKey === 'string' && payload.correlationKey !== context.correlationKey) {
-      misattributed.push(record.id + ' (correlation key ' + payload.correlationKey + ' ≠ ' + context.correlationKey + ')');
-      return false;
+    if (record.scope !== selectedScope) {
+      limitations.push('Excluded evidence from another execution scope: ' + record.id); return false;
     }
-    if (context.operation && typeof payload.operation === 'string' && payload.operation !== context.operation) {
-      misattributed.push(record.id + ' (operation ' + payload.operation + ' ≠ ' + context.operation + ')');
-      return false;
+    const payload = record.payload;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      limitations.push('Excluded malformed payload: ' + record.id); return false;
+    }
+    if (context.correlationKey !== undefined && payload.correlationKey !== context.correlationKey) {
+      limitations.push('Excluded missing or mismatched correlation key: ' + record.id); return false;
+    }
+    // For compatibility, operation=idempotent_retry is a legacy direct-call
+    // retry-kind selector, not a target operation identity.
+    if (context.operation && context.operation !== 'idempotent_retry' && payload.operation !== context.operation) {
+      limitations.push('Excluded missing or mismatched operation: ' + record.id); return false;
     }
     return true;
   });
-  if (misattributed.length > 0) {
-    limitations.push('Excluded as misattributed: ' + misattributed.join('; ') + '.');
-  }
-  const recordEvidence = attributed.filter(record => record.authority === 'primary-record');
+  const inScope = attributed.filter(record => record.authority === 'primary-record');
   const responseEvidence = attributed.filter(record => record.authority === 'response');
-  for (const record of attributed) usedEvidence.push(record.id);
-  if (recordEvidence.length === 0) {
-    limitations.push('Only non-durable evidence (responses or telemetry) is available; it describes attempts, not committed effects.');
-    return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Durable readback evidence bound to this effect is required; observed responses alone are insufficient.', countedRows: null, usedEvidence, limitations };
+  usedEvidence.push(...inScope.map(record => record.id), ...responseEvidence.map(record => record.id));
+  if (!inScope.length) {
+    return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Durable readback evidence bound to this effect and execution is required; observed responses alone are insufficient.', countedRows: null, usedEvidence, limitations };
   }
-
-  // ---- Record identity + observation windows (strict scoping) ----
-  const scopes = [...new Set(recordEvidence.map(record => record.scope))];
-  const selectedScope = context.correlationScope ?? scopes[0];
-  const inScope = recordEvidence.filter(record => record.scope === selectedScope);
-  if (inScope.length === 0) {
-    // Build 24A: no scope fallback. An explicit scope mismatch is never
-    // resolved by borrowing records collected under a different execution.
-    return {
-      evaluatorVersion: EVALUATOR_VERSION,
-      verdict: 'unresolved',
-      reason: 'Execution scope mismatch: no bound record was collected under execution scope "' + selectedScope + '" (collected scopes: ' + scopes.join(', ') + '). A decisive verdict from another scope is refused.',
-      countedRows: null, usedEvidence, limitations
-    };
-  }
-  if (scopes.length > 1) {
-    limitations.push('Evidence spans ' + scopes.length + ' execution scopes (' + scopes.join(', ') + '); evaluation uses scope "' + selectedScope + '" and never sums across scopes.');
-  }
-  const { observations, conflicts } = collectObservations(inScope);
+  const rowReads = predicate.expectation === 'same_value_on_repeat'
+    ? inScope.filter(record => 'rows' in record.payload || 'readback' in record.payload || 'result' in record.payload)
+    : inScope;
+  const { distinctRecords, sawComplete, conflicts } = collectObservations(rowReads);
   if (conflicts.length > 0) {
     limitations.push(...conflicts);
-    return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Conflicting observations of the same durable record were collected; the conflict must be resolved before any verdict.', countedRows: null, usedEvidence, limitations };
+    return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Malformed or conflicting durable readback; the conflict must be resolved before any verdict.', countedRows: null, usedEvidence, limitations };
   }
-  const distinctRecords = observations.length;
-  const sawComplete = inScope.some(record => record.completeness === 'full');
   for (const record of inScope) {
     if (record.completeness === 'partial') limitations.push('Record evidence from ' + record.id + ' is partial; counts are bounds, not proofs.');
   }
@@ -404,8 +379,8 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
     const valuePairs = inScope.flatMap(record => {
       const payload = record.payload as { valueBefore?: unknown; valueAfter?: unknown; observedAtBefore?: unknown; observedAtAfter?: unknown };
       if (!payload || !('valueBefore' in payload) || !('valueAfter' in payload)) return [];
-      if (typeof payload.observedAtBefore === 'string' && typeof payload.observedAtAfter === 'string'
-        && Date.parse(payload.observedAtAfter) < Date.parse(payload.observedAtBefore)) {
+      const hasTime = 'observedAtBefore' in payload || 'observedAtAfter' in payload;
+      if (hasTime && (typeof payload.observedAtBefore !== 'string' || typeof payload.observedAtAfter !== 'string' || !Number.isFinite(Date.parse(payload.observedAtBefore)) || !Number.isFinite(Date.parse(payload.observedAtAfter)) || Date.parse(payload.observedAtAfter) < Date.parse(payload.observedAtBefore))) {
         limitations.push('Observation ' + record.id + ' declares its after-state timestamp before its before-state timestamp; temporal ordering is invalid.');
         return [];
       }
@@ -415,11 +390,11 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
       limitations.push('No valid before/after value observations were collected; row counts cannot establish durable-state consistency.');
       return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Durable-state consistency requires value observations across the retry, not row counts.', countedRows: distinctRecords, usedEvidence, limitations };
     }
-    const canonical = (value: unknown): string => JSON.stringify(value, Object.keys((value ?? {}) as object).sort());
     const diverged = valuePairs.filter(pair => canonical(pair.before) !== canonical(pair.after));
     if (diverged.length > 0) {
       return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'contradicted', reason: 'Durable state diverged across the retry for ' + diverged.length + ' record(s).', countedRows: distinctRecords, usedEvidence, limitations };
     }
+    if (valuePairs.length !== inScope.length || !inScope.every(record => record.completeness === 'full')) return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Complete, valid before/after observations are required for support.', countedRows: distinctRecords, usedEvidence, limitations };
     return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'supported', reason: 'Observed values were canonically identical before and after the retry for every collected record.', countedRows: distinctRecords, usedEvidence, limitations };
   }
 
@@ -428,29 +403,28 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
   }
 
   // ---- Predicate semantics per expectation ----
-  const needsResponseOutcome = predicate.expectation === 'no_new_rows_on_repeat' && context.operation === 'idempotent_retry';
-  if (needsResponseOutcome && responseEvidence.length === 0) {
-    limitations.push('The original outcome being returned cannot be established without response evidence; durable rows alone prove only persistence.');
-    return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Idempotent-retry obligations require response evidence showing the retry returned the original outcome.', countedRows: distinctRecords, usedEvidence, limitations };
-  }
-  if (needsResponseOutcome) {
-    // Build 24D: the presence of response evidence is not sufficient — the
-    // retry outcome must be equivalent to the original outcome. Attempt pairs
-    // must carry matching outcome identifiers (or an explicit equivalent
-    // replay); a differing outcome contradicts the obligation.
-    const outcomePairsMismatch = responseEvidence.some(record => {
-      const payload = record.payload as { attempts?: Array<{ attempt?: number; bookingId?: string; outcomeId?: string }> };
-      const attempts = payload.attempts ?? [];
-      const first = attempts.find(entry => entry.attempt === 1) ?? attempts[0];
-      const retry = attempts.find(entry => entry.attempt === 2) ?? attempts[1];
-      if (!first || !retry) return false;
-      const firstOutcome = first.bookingId ?? first.outcomeId;
-      const retryOutcome = retry.bookingId ?? retry.outcomeId;
-      if (firstOutcome === undefined || retryOutcome === undefined) return false;
-      return firstOutcome !== retryOutcome;
-    });
-    if (outcomePairsMismatch) {
-      return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'contradicted', reason: 'The retry returned a different outcome than the original attempt; equivalence was not established.', countedRows: distinctRecords, usedEvidence, limitations };
+  // A retry promise must have a scoped, explicitly identified original and
+  // retry response. Presence of response evidence is not proof of equivalence.
+  // A count violation can still refute the durable side independently.
+  const needsResponseOutcome = predicate.expectation === 'no_new_rows_on_repeat';
+  if (needsResponseOutcome && distinctRecords < 2) {
+    const outcomes = new Map<number, Set<string>>([[1, new Set()], [2, new Set()]]);
+    let malformed = false;
+    for (const record of responseEvidence) {
+      const attempts = record.payload.attempts;
+      if (!Array.isArray(attempts)) { malformed = true; continue; }
+      for (const entry of attempts) {
+        if (!entry || typeof entry !== 'object' || ![1, 2].includes(entry.attempt)) { malformed = true; continue; }
+        const values = [entry.outcomeId, entry.bookingId, entry.ticketId].filter(value => value !== undefined);
+        if (!values.length || values.some(value => typeof value !== 'string' || !value.trim()) || new Set(values).size !== 1) { malformed = true; continue; }
+        outcomes.get(entry.attempt)!.add(values[0]);
+      }
+    }
+    if (malformed || outcomes.get(1)!.size !== 1 || outcomes.get(2)!.size !== 1) {
+      return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Retry equivalence requires one unambiguous original and retry outcome in the same execution scope.', countedRows: distinctRecords, usedEvidence, limitations };
+    }
+    if ([...outcomes.get(1)!][0] !== [...outcomes.get(2)!][0]) {
+      return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'contradicted', reason: 'The scoped retry returned a different outcome than the original attempt.', countedRows: distinctRecords, usedEvidence, limitations };
     }
   }
   // Upper-bound style expectations (at most once / no new rows).

@@ -47,7 +47,7 @@ function stubConnector(options: StubOptions): RepositoryConnector {
       return new Response(status === 200 ? new Uint8Array(options.archive) : '{}', { status, headers: { 'content-type': 'application/x-gzip' } });
     }
     if (/\/commits\//.test(url)) {
-      return Response.json({ sha: options.commitSha ?? 'abc123def4567890abcdef1234567890abcdef12' }, { status: 200 });
+      return Response.json({ sha: options.commitSha ?? 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, { status: 200 });
     }
     return Response.json({ default_branch: options.defaultBranch ?? 'main' }, { status: options.metadataStatus ?? 200 });
   }) as unknown as typeof fetch;
@@ -65,9 +65,9 @@ test('a public repository snapshot resolves commit identity, discovers source an
     { name: 'cooked-main/README.md', content: '# Cooked' }
   ]);
   const calls: { url: string; headers: Record<string, string> }[] = [];
-  const connector = stubConnector({ archive, callLog: calls, commitSha: 'abc123def4567890abcdef1234567890abcdef12' });
+  const connector = stubConnector({ archive, callLog: calls, commitSha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
   const snapshot = await connector.snapshot(ref);
-  assert.equal(snapshot.commitSha, 'abc123def4567890abcdef1234567890abcdef12');
+  assert.equal(snapshot.commitSha, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
   assert.equal(snapshot.resolvedRef, 'main');
   assert.equal(snapshot.identity.fileCount, 2, 'node_modules and README are excluded');
   assert.equal(snapshot.dependencyIdentity?.lockfile, 'package-lock.json');
@@ -85,7 +85,7 @@ test('private repositories require and transmit a scoped token, never stored or 
     const url = String(input);
     calls.push({ url, headers: (init?.headers ?? {}) as Record<string, string> });
     if (url.includes('/tarball/')) return new Response(new Uint8Array(archive), { status: 200 });
-    if (/\/commits\//.test(url)) return Response.json({ sha: 'sha-private-1' }, { status: 200 });
+    if (/\/commits\//.test(url)) return Response.json({ sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }, { status: 200 });
     return Response.json({ default_branch: 'main' }, { status: 200 });
   }) as unknown as typeof fetch, DEFAULT_CONNECTOR_LIMITS, () => 'gh_token_scoped_read_only');
   const snapshot = await connector.snapshot(ref);

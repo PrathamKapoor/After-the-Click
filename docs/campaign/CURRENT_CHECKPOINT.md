@@ -1,5 +1,16 @@
 # Current checkpoint
 
+## 2026-12-30 — Builds 34–40 independent hardening candidate
+
+See [campaign acceptance and reproduction](BUILD34-40-ACCEPTANCE.md). This supersedes broad readiness claims in the earlier historical checkpoint; prior releases/results are preserved below. Exact tested product code `57b4fa31c43dd25e195385f111103d696cc02703`, integrated from `d56a3462f5cf34005ee7318d14b948016a5907a6` on a separate local campaign branch, not pushed or deployed.
+
+- Full Node 310 passed, 0 failed, 7 skipped; engineer browser 31 passed, 0 failed, 6 skipped (fallback Chromium).
+- Original evaluator probes 11/11; original fabricated readback unresolved; authorized security regressions and lifecycle races pass. Earlier verdicts are historical until rerun under atc-eval-6.
+- Local CI safe/duplicate/withheld verified, external Python commerce 7/7 executed and conflict evaluator control, actual StudyPilot practice-save 3/3, direct HTTP+SQLite two controls.
+- Six-step onboarding and result-first UX verified at five widths. Stable public demo and original features are preserved.
+- Generic Cooked bootstrap unresolved; hosted PR/OAuth/Neon and exact new deployment not executed. Production isolation and generalized multi-collector/fault support remain required.
+
+
 Last updated: 2026-12-29 (UTC) · final integration and release campaign ·
 head `1242596` on `product/next`.
 

@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { verifyScript, scopedRead } from './independent-sqlite.mjs';
 
 const controlPlane = process.env.ATC_CONTROL_PLANE;
 const runnerToken = process.env.ATC_RUNNER_TOKEN;
@@ -44,10 +45,11 @@ async function api(path, body, method = 'POST') {
 
 let cancelledJobs = new Set();
 
-async function runStep(step, workDir, budget) {
+async function runStep(step, workDir, budget, jobId) {
   return await new Promise(resolve => {
     let settled = false;
-    const finish = outcome => { if (!settled) { settled = true; resolve(outcome); } };
+    let cancelTimer;
+    const finish = outcome => { if (!settled) { settled = true; clearInterval(cancelTimer); resolve(outcome); } };
     const timeoutMs = Math.min(step.timeoutMs ?? 120000, budget.remainingMs);
     // Build 22 · least-privilege execution environment: the manifest process
     // receives only an explicit allowlist plus runner-scoped variables — never
@@ -56,7 +58,7 @@ async function runStep(step, workDir, budget) {
       .split(',').map(name => name.trim()).filter(Boolean);
     const sanitizedEnv = {};
     for (const name of allowlist) {
-      if (process.env[name] !== undefined) sanitizedEnv[name] = process.env[name];
+      if (process.env[name] !== undefined && !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL/i.test(name)) sanitizedEnv[name] = process.env[name];
     }
     sanitizedEnv.ATC_RUNNER = '1';
     sanitizedEnv.ATC_WORK_DIR = workDir;
@@ -70,6 +72,7 @@ async function runStep(step, workDir, budget) {
     const cap = step.maxBufferBytes ?? budget.maxBufferBytes;
     child.stdout.on('data', chunk => { if (stdout.length < cap) stdout += chunk.toString('utf8'); });
     child.stderr.on('data', chunk => { if (stderr.length < cap) stderr += chunk.toString('utf8'); });
+    cancelTimer = setInterval(()=>{ if(cancelledJobs.has(jobId)){child.kill('SIGKILL');finish({ok:false,failure:'runner lease lost or cancelled'});} },100);
     const timer = setTimeout(() => { child.kill('SIGKILL'); finish({ ok: false, failure: 'step timeout after ' + timeoutMs + ' ms' }); }, timeoutMs);
     child.on('error', error => { clearTimeout(timer); finish({ ok: false, failure: 'spawn failed: ' + error.message }); });
     child.on('exit', code => {
@@ -95,51 +98,58 @@ async function executeJob(job) {
   try {
     for (const step of manifest.steps) {
       if (cancelledJobs.has(job.id)) return { ok: false, failure: 'cancelled before step execution', evidence };
-      const outcome = await runStep(step, workDir, budget);
-      budget.remainingMs -= Date.now() - start;
+      const readbacks = [];
+      for (const declaration of step.producesEvidence ?? []) {
+        if (declaration.collector !== 'sqlite') continue;
+        try {
+          const config = JSON.parse(declaration.uri);
+          if (!verifyScript(config, step.argv)) return {ok:false,failure:'approved script digest mismatch',evidence};
+          readbacks.push({declaration, config, before:scopedRead(config, workDir, true)});
+        } catch (error) {
+          console.error('Independent collector unavailable:', String(error.message ?? error));
+        }
+      }
+      const began = Date.now();
+      const direct = (step.producesEvidence ?? []).find(d=> d.collector === 'http');
+      let outcome;
+      let independentAttempts = false;
+      if (direct) {
+        // Direct mode uses only reviewed loopback requests, not the child script.
+        try {
+          const config=JSON.parse(direct.uri);
+          if (2*config.timeoutMs > Math.min(step.timeoutMs ?? Infinity,budget.remainingMs)) throw new Error('approved HTTP pair exceeds execution budget');
+          const {observeHttpAttempts} = await import('./independent-http.mjs');
+          const payload=await observeHttpAttempts(config);
+          independentAttempts=true;
+          evidence.push({collector:'http',scope:direct.scope,completeness:'partial',sourceIdentity:manifest.revisionDigest,runId:job.id,effectId:direct.effectId,payload});
+          outcome={ok:true};
+        } catch(error) {
+          console.error('Independent HTTP pair unavailable:',String(error.message ?? error));
+          outcome={ok:true};
+        }
+      } else {
+        outcome = await runStep(step, workDir, budget,job.id);
+      }
+      budget.remainingMs -= Date.now() - began;
       if (budget.remainingMs <= 0) return { ok: false, failure: 'job budget exhausted', evidence };
       if (!outcome.ok) return { ok: false, failure: outcome.failure, evidence };
-      // Generic evidence extraction: manifest steps that print a JSON object
-      // on stdout may declare structured facts. Recognized shapes:
-      //   { durable: { table, rows } }            → sqlite primary-record
-      //   { attempts: [...] }                     → http response observations
-      // Unknown shapes stay raw-output evidence with digest-only identity.
-      let parsedOutput = null;
-      try { parsedOutput = JSON.parse(outcome.stdout ?? ''); } catch { /* keep raw */ }
-      for (const declaration of step.producesEvidence ?? []) {
-        if (declaration.collector === 'sqlite' && parsedOutput && parsedOutput.durable && Array.isArray(parsedOutput.durable.rows)) {
-          evidence.push({
-            collector: 'sqlite',
-            scope: declaration.scope,
-            completeness: 'full',
-            sourceIdentity: manifest.revisionDigest,
-            runId: job.id,
-            effectId: declaration.effectId,
-            payload: { table: parsedOutput.durable.table, rows: parsedOutput.durable.rows, correlationKey: parsedOutput.correlationKey, operation: parsedOutput.scenario }
-          });
-        } else if (declaration.collector === 'http' && parsedOutput && Array.isArray(parsedOutput.attempts)) {
-          evidence.push({
-            collector: 'http',
-            scope: declaration.scope,
-            completeness: 'partial',
-            sourceIdentity: manifest.revisionDigest,
-            runId: job.id,
-            effectId: declaration.effectId,
-            payload: { attempts: parsedOutput.attempts, attemptsMeta: parsedOutput.attemptsMeta ?? [], correlationKey: parsedOutput.correlationKey }
-          });
-        } else {
-          evidence.push({
-            collector: declaration.collector,
-            scope: declaration.scope,
-            completeness: 'partial',
-            sourceIdentity: manifest.revisionDigest,
-            runId: job.id,
-            payload: {
-              step: step.argv.join(' '),
-              stdoutDigest: createHash('sha256').update(outcome.stdout ?? '').digest('hex'),
-              stdout: outcome.stdout ?? ''
-            }
-          });
+      // Child stdout is application-declared telemetry, never primary readback.
+      if (!direct) evidence.push({collector:'events',scope:'child output (unverified telemetry)',completeness:'partial',
+        sourceIdentity:manifest.revisionDigest,runId:job.id,
+        payload:{stdoutDigest:createHash('sha256').update(outcome.stdout ?? '').digest('hex')}});
+      for (const {declaration,config,before} of readbacks) {
+        try {
+          if (!verifyScript(config, step.argv)) throw new Error('script changed during execution');
+          const after = scopedRead(config, workDir);
+          if (before.length !== 0) throw new Error('correlation already has records before experiment');
+          if (after.length === 0 && !independentAttempts) throw new Error('no independently observed durable effect; trigger execution not independently established');
+          if (direct && !independentAttempts && after.length < 2) throw new Error('incomplete direct HTTP attempt pair');
+          evidence.push({collector:'sqlite',scope:declaration.scope,completeness:'full',
+            sourceIdentity:manifest.revisionDigest,runId:job.id,effectId:declaration.effectId,
+            payload:{table:config.table,rows:after,correlationKey:config.correlationKey,operation:config.operation,
+              collectorProtocol:config.kind,scriptSha256:config.scriptSha256,beforeCount:before.length,afterCount:after.length}});
+        } catch(error) {
+          console.error('Independent readback unavailable:',String(error.message ?? error));
         }
       }
     }
@@ -162,10 +172,8 @@ while (true) {
     // Heartbeat loop keeps the lease alive and observes cancellation.
     const heartbeat = setInterval(async () => {
       try {
-        const status = await api('/api/runner/poll', { progress: { jobId: lease.id } });
-        if (status?.lease === null) { /* idle poll; heartbeat delivered */ }
-        const check = await fetch(controlPlane.replace(/\/$/, '') + '/api/runner/poll', { method: 'POST', headers: { 'authorization': 'Bearer ' + runnerToken, 'content-type': 'application/json' }, body: JSON.stringify({ progress: { jobId: lease.id } }) });
-        if (!check.ok) cancelledJobs.add(lease.id);
+        const status = await api('/api/runner/poll', { progress: { jobId: lease.id, leaseId: lease.leaseId } });
+        if (status?.status === 'cancelled' || status?.status === 'stale' || status?.status === 'complete') cancelledJobs.add(lease.id);
       } catch { cancelledJobs.add(lease.id); }
     }, 15000);
     let outcome;
@@ -176,7 +184,8 @@ while (true) {
     } finally {
       clearInterval(heartbeat);
     }
-    await api('/api/runner/jobs/' + lease.id + '/complete', outcome);
+    await api('/api/runner/jobs/' + lease.id + '/complete', { ...outcome, leaseId:lease.leaseId });
+    cancelledJobs.delete(lease.id);
     console.log('job', lease.id, outcome.ok ? 'complete' : 'failed: ' + (outcome.failure ?? ''));
   } catch (error) {
     console.error(String(error instanceof Error ? error.message : error));

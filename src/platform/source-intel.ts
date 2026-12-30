@@ -33,12 +33,23 @@ function normalizePath(raw: string): string {
   return cleaned;
 }
 
+/** Import changes the current source and invalidates mappings, so read/review
+ * membership alone cannot authorize it. Check before remote fetch or writes. */
+async function requireSourceWriter(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string) {
+  const member = await requireProjectMembership(db, actor.user.id, projectId);
+  if (member.role !== 'owner' && member.role !== 'editor') {
+    throw new WorkspaceError('forbidden', 'Only owners and editors may import source', 403);
+  }
+  return member;
+}
+
 export interface SnapshotMeta {
   origin: 'upload' | 'repository';
   repositoryRef?: string | undefined;
 }
 
 export async function persistSourceSnapshot(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, files: SourceFile[], meta: SnapshotMeta): Promise<ImportedSnapshot> {
+  const membership = await requireSourceWriter(db, actor, projectId);
   let discovery;
   try {
     discovery = discoverFromSource(files);
@@ -87,13 +98,12 @@ export async function persistSourceSnapshot(db: WorkspaceDb, actor: Authenticate
   // Source changes invalidate reviewed mappings against the previous tree.
   const { invalidateMappingsForNewSnapshot } = await import('./execution.ts');
   const invalidated = await invalidateMappingsForNewSnapshot(db, projectId, identity.digest);
-  const membership = await requireProjectMembership(db, actor.user.id, projectId);
   await appendAudit(db, membership.workspaceId, actor.user.id, 'source.imported', snapshotId, JSON.stringify({ projectId, digest: identity.digest, fileCount: identity.fileCount, origin: meta.origin, repositoryRef: meta.repositoryRef ?? null, invalidatedMappings: invalidated }));
   return { snapshotId, digest: identity.digest, fileCount: identity.fileCount, byteCount: identity.byteCount, candidates: discovery.candidates, onboardingStep: 'review_candidates' };
 }
 
 export async function importSourceSnapshot(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, input: unknown): Promise<ImportedSnapshot> {
-  await requireProjectMembership(db, actor.user.id, projectId);
+  await requireSourceWriter(db, actor, projectId);
   const body = input as Record<string, unknown>;
   if (!body || typeof body !== 'object') throw new WorkspaceError('invalid-input', 'Expected a JSON import body', 400);
   if (!Array.isArray(body.files)) throw new WorkspaceError('invalid-input', 'files must be an array', 400);
@@ -115,7 +125,7 @@ export async function importSourceSnapshot(db: WorkspaceDb, actor: Authenticated
 
 // Phase 3 · repository-backed snapshot import through the connector.
 export async function importRepositorySnapshot(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, input: unknown, tokenProvider?: () => string | undefined): Promise<ImportedSnapshot> {
-  await requireProjectMembership(db, actor.user.id, projectId);
+  await requireSourceWriter(db, actor, projectId);
   const body = input as Record<string, unknown>;
   if (!body || typeof body !== 'object') throw new WorkspaceError('invalid-input', 'Expected a repository import body', 400);
   const owner = assertText(body.owner, 'owner', 100);

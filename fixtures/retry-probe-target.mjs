@@ -19,7 +19,7 @@ import { join } from 'node:path';
 
 const correlationKeyIndex = process.argv.indexOf('--correlation-key');
 const correlationKey = correlationKeyIndex > -1 ? process.argv[correlationKeyIndex + 1] : 'probe-' + Date.now();
-const workDir = mkdtempSync(join(tmpdir(), 'atc-probe-'));
+const workDir = process.env.ATC_WORK_DIR ?? mkdtempSync(join(tmpdir(), 'atc-probe-'));
 const db = new DatabaseSync(join(workDir, 'probe.db'));
 
 db.exec(`create table if not exists bookings (
@@ -87,7 +87,7 @@ server.listen(0, '127.0.0.1', async () => {
   const rows = db.prepare('select id, correlation_key, status, created_at from bookings').all();
   server.close();
   db.close();
-  try { rmSync(workDir, { recursive: true, force: true }); } catch { /* best effort */ }
+  if (!process.env.ATC_WORK_DIR) try { rmSync(workDir, { recursive: true, force: true }); } catch { /* best effort */ }
   process.stdout.write(JSON.stringify({
     scenario: 'repetition-experiment',
     correlationKey,

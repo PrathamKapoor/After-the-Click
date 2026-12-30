@@ -124,3 +124,23 @@ test('cross-user source import is denied', async () => {
   }));
   assert.equal(response.status, 404);
 });
+
+test('viewer and reviewer cannot replace a source snapshot or fetch a repository', async () => {
+  const owner = await createUser('source-role');
+  const overview = await (await handleWorkspaceRequest(owner.setup, authed(owner, '/api/workspace/overview'))).json() as { workspaces: { id: string }[] };
+  const workspaceId = overview.workspaces[0].id;
+  const project = await (await handleWorkspaceRequest(owner.setup, authed(owner, `/api/workspace/workspaces/${workspaceId}/projects`, { method: 'POST', body: {name: 'Role gate'} }))).json() as {id: string};
+  for (const role of ['viewer', 'reviewer'] as const) {
+    await owner.setup.db.updateTable('workspace_members').set({role}).where('workspace_id','=',workspaceId).where('user_id','=',owner.userId).execute();
+    const upload = await handleWorkspaceRequest(owner.setup, authed(owner,`/api/workspace/projects/${project.id}/source`, {method:'POST',body:{files:[{path:'server.ts',content:EXPRESS_APP}]}}));
+    assert.equal(upload.status,403);
+    // The invalid body proves role authorization runs before parsing and fetching a repository.
+    const { importRepositorySnapshot } = await import('../src/platform/source-intel.ts');
+    const actor = await resolveSession(owner.setup, authed(owner,'/'));
+    assert.ok(actor);
+    await assert.rejects(importRepositorySnapshot(owner.setup.db, actor, project.id, {}), (e: unknown) => (e as {status:number}).status===403);
+    const latest = await handleWorkspaceRequest(owner.setup, authed(owner,`/api/workspace/projects/${project.id}/source`));
+    assert.equal(latest.status,200);
+    assert.equal((await latest.json() as {snapshot:null}).snapshot,null);
+  }
+});

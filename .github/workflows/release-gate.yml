@@ -1,0 +1,78 @@
+name: After the Click release gate
+
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      baseline:
+        description: Full immutable baseline commit SHA
+        type: string
+        required: true
+      candidate:
+        description: Full immutable candidate commit SHA
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE_SHA: ${{ inputs.baseline || github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ inputs.candidate || github.event.pull_request.head.sha }}
+    steps:
+      # The normal PR merge ref makes both exact commits available, including
+      # fork PRs. Never use pull_request_target to run candidate code.
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+      - name: Select trusted baseline gate and policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git cat-file -e "$BASE_SHA^{commit}"
+          git cat-file -e "$HEAD_SHA^{commit}"
+          git checkout --detach "$BASE_SHA"
+          if [[ ! -f scripts/atc-release-gate.mjs ]]; then
+            echo "Gate is not installed on baseline yet; bootstrap on a reviewed trusted branch first."
+            exit 2
+          fi
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Collect, compare and enforce reviewed promises
+        shell: bash
+        run: |
+          set -uo pipefail
+          output="$RUNNER_TEMP/atc-evidence"
+          node scripts/atc-release-gate.mjs --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --policy examples/ci/release-policy.json --out "$output"
+          rc=$?
+          if [[ -f "$output/summary.md" ]]; then
+            cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "After the Click: infrastructure or invalid input (exit $rc). No supported verdict." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
+      - name: Retain comparison evidence on pass or failure
+        id: evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: after-the-click-evidence
+          path: ${{ runner.temp }}/atc-evidence
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Link evidence in pull request check summary
+        if: always() && steps.evidence.outputs.artifact-url != ''
+        env:
+          ARTIFACT_URL: ${{ steps.evidence.outputs.artifact-url }}
+        shell: bash
+        run: printf '\n[Download scoped evidence, receipt and reproduction input](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,21 @@
+import {evaluateObligation as evaluate} from '/tmp/atc-arch/src/platform/obligations.ts';
+import {evaluateCount} from '/tmp/atc-arch/src/obligations.ts';
+let n=0, pass=0;
+const context={effectId:'effect',correlationScope:'job'};
+const r=(payload,changes={})=>({id:'read1',collector:'collector',authority:'primary-record',completeness:'full',scope:'job',payloadDigest:'digest',withdrawn:false,payload,recordedAt:'2026-01-01T00:00:00Z',effectId:'effect',...changes});
+function check(name,expectation,evidence,expected,ctx=context){n++;const result=evaluate(JSON.stringify({effect:'booking',expectation}),evidence,ctx);const ok=result.verdict===expected;pass+=ok;console.log(JSON.stringify({name,expected,actual:result.verdict,pass:ok,result}));}
+check('control-single-record','count_at_most_one',[r({rows:[{id:'1'}]})],'supported');
+check('control-partial-single-record','count_at_most_one',[r({rows:[{id:'1'}]},{completeness:'partial'})],'unresolved');
+check('nested-change','same_value_on_repeat',[r({valueBefore:{state:{status:'pending'}},valueAfter:{state:{status:'paid'}}})],'contradicted');
+check('idempotent-no-attempt-pair','no_new_rows_on_repeat',[r({rows:[{id:'1'}]}),r({attempts:[{attempt:1}]},{id:'response',authority:'response'})],'unresolved',{...context,operation:'idempotent_retry'});
+check('investigation-caller-no-operation-context','no_new_rows_on_repeat',[r({rows:[{id:'1'}]})],'unresolved');
+check('missing-correlation-key','count_at_most_one',[r({rows:[{id:'1'}]})],'unresolved',{...context,correlationKey:'expected'});
+check('malformed-row','count_at_most_one',[r({rows:[null]})],'unresolved');
+check('positional-row-no-id','count_exactly_one',[r({rows:[{name:'not-a-durable-id'}]})],'unresolved');
+check('conflicting-complete-counts','count_at_most_one',[r({rows:[]}),r({rows:[{id:'1'}]},{id:'read2'})],'unresolved');
+check('response-other-scope','no_new_rows_on_repeat',[r({rows:[{id:'1'}]}),r({attempts:[{attempt:1,bookingId:'X'},{attempt:2,bookingId:'Y'}]},{authority:'response',scope:'OTHER',id:'response'})],'unresolved',{...context,operation:'idempotent_retry'});
+check('key-order-not-change','count_at_most_one',[r({rows:[{id:'1',x:1,y:2}]}),r({rows:[{id:'1',y:2,x:1}]},{id:'read2'})],'supported');
+console.log(JSON.stringify({n,pass,fail:n-pass}));
+// Independent enumeration oracle: compare all possible true counts within observed bound against predicate.
+let total=0, failed=0; for(const kind of ['eq','lte','gte','exists','absent']) for(let x=0;x<=5;x++) for(let c=0;c<=5;c++) for(const complete of [true,false]) {const possible=complete?[c]:Array.from({length:21-c},(_,i)=>i+c);const states=possible.map(a=>kind==='eq'?a===x:kind==='lte'?a<=x:kind==='gte'?a>=x:kind==='exists'?a>0:a===0);const expected=states.every(Boolean)?'Supported in tested cases':states.every(a=>!a)?'Refuted':'Unresolved';const actual=evaluateCount(kind,x,c,complete);total++;if(actual!==expected){failed++;console.log({kind,x,c,complete,actual,expected});}}console.log(JSON.stringify({oracle:'bounded-exhaustive count logic 0..5, latent counts through 20',total,failed}));
+process.exitCode=n-pass+failed>0?1:0;

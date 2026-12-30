@@ -12,8 +12,9 @@
 //   4. Guidance wording is the actual user-facing text discovered in source,
 //      never a route label; staleness is computed against the project's
 //      latest snapshot revision, never hardcoded false.
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import type { WorkspaceDb } from './db.ts';
+import { EVALUATOR_VERSION } from './obligations.ts';
 import { WorkspaceError, appendAudit, requireProjectMembership, type AuthenticatedRequest } from './workspace.ts';
 
 export interface GuidanceEntry {
@@ -61,6 +62,20 @@ export function selectVerdict(investigations: { id: string; obligation_id: strin
   return selected;
 }
 
+/** Evidence evaluated under superseded semantics remains available as history,
+ * but cannot be shown as current verification without running the current evaluator. */
+async function currentEvaluation(db: WorkspaceDb, investigationId: string, verdict: string | null): Promise<boolean> {
+  if (verdict !== 'supported' && verdict !== 'contradicted') return false;
+  const step = await db.selectFrom('investigation_steps')
+    .where('investigation_id','=',investigationId).where('kind','=','evaluation')
+    .orderBy('seq','desc').orderBy('created_at','desc').select(['detail']).executeTakeFirst();
+  if (!step) return false;
+  try {
+    const evaluation = JSON.parse(step.detail) as {evaluatorVersion?: unknown; verdict?: unknown};
+    return evaluation.evaluatorVersion === EVALUATOR_VERSION && evaluation.verdict === verdict;
+  } catch { return false; }
+}
+
 /** Builds the guidance registry for a project from persisted wording entries
  *  (captured at import from the actual source) joined with the obligations
  *  bound to the same snapshot and source file. Staleness: an entry's
@@ -100,7 +115,9 @@ export async function guidanceRegistry(db: WorkspaceDb, actor: AuthenticatedRequ
       .where('investigation_id', '=', investigation.id)
       .select(['superseded_at'])
       .execute();
-    if (findings.length > 0 && findings.every(finding => finding.superseded_at !== null)) {
+    const decisive = investigation.verdict === 'supported' || investigation.verdict === 'contradicted';
+    if (decisive && (findings.length === 0 || findings.some(finding => finding.superseded_at !== null) ||
+        !await currentEvaluation(db, investigation.id, investigation.verdict))) {
       supersededInvestigations.add(investigation.id);
     }
   }
@@ -184,6 +201,56 @@ export interface ComparisonObligation {
   revisionDigest: string;
   reviewState: string;
   verdict: string | null;
+  /** Context from the exact executed job, null when no comparable observation exists.
+   * Undefined is retained for pure legacy predicate comparisons; the project API always sets it. */
+  executionContext?: string | null;
+}
+
+/** Derive the comparison context from observed runner manifest metadata, never
+ * from a draft binding. Runtime paths, revision digest and correlation UUIDs
+ * differ across releases by design, but scenario and observation semantics must match. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(stableJson).join(',') + ']';
+  if (value !== null && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + stableJson((value as Record<string, unknown>)[key])).join(',') + '}';
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+export function comparisonExecutionContext(raw: string): string | null {
+  try {
+    const manifest = JSON.parse(raw) as {scenario?: unknown; faultSchedule?: unknown; steps?: unknown};
+    if (typeof manifest.scenario !== 'string' || !manifest.scenario.trim() || !Array.isArray(manifest.steps) || !manifest.steps.length) return null;
+    const steps = manifest.steps.map(rawStep => {
+      if (!rawStep || typeof rawStep !== 'object') throw new Error('invalid step');
+      const step = rawStep as {producesEvidence?: unknown};
+      if (!Array.isArray(step.producesEvidence) || !step.producesEvidence.length) throw new Error('no reviewed collector scope');
+      return step.producesEvidence.map(rawCollector => {
+        if (!rawCollector || typeof rawCollector !== 'object') throw new Error('invalid collector');
+        const collector = rawCollector as {collector?: unknown; authority?: unknown; scope?: unknown; uri?: unknown};
+        if (typeof collector.collector !== 'string' || typeof collector.authority !== 'string' || typeof collector.scope !== 'string') throw new Error('invalid collector scope');
+        let semanticBinding: string | null = null;
+        if (collector.authority === 'primary-record' || collector.authority === 'response') {
+          const config = JSON.parse(typeof collector.uri === 'string' ? collector.uri : 'null') as Record<string, unknown> | null;
+          if (!config) throw new Error('collector contract missing');
+          if (collector.collector === 'sqlite' && config.kind === 'sqlite-readback-v1') {
+            if (typeof config.table !== 'string' || typeof config.idColumn !== 'string' || typeof config.correlationColumn !== 'string' || typeof config.operation !== 'string') throw new Error('malformed readback binding');
+            semanticBinding = stableJson({kind:config.kind,table:config.table,idColumn:config.idColumn,correlationColumn:config.correlationColumn,
+              operation:config.operation,fixedScope:config.fixedScope??null,jsonState:config.jsonState??null,fresh:config.fresh===true});
+          } else if (collector.collector === 'http' && config.kind === 'http-readback-v1') {
+            if (typeof config.endpoint !== 'string' || typeof config.operation !== 'string' || (typeof config.correlationField === 'string') === (typeof config.correlationHeader === 'string') || typeof config.outcomeIdField !== 'string') throw new Error('malformed response binding');
+            semanticBinding = stableJson({kind:config.kind,endpoint:config.endpoint,operation:config.operation,correlationField:config.correlationField??null,correlationHeader:config.correlationHeader??null,responseCorrelationField:config.responseCorrelationField??null,
+              outcomeIdField:config.outcomeIdField,body:config.body??null,timeoutMs:config.timeoutMs??null});
+          } else throw new Error('unknown collector contract');
+        }
+        // Keep actual user data and secrets out of even the internal comparison identity.
+        const bindingDigest = semanticBinding === null ? null : createHash('sha256').update(semanticBinding).digest('hex');
+        return [collector.collector, collector.authority, collector.scope,bindingDigest];
+      }).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    });
+    const schedule = typeof manifest.faultSchedule === 'string' ? manifest.faultSchedule : manifest.scenario;
+    return JSON.stringify({scenario:manifest.scenario,schedule,steps});
+  } catch { return null; }
 }
 
 /** Compares reviewed obligation outcomes between two revisions (Build 33A.1).
@@ -212,6 +279,16 @@ export function compareObligations(reference: ComparisonObligation[], candidate:
       continue;
     }
     const candidateObligation = matches[0];
+    // A completed result is not evidence for a different fault schedule or
+    // collector scope; historical runs lacking this context must be re-run.
+    if ((referenceObligation.executionContext !== undefined || candidateObligation.executionContext !== undefined) &&
+        (!referenceObligation.executionContext || !candidateObligation.executionContext ||
+         referenceObligation.executionContext !== candidateObligation.executionContext)) {
+      rows.push({ obligationId: referenceObligation.id, kind: referenceObligation.kind, title: referenceObligation.title,
+        referenceState: referenceObligation.verdict ?? null, candidateState: candidateObligation.verdict ?? null,
+        transition: 'unresolved', ambiguity: 'Missing or incompatible executed fault schedule or collector scope; run comparable reviewed experiments.' });
+      continue;
+    }
     const referenceState = referenceObligation.verdict ?? null;
     const candidateState = candidateObligation.verdict ?? null;
     let transition: ComparisonTransition;
@@ -238,7 +315,9 @@ export function compareObligations(reference: ComparisonObligation[], candidate:
   const summary = Object.fromEntries([
     'newly_supported', 'newly_contradicted', 'still_contradicted', 'possible_fix', 'unresolved', 'applicability_changed', 'unchanged_supported'
   ].map(key => [key, rows.filter(row => row.transition === key).length])) as Record<ComparisonTransition, number>;
-  return { referenceDigest: '', candidateDigest: '', compatible: true, incompatibilityReason: null, rows, summary };
+  const incompatibleContext = rows.some(row => row.ambiguity?.startsWith('Missing or incompatible'));
+  return { referenceDigest: '', candidateDigest: '', compatible: !incompatibleContext,
+    incompatibilityReason: incompatibleContext ? 'Completed executions have missing or incompatible investigation context.' : null, rows, summary };
 }
 
 export async function compareProjectSnapshots(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, referenceSnapshotId: string, candidateSnapshotId: string): Promise<ReleaseComparison> {
@@ -258,7 +337,27 @@ export async function compareProjectSnapshots(db: WorkspaceDb, actor: Authentica
       .select(['id', 'obligation_id', 'verdict', 'status', 'created_at'])
       .execute();
     const selected = selectVerdict(investigationRows as never);
-    return rows.map(row => ({
+    return Promise.all(rows.map(async row => {
+      const chosen = selected.get(row.id);
+      let executionContext: string | null = null;
+      let verdict = chosen?.verdict ?? null;
+      if (chosen) {
+        const findings = await db.selectFrom('findings').where('investigation_id','=',chosen.investigationId)
+          .select(['superseded_at']).execute();
+        // Any invalidated supporting finding conservatively invalidates active comparison.
+        if (findings.length === 0 || findings.some(finding => finding.superseded_at !== null) || !await currentEvaluation(db, chosen.investigationId, verdict)) verdict = null;
+        else {
+          const jobs = await db.selectFrom('investigation_steps')
+            .innerJoin('execution_jobs','execution_jobs.id','investigation_steps.job_id')
+            .where('investigation_steps.investigation_id','=',chosen.investigationId)
+            .where('execution_jobs.project_id','=',projectId)
+            .where('execution_jobs.status','=','complete')
+            .select(['execution_jobs.manifest','execution_jobs.id']).distinct().execute();
+          const contexts = jobs.map(job => comparisonExecutionContext(job.manifest));
+          if (contexts.length > 0 && contexts.every(value => value !== null && value === contexts[0])) executionContext = contexts[0];
+        }
+      }
+      return {
       id: row.id,
       kind: row.kind,
       title: row.title,
@@ -267,7 +366,9 @@ export async function compareProjectSnapshots(db: WorkspaceDb, actor: Authentica
       operation: row.operation,
       revisionDigest: row.revision_digest,
       reviewState: row.review_state,
-      verdict: selected.get(row.id)?.verdict ?? null
+      verdict,
+      executionContext
+      };
     }));
   };
   const referenceObligations = await loadObligations(referenceSnapshotId);
@@ -278,10 +379,10 @@ export async function compareProjectSnapshots(db: WorkspaceDb, actor: Authentica
   // reviewed obligations on both sides.
   const selfCheck = reference.digest === candidate.digest;
   const reviewed = referenceObligations.every(obligation => obligation.reviewState === 'approved') && candidateObligations.every(obligation => obligation.reviewState === 'approved');
-  const compatible = !selfCheck && reviewed;
+  const compatible = !selfCheck && reviewed && comparison.compatible;
   const incompatibilityReason = selfCheck
     ? 'Self-check: both sides reference the same revision. A release comparison requires a distinct candidate revision.'
-    : reviewed ? null : 'Unreviewed obligations participate: approve the obligations on both revisions before treating the comparison as a verified release comparison.';
+    : reviewed ? comparison.incompatibilityReason : 'Unreviewed obligations participate: approve the obligations on both revisions before treating the comparison as a verified release comparison.';
   const result: ReleaseComparison = { ...comparison, referenceDigest: reference.digest, candidateDigest: candidate.digest, compatible, incompatibilityReason };
   const workspaceId = await projectWorkspaceId(db, projectId);
   await appendAudit(db, workspaceId, actor.user.id, 'comparison.created', randomUUID(), JSON.stringify({ projectId, referenceSnapshotId, candidateSnapshotId, compatible }));

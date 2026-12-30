@@ -116,8 +116,23 @@ test('guidance registry: superseded verification propagates from evidence withdr
     superseded_at: null, superseded_reason: null, created_at: now
   }).execute();
   let registry = await guidanceRegistry(harness.setup.db, await realSession(harness) as never, harness.projectId);
+  assert.equal(registry.flatMap(entry => entry.obligations).find(obligation => obligation.id === target.id)?.verification, 'superseded',
+    'old positive verdicts without a current recorded evaluation must not be presented as verified');
+  await harness.setup.db.insertInto('investigation_steps').values({
+    id:'step-' + randomUUID(),investigation_id:investigationId,seq:1,kind:'evaluation',
+    detail:JSON.stringify({evaluatorVersion:'atc-eval-5',verdict:'supported'}),job_id:null,evidence_ids:'[]',state:'done',created_at:now
+  }).execute();
+  registry = await guidanceRegistry(harness.setup.db, await realSession(harness) as never, harness.projectId);
+  assert.equal(registry.flatMap(entry => entry.obligations).find(obligation => obligation.id === target.id)?.verification,'superseded',
+    'a known historical evaluator cannot be treated as the current one');
+  const {EVALUATOR_VERSION} = await import('../src/platform/obligations.ts');
+  await harness.setup.db.insertInto('investigation_steps').values({
+    id:'step-' + randomUUID(),investigation_id:investigationId,seq:2,kind:'evaluation',
+    detail:JSON.stringify({evaluatorVersion:EVALUATOR_VERSION,verdict:'supported'}),job_id:null,evidence_ids:'[]',state:'done',created_at:now
+  }).execute();
+  registry = await guidanceRegistry(harness.setup.db, await realSession(harness) as never, harness.projectId);
   const entryWithVerdict = registry.flatMap(entry => entry.obligations).find(obligation => obligation.id === target.id);
-  assert.equal(entryWithVerdict?.verification, 'verified', 'the supported verdict is shown as verified before withdrawal');
+  assert.equal(entryWithVerdict?.verification, 'verified', 'current supported verdict is shown as verified before withdrawal');
   // Withdraw: supersede the finding (the same propagation withdrawal performs).
   await harness.setup.db.updateTable('findings').set({
     superseded_at: now, superseded_reason: 'evidence withdrawn'

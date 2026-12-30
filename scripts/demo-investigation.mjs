@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { createHash as collectorHash } from 'node:crypto';
+import { readFileSync as collectorRead } from 'node:fs';
 // Campaign · local demonstration driver.
 //
 // Runs the complete product workflow in-process on this machine WITHOUT any
@@ -70,7 +72,7 @@ await api(`/api/workspace/projects/${project.id}/bindings`, 'POST', {
   startupManifest: JSON.stringify(['node', 'fixtures/retry-probe-target.mjs']),
   readinessCheck: 'process-exit-after-evidence',
   authorizedEndpoints: JSON.stringify(['POST /bookings', 'GET /bookings']),
-  collectorConfig: JSON.stringify(['sqlite', 'http']),
+  collectorConfig: JSON.stringify({version:1,scriptSha256:collectorHash('sha256').update(collectorRead('fixtures/retry-probe-target.mjs')).digest('hex'),sqlite:{file:'probe.db',table:'bookings',idColumn:'id',correlationColumn:'correlation_key',fresh:true}}),
   runtimeBudgetMs: 90000,
   consent: true
 });

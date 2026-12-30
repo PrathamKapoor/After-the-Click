@@ -1,0 +1,116 @@
+// Phases 4–6 · execution mappings, runner control plane, collector SDK.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createAuthSetup, initializeAuthStorage } from '../src/platform/auth.ts';
+import { handleWorkspaceRequest, resolveSession, handleRunnerRequest } from '../src/platform/workspace-http.ts';
+import type { AuthSetup } from '../src/platform/auth.ts';
+
+const ORIGIN = 'http://localhost:4174';
+const PASSWORD = 'Str0ngPass!x';
+
+type Available = Extract<AuthSetup, { available: true }>;
+
+interface User { setup: Available; cookies: string; userId: string }
+
+async function createUser(tag: string): Promise<User> {
+  const setup = createAuthSetup({
+    environment: {
+      databaseUrl: 'sqlite-memory://exec-test',
+      googleClientId: 'test-client-id', googleClientSecret: 'test-client-secret',
+      authSecret: 'test-secret-for-unit-tests-only', allowTestPasswordAuth: true,
+      rateLimitEnabled: false, publicOrigin: ORIGIN
+    },
+    databaseConfig: { sqliteFile: ':memory:' }
+  }) as Available;
+  await initializeAuthStorage(setup);
+  const email = `${tag}-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
+  const response = await setup.auth.handler(new Request(ORIGIN + '/api/auth/sign-up/email', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN },
+    body: JSON.stringify({ email, password: PASSWORD, name: 'User ' + tag })
+  }));
+  assert.equal(response.status, 200);
+  const cookies = response.headers.getSetCookie().map(cookie => cookie.split(';')[0]).join('; ');
+  const session = await resolveSession(setup, new Request(ORIGIN + '/', { headers: { cookie: cookies } }));
+  assert.ok(session);
+  return { setup, cookies, userId: session.user.id };
+}
+
+function authed(user: { cookies: string }, path: string, init?: { method?: string; body?: unknown }): Request {
+  return new Request(ORIGIN + path, {
+    method: init?.method ?? 'GET',
+    headers: { 'content-type': 'application/json', cookie: user.cookies },
+    body: init?.body === undefined ? undefined : JSON.stringify(init.body)
+  });
+}
+
+async function runnerFetch(setup: Available, token: string, path: string, body: unknown, method = 'POST'): Promise<Response> {
+  return await handleRunnerRequest(setup, new Request(ORIGIN + path, {
+    method, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  }));
+}
+
+async function fixtureProject(user: User, tag: string): Promise<{ projectId: string; workspaceId: string; snapshotId: string }> {
+  const overview = await (await handleWorkspaceRequest(user.setup, authed(user, '/api/workspace/overview'))).json() as { workspaces: { id: string }[] };
+  const workspaceId = overview.workspaces[0].id;
+  const project = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/workspaces/${workspaceId}/projects`, { method: 'POST', body: { name: 'Exec ' + tag } }))).json() as { id: string };
+  const snapshot = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${project.id}/source`, {
+    method: 'POST', body: { origin: 'upload', files: [{ path: 'server.js', content: "app.post('/bookings', h);\n" }] }
+  }))).json() as { snapshotId: string };
+  return { projectId: project.id, workspaceId, snapshotId: snapshot.snapshotId };
+}
+
+const MANIFEST = {
+  revisionDigest: 'a'.repeat(64),
+  scenario: 'booking pickup',
+  steps: [
+    { argv: ['node', '-e', 'process.stdout.write("pickup step ok")'], timeoutMs: 30000 },
+    {
+      argv: ['node', '-e', 'process.stdout.write("evidence step")'],
+      producesEvidence: [{ collector: 'sqlite', scope: 'bookings table after run', authority: 'primary-record', uri: '' }]
+    }
+  ],
+  budgets: { totalTimeoutMs: 60000, maxBufferBytes: 1048576 }
+};
+
+test('completed job accepts replay and changes durable result', async () => {
+  const user = await createUser('replay'); const {projectId} = await fixtureProject(user,'replay');
+  const api = (path, body, method='POST') => handleWorkspaceRequest(user.setup,authed(user, '/api/workspace/projects/'+projectId+path,{method,body}));
+  const {token} = await (await api('/runners',{})).json();
+  const {id} = await (await api('/jobs',{manifest:MANIFEST})).json();
+  await runnerFetch(user.setup,token,'/api/runner/poll',{});
+  let r=await runnerFetch(user.setup,token,'/api/runner/jobs/'+id+'/complete',{ok:true,result:{original:true},evidence:[{collector:'sqlite',payload:{rows:[]}}]});
+  assert.equal(r.status,200);
+  r=await runnerFetch(user.setup,token,'/api/runner/jobs/'+id+'/complete',{ok:false,failure:'late duplicate',evidence:[{collector:'sqlite',payload:{rows:[]}}]});
+  const reply=await r.json();
+  const state=await (await api('/jobs/'+id,undefined,'GET')).json();
+  const e=await (await api('/jobs/'+id+'/evidence',undefined,'GET')).json();
+  console.log('REPLAY',JSON.stringify({reply,status:state.status,evidence:e.evidence.length}));
+  assert.equal(reply.accepted,false,'duplicate completion must not mutate terminal state');
+});
+test('fresh heartbeat cannot protect old lease', async () => {
+  const user=await createUser('lease');const {projectId}=await fixtureProject(user,'lease');
+  const api=(path,body)=>handleWorkspaceRequest(user.setup,authed(user,'/api/workspace/projects/'+projectId+path,{method:'POST',body}));
+  const a=await (await api('/runners',{})).json(),b=await(await api('/runners',{})).json();
+  const {id}=await(await api('/jobs',{manifest:MANIFEST})).json();
+  await runnerFetch(user.setup,a.token,'/api/runner/poll',{});
+  await user.setup.db.updateTable('execution_jobs').set({leased_at:new Date(Date.now()-121000).toISOString(),heartbeat_at:new Date().toISOString(),status:'running'}).where('id','=',id).execute();
+  const r=await(await runnerFetch(user.setup,b.token,'/api/runner/poll',{})).json();
+  console.log('LEASE',JSON.stringify({reclaimed:r.lease?.id===id}));
+  assert.equal(r.lease,null,'active heartbeat must prevent lease reassignment');
+});
+
+test('raw job queue refuses job lacking approved binding', async () => {
+  const u=await createUser('consent'); const {projectId}=await fixtureProject(u,'consent');
+  const r=await handleWorkspaceRequest(u.setup,authed(u,'/api/workspace/projects/'+projectId+'/jobs',{method:'POST',body:{manifest:MANIFEST}}));
+  console.log('UNBOUND',r.status); assert.notEqual(r.status,201);
+});
+test('viewer may not cancel a job', async () => {
+  const u=await createUser('viewer'); const {projectId,workspaceId}=await fixtureProject(u,'viewer');
+  const r=await handleWorkspaceRequest(u.setup,authed(u,'/api/workspace/projects/'+projectId+'/jobs',{method:'POST',body:{manifest:MANIFEST}}));
+  const {id}=await r.json();
+  await u.setup.db.updateTable('workspace_members').set({role:'viewer'}).where('workspace_id','=',workspaceId).execute();
+  const cancel=await handleWorkspaceRequest(u.setup,authed(u,'/api/workspace/projects/'+projectId+'/jobs/'+id,{method:'DELETE'}));
+  console.log('VIEWER_CANCEL',cancel.status);assert.equal(cancel.status,403);
+});

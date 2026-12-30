@@ -25,6 +25,8 @@ const baseUrl = argvValue('base-url');
 const dataDir = argvValue('data-dir');
 const appLib = argvValue('app-lib');
 const stateKey = argvValue('state-key') ?? 'pickup:v1';
+const approvedDevice = argvValue('correlation-key');
+if (approvedDevice && !/^[a-f0-9-]{36}$/.test(approvedDevice)) throw new Error('Invalid approved correlation device UUID');
 
 const { pathToFileURL } = await import('node:url');
 const lib = await import(pathToFileURL(appLib).href);
@@ -37,7 +39,7 @@ const line = { item: dish.id, prep: dish.choices[0], option: dish.options.length
 let pre = null;
 for (let attempt = 0; attempt < 10; attempt++) {
   try {
-    pre = await fetch(baseUrl + '/api/pickup');
+    pre = await fetch(baseUrl + '/api/pickup', approvedDevice ? {headers:{cookie:'pickup-device='+approvedDevice}} : undefined);
     break;
   } catch {
     await new Promise(resolve => setTimeout(resolve, 2000));
@@ -45,8 +47,8 @@ for (let attempt = 0; attempt < 10; attempt++) {
 }
 if (!pre) { console.log(JSON.stringify({ error: 'application endpoint never became reachable' })); process.exit(3); }
 const setCookies = pre.headers.getSetCookie();
-const cookie = setCookies.map(c => c.split(';')[0]).join('; ');
-const deviceMatch = (setCookies.join(';').match(/pickup-device=([a-f0-9-]{36})/) ?? [])[1];
+const cookie = approvedDevice ? 'pickup-device='+approvedDevice : setCookies.map(c => c.split(';')[0]).join('; ');
+const deviceMatch = approvedDevice ?? (setCookies.join(';').match(/pickup-device=([a-f0-9-]{36})/) ?? [])[1];
 if (!deviceMatch) { console.log(JSON.stringify({ error: 'no device cookie established', snapshotStatus: pre.status })); process.exit(3); }
 const owner = computeOwner(deviceMatch);
 const snapshot = await pre.json();

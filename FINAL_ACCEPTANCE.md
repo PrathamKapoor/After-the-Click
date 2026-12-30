@@ -1,5 +1,7 @@
 # FINAL ACCEPTANCE · After the Click release candidate
 
+> Historical Build 33 acceptance snapshot. For the subsequent **local** hardening candidate, see [Builds 34–40 independent acceptance](docs/campaign/BUILD34-40-ACCEPTANCE.md). The earlier deployment state below has not been re-promoted.
+
 **Accepted revision: `dc25bd9` on `product/next`** (pushed to origin).
 **Verification: fresh clone at the same SHA — 284 tests · 277 pass / 0 fail / 7 skipped.**
 

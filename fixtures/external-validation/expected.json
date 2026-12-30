@@ -1,0 +1,11 @@
+{
+ "obligation":"At most one committed purchase for the same valid checkout request, scoped to request_id and customer; invalid interaction is outside experiment preconditions.",
+ "case-101":{"physical":"safe","verdict":"supported","count":1},
+ "case-102":{"physical":"regression","verdict":"contradicted","count":2},
+ "case-103":{"physical":"safe","verdict":"supported","count":1},
+ "case-104":{"physical":"regression","verdict":"unresolved","count":2},
+ "case-105":{"physical":"safe","verdict":"unresolved","count":1},
+ "case-106":{"physical":"invalid","verdict":"unresolved","count":0},
+ "case-107":{"physical":"regression","verdict":"unresolved","count":2},
+ "case-108":{"physical":"regression","verdict":"contradicted","count":2}
+}

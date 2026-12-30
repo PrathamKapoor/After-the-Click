@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import ExecutionOnboarding from './ExecutionOnboarding';
 import { type WorkspaceOverview, type AtcSession } from './platform/authClient';
 
 interface Project { id: string; name: string; created_at: string; onboarding_step?: string }
@@ -34,6 +35,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   const [notice, setNotice] = useState<string | null>(null);
   const [newProject, setNewProject] = useState('');
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
+  const projectRef = useRef<string | null>(null);
   const [snapshot, setSnapshot] = useState<SourceSnapshot | null>(null);
   const [importing, setImporting] = useState(false);
   const [mappings, setMappings] = useState<Mapping[] | null>(null);
@@ -50,9 +52,36 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   const [guidanceFilter, setGuidanceFilter] = useState('');
   const [comparison, setComparison] = useState<ReleaseComparison | null>(null);
   const [compareError, setCompareError] = useState<string | null>(null);
+  function resetProjectViews() {
+    setContracts(null); setInvestigations(null); setSnapshot(null); setMappings(null);
+    setObligations(null); setRuns(null); setGuidance(null); setGuidanceFilter('');
+    setOpenRun(null); setAutoAdvance(false); setComparison(null); setCompareError(null);
+    setJobs(null); setJobStatus({}); setEvidence({});
+  }
+  function chooseProject(project: string | null) {
+    if (project === projectRef.current) return;
+    projectRef.current = project;
+    setSelectedProject(project); resetProjectViews(); setNotice(null);
+  }
+  function refreshSourceViews(project: string) {
+    if (project !== projectRef.current) return;
+    setSnapshot(null); setMappings(null); setObligations(null); setRuns(null); setGuidance(null);
+    setComparison(null); setOpenRun(null); setAutoAdvance(false); setJobStatus({}); setEvidence({});
+    fetch('/api/workspace/projects/'+project+'/source', {cache:'no-store'}).then(r=>r.ok?r.json():null)
+      .then(data=>{if(project===projectRef.current&&data?.digest)setSnapshot(data as SourceSnapshot)}).catch(()=>null);
+    fetch('/api/workspace/projects/'+project+'/mappings', {cache:'no-store'}).then(r=>r.ok?r.json():null)
+      .then(data=>{if(project===projectRef.current&&data)setMappings(data.mappings??[])}).catch(()=>null);
+    fetch('/api/workspace/projects/'+project+'/obligations', {cache:'no-store'}).then(r=>r.ok?r.json():null)
+      .then(data=>{if(project===projectRef.current&&data)setObligations(data.obligations??[])}).catch(()=>null);
+    fetch('/api/workspace/projects/'+project+'/guidance', {cache:'no-store'}).then(r=>r.ok?r.json():null)
+      .then(data=>{if(project===projectRef.current&&data)setGuidance(data.guidance??[])}).catch(()=>null);
+    fetch('/api/workspace/projects/'+project+'/investigation-runs', {cache:'no-store'}).then(r=>r.ok?r.json():null)
+      .then(data=>{if(project===projectRef.current&&data)setRuns(data.investigations??[])}).catch(()=>null);
+  }
+
 
   useEffect(() => {
-    if (!workspaceId) { setProjects(null); setAudit(null); return; }
+    if (!workspaceId) { setProjects(null); setAudit(null); chooseProject(null); return; }
     let cancelled = false;
     fetch(`/api/workspace/workspaces/${workspaceId}/projects`, { cache: 'no-store' })
       .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
@@ -105,7 +134,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     const timer = setInterval(async () => {
       await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/advance`, { method: 'POST' }).catch(() => null);
       const detail = await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}`, { cache: 'no-store' }).then(r => r.json()).catch(() => null);
-      if (detail) {
+      if (detail && selectedProject===projectRef.current) {
         setOpenRun(detail as InvestigationDetail);
         if (!['planning', 'running', 'awaiting_runner'].includes((detail as InvestigationDetail).status)) {
           setAutoAdvance(false);
@@ -131,8 +160,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         const data = await response.json() as { candidates: Candidate[] };
         setNotice('Repository connected. ' + data.candidates.length + ' structural candidates discovered at the exact commit.');
         onRefresh();
-        fetch(`/api/workspace/projects/${selectedProject}/source`, { cache: 'no-store' })
-          .then(r => r.json()).then(d => { if (d?.digest) setSnapshot(d as SourceSnapshot); });
+        refreshSourceViews(selectedProject);
       } else {
         const body = await response.json().catch(() => ({}));
         setNotice('Repository connect failed: ' + String(body.message ?? response.status));
@@ -146,10 +174,12 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     const response = await fetch(`/api/workspace/projects/${selectedProject}/mappings/${mappingId}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision })
     });
+    if (selectedProject !== projectRef.current) return;
     if (response.ok) {
+      setNotice('Mapping '+decision+'. Confirmation records human review of the source path, not runtime evidence.');
       fetch(`/api/workspace/projects/${selectedProject}/mappings`, { cache: 'no-store' })
-        .then(r => r.json()).then(d => setMappings(d.mappings ?? []));
-    }
+        .then(r => r.json()).then(d => {if(selectedProject===projectRef.current)setMappings(d.mappings??[])});
+    } else setNotice('Mapping review failed ('+response.status+'). Nothing was approved.');
   }
 
   async function createMappingFromCandidate(candidate: Candidate) {
@@ -170,9 +200,12 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       })
     });
     if (response.ok) {
-      const mapping = await response.json() as { id: string };
-      setNotice('Mapping drafted from the candidate. Confirm or reject it below.');
-      await reviewMapping(mapping.id, 'confirmed');
+      await response.json();
+      if(selectedProject!==projectRef.current)return;
+      setNotice('Mapping drafted from the candidate. Confirm or reject it below; no review has been recorded yet.');
+      fetch(`/api/workspace/projects/${selectedProject}/mappings`, { cache: 'no-store' })
+        .then(r=>r.json()).then(d=>{if(selectedProject===projectRef.current)setMappings(d.mappings??[])});
+    } else if(selectedProject===projectRef.current){setNotice('Mapping draft failed ('+response.status+').');
     }
   }
 
@@ -228,6 +261,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     if (response.ok) {
       const run = await response.json() as { id: string };
       const detail = await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${run.id}`, { cache: 'no-store' }).then(r => r.json());
+      if(selectedProject!==projectRef.current)return;
       setOpenRun(detail as InvestigationDetail);
       setAutoAdvance(true);
       setNotice('Investigation started. The timeline below shows each planned and executed step.');
@@ -236,6 +270,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
 
   async function openInvestigation(runId: string) {
     const detail = await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${runId}`, { cache: 'no-store' }).then(r => r.json());
+    if(selectedProject!==projectRef.current)return;
     setOpenRun(detail as InvestigationDetail);
     setAutoAdvance(false);
   }
@@ -248,7 +283,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       const payload: { path: string; content: string }[] = [];
       let total = 0;
       for (const file of Array.from(files).slice(0, 400)) {
-        if (total + file.size > 3 * 1024 * 1024) { setNotice('Selection exceeds the 4 MB import budget.'); setImporting(false); return; }
+        if (total + file.size > 3 * 1024 * 1024) { setNotice('Selection exceeds the 3 MiB import budget.'); setImporting(false); return; }
         total += file.size;
         payload.push({ path: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name, content: await file.text() });
       }
@@ -261,8 +296,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         const data = await response.json() as { digest: string; candidates: Candidate[] };
         setNotice('Source imported. ' + data.candidates.length + ' structural candidates found. Nothing here is verified runtime truth yet.');
         onRefresh();
-        fetch(`/api/workspace/projects/${selectedProject}/source`, { cache: 'no-store' })
-          .then(r => r.json()).then(d => { if (d?.digest) setSnapshot(d as SourceSnapshot); });
+        refreshSourceViews(selectedProject);
       } else {
         const body = await response.json().catch(() => ({}));
         setNotice(response.status === 413 ? 'Import too large.' : 'Source import failed: ' + String(body.message ?? response.status));
@@ -284,7 +318,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       setNotice('Project created.');
       onRefresh();
       const data = await response.json();
-      if (data?.id) setSelectedProject(data.id);
+      if (data?.id) chooseProject(data.id);
       fetch(`/api/workspace/workspaces/${workspaceId}/projects`, { cache: 'no-store' })
         .then(r => r.json()).then(d => setProjects(d.projects ?? []));
     } else {
@@ -353,11 +387,12 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     <p className="workspace-intro">A persistent personal workspace keeps reviewed promises and investigations across visits. The public demo below stays anonymous and disposable either way.</p>
     {notice && <p role="status" className="workspace-notice">{notice}</p>}
     <div className="workspace-grid">
+      <ExecutionOnboarding key={(selectedProject??'none')+':'+(snapshot?.digest??'none')} projectId={selectedProject} revision={snapshot?.digest??null} state={{source:!!snapshot,interaction:!!mappings?.some(m=>m.state==='confirmed'&&m.revision_digest===snapshot?.digest),obligation:!!obligations?.some(o=>o.review_state==='approved'&&o.revision_digest===snapshot?.digest),run:!!runs?.some(r=>r.verdict!==null)}} onApproved={()=>setNotice('Execution binding recorded. Select a current approved obligation to run an investigation.')}/>
       <div className="workspace-card">
         <h3>Projects</h3>
         {projects === null ? <p className="workspace-empty">Projects unavailable.</p> : projects.length === 0 ? <p className="workspace-empty">No projects yet.</p> : (
           <ul className="workspace-list">{projects.map(project =>
-            <li key={project.id}><button type="button" className={selectedProject === project.id ? 'selected' : ''} onClick={() => setSelectedProject(project.id)}>{project.name}</button></li>
+            <li key={project.id}><button type="button" className={selectedProject === project.id ? 'selected' : ''} onClick={() => chooseProject(project.id)}>{project.name}</button></li>
           )}</ul>
         )}
         <form className="workspace-inline-form" onSubmit={e => { e.preventDefault(); void createProject(); }}>
@@ -394,7 +429,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           <button type="button" className="secondary-button" onClick={() => void saveInvestigation()}>Record investigation</button>
         </div>}
       </div>
-      <div className="workspace-card workspace-card-wide">
+      <div className="workspace-card workspace-card-wide" id="connect-source">
         <h3>Repository connection{selectedProject ? '' : ' · select a project'}</h3>
         <p className="workspace-empty">Connect an authorized public GitHub repository to snapshot its exact commit and discover candidates. Private repositories need a scoped read-only token configured on the server.</p>
         {selectedProject && <form className="workspace-inline-form" onSubmit={e => { e.preventDefault(); void importRepository(); }}>
@@ -406,7 +441,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         </form>}
         {importing && <p className="workspace-empty" role="status">Fetching and analysing the repository archive…</p>}
       </div>
-      <div className="workspace-card workspace-card-wide">
+      <div className="workspace-card workspace-card-wide" id="source-discovery">
         <h3>Source discovery{selectedProject ? '' : ' · select a project'}</h3>
         <p className="workspace-empty">Import JavaScript/TypeScript or Python files to discover routes, client calls, durable-effect candidates and interaction handlers. Discoveries are static or inferred structural facts — never verified runtime behaviour.</p>
         {selectedProject && <div className="workspace-form">
@@ -429,7 +464,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           {snapshot && snapshot.candidates.length > 0 && (
             <div className="workspace-form">
               <h4 className="workspace-subheading">Draft a mapping from a candidate</h4>
-              <select className="workspace-select" defaultValue="" onChange={e => {
+              <select className="workspace-select" aria-label="Draft mapping candidate" defaultValue="" onChange={e => {
                 const candidate = snapshot.candidates.find(entry => entry.id === e.target.value);
                 if (candidate) void createMappingFromCandidate(candidate);
                 e.currentTarget.value = '';
@@ -443,8 +478,8 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           )}
         </div>}
       </div>
-      <div className="workspace-card workspace-card-wide">
-        <h3>Execution mappings</h3>
+      <div className="workspace-card workspace-card-wide" id="review-interaction">
+        <h3>Execution mappings</h3><p className="workspace-empty"><a href="#source-discovery">Choose a discovered interaction</a>, then explicitly confirm its current mapping below.</p>
         {mappings === null ? <p className="workspace-empty">Mappings unavailable.</p> : mappings.length === 0 ? <p className="workspace-empty">No mappings yet. Map a discovered candidate to review its execution path.</p> : (
           <ul className="workspace-list workspace-rows">{mappings.map(mapping =>
             <li key={mapping.id}>
@@ -452,7 +487,9 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
               <span className="workspace-actions-cell">
                 <span className={'workspace-state prov-' + mapping.provenance}>{mapping.provenance}</span>
                 <span className={'workspace-state state-' + mapping.state}>{mapping.state}</span>
-                {mapping.state === 'stale' && <small>re-confirm against the latest snapshot</small>}
+                {mapping.revision_digest === snapshot?.digest && ['draft','rejected'].includes(mapping.state) && <button type="button" className="text-button" onClick={()=>void reviewMapping(mapping.id,'confirmed')}>Confirm mapping</button>}
+                {mapping.revision_digest === snapshot?.digest && ['draft','confirmed'].includes(mapping.state) && <button type="button" className="text-button" onClick={()=>void reviewMapping(mapping.id,'rejected')}>Reject mapping</button>}
+                {(mapping.state === 'stale'||mapping.revision_digest!==snapshot?.digest) && <small>Historical mapping — draft against the latest source before review.</small>}
               </span>
             </li>
           )}</ul>
@@ -496,7 +533,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
               method: 'POST', headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ referenceSnapshotId: source.id, candidateSnapshotId: source.id })
             });
-            if (response.ok) setComparison(await response.json());
+            if (response.ok) {const result=await response.json();if(selectedProject===projectRef.current)setComparison(result);}
             else setCompareError('Comparison failed: ' + response.status);
           }}>Compare current snapshot against itself (self-check)</button>
         )}
@@ -511,7 +548,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           )}</ul>
         </div>}
       </div>
-      <div className="workspace-card workspace-card-wide">
+      <div className="workspace-card workspace-card-wide" id="review-promise">
         <h3>Obligations{selectedProject ? '' : ' · select a project'}</h3>
         <p className="workspace-empty">Typed correctness candidates derived from discovery: at-most-once effects, idempotent retries, duplicate resources and jobs. Review them before an investigation runs — unreviewed candidates still carry their provenance and limits.</p>
         {selectedProject && snapshot && <button type="button" className="secondary-button" onClick={() => void proposeObligationsForSnapshot()}>Propose obligations from the current snapshot</button>}
@@ -521,14 +558,15 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
               <span><strong>{obligation.title}</strong><small>{obligation.limitations}</small></span>
               <span className="workspace-actions-cell">
                 <span className={'workspace-state state-' + obligation.review_state}>{obligation.review_state}</span>
-                {obligation.review_state === 'discovered' && <button type="button" className="text-button" onClick={() => void reviewObligationState(obligation.id, 'approved')}>Approve</button>}
-                <button type="button" className="secondary-button workspace-start-button" disabled={obligation.review_state !== 'approved'} onClick={() => void startInvestigation(obligation.id)}>Investigate</button>
+                {obligation.revision_digest!==snapshot?.digest && <small>Historical source revision — review a current candidate first.</small>}
+                {obligation.review_state === 'discovered' && obligation.revision_digest===snapshot?.digest && <button type="button" className="text-button" onClick={() => void reviewObligationState(obligation.id, 'approved')}>Approve</button>}
+                <button type="button" className="secondary-button workspace-start-button" disabled={obligation.review_state !== 'approved'||obligation.revision_digest!==snapshot?.digest} onClick={() => void startInvestigation(obligation.id)}>Investigate</button>
               </span>
             </li>
           )}</ul>
         )}
       </div>
-      <div className="workspace-card workspace-card-wide">
+      <div className="workspace-card workspace-card-wide" id="run-investigation">
         <h3>Investigations</h3>
         {runs === null ? <p className="workspace-empty">Runs unavailable.</p> : runs.length === 0 ? <p className="workspace-empty">No investigations yet. Approve an obligation and start one — the engine plans, executes a controlled experiment and reports what the evidence supports.</p> : (
           <ul className="workspace-list workspace-rows">{runs.slice(0, 12).map(run =>

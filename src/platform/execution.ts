@@ -122,7 +122,7 @@ export interface RunnerRegistration {
 
 export async function registerRunner(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, capabilities: unknown): Promise<RunnerRegistration> {
   const project = await requireProjectMembership(db, actor.user.id, projectId);
-  if (project.role === 'viewer') throw new WorkspaceError('forbidden', 'Viewers may not register runners', 403);
+  if (!['owner','editor'].includes(project.role)) throw new WorkspaceError('forbidden', 'Only owners and editors may register runners', 403);
   const runnerId = 'run-' + randomUUID();
   const token = 'atr_' + randomBytes(32).toString('base64url');
   const credentialHash = createHash('sha256').update(token).digest('hex');
@@ -159,6 +159,7 @@ export async function authenticateRunner(db: WorkspaceDb, authorizationHeader: s
 
 export async function revokeRunner(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, runnerId: string): Promise<void> {
   const project = await requireProjectMembership(db, actor.user.id, projectId);
+  if (!['owner','editor'].includes(project.role)) throw new WorkspaceError('forbidden', 'Only owners and editors may revoke runners', 403);
   await db.updateTable('runner_registrations').set({ status: 'revoked' }).where('id', '=', runnerId).where('project_id', '=', projectId).where('status', '=', 'active').execute();
   const revoked = await db.selectFrom('runner_registrations').where('id', '=', runnerId).select(['status']).executeTakeFirst();
   if (revoked?.status === 'revoked') {
@@ -187,7 +188,7 @@ export function parseManifest(raw: unknown): ExecutionManifest {
   const revisionDigest = typeof manifest.revisionDigest === 'string' && /^[a-f0-9]{64}$/.test(manifest.revisionDigest) ? manifest.revisionDigest : null;
   if (!revisionDigest) throw new WorkspaceError('invalid-input', 'Manifest requires a valid revisionDigest (sha256 hex)', 400);
   const scenario = assertText(manifest.scenario, 'scenario');
-  if (!Array.isArray(manifest.steps) || manifest.steps.length === 0) throw new WorkspaceError('invalid-input', 'Manifest requires at least one step', 400);
+  if (!Array.isArray(manifest.steps) || manifest.steps.length === 0 || manifest.steps.length > 20) throw new WorkspaceError('invalid-input', 'Manifest requires at least one step', 400);
   const steps: ManifestStep[] = manifest.steps.slice(0, 20).map((step: unknown) => {
     if (!step || typeof step !== 'object') throw new WorkspaceError('invalid-input', 'Each step must be an object', 400);
     const record = step as Record<string, unknown>;
@@ -214,7 +215,7 @@ export function parseManifest(raw: unknown): ExecutionManifest {
     };
   });
   const budgets = {
-    totalTimeoutMs: typeof manifest.budgets === 'object' && manifest.budgets !== null && typeof (manifest.budgets as Record<string, unknown>).totalTimeoutMs === 'number' ? Math.min((manifest.budgets as Record<string, unknown>).totalTimeoutMs as number, 900000) : 300000,
+    totalTimeoutMs: typeof manifest.budgets === 'object' && manifest.budgets !== null && typeof (manifest.budgets as Record<string, unknown>).totalTimeoutMs === 'number' && Number.isFinite((manifest.budgets as Record<string, unknown>).totalTimeoutMs) && Number((manifest.budgets as Record<string, unknown>).totalTimeoutMs) > 0 ? Math.min((manifest.budgets as Record<string, unknown>).totalTimeoutMs as number, 900000) : 300000,
     maxBufferBytes: 8 * 1024 * 1024
   };
   const serialized = JSON.stringify({ revisionDigest, scenario, steps, budgets });
@@ -222,11 +223,25 @@ export function parseManifest(raw: unknown): ExecutionManifest {
   return { revisionDigest, scenario, steps, budgets };
 }
 
-export async function createJob(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, manifest: unknown, kind: 'comparison' | 'scenario' | 'collect_only'): Promise<{ id: string; manifestDigest: string }> {
+export async function createJob(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, manifest: unknown, kind: 'comparison' | 'scenario' | 'collect_only', bindingId?: string): Promise<{ id: string; manifestDigest: string }> {
   const project = await requireProjectMembership(db, actor.user.id, projectId);
-  if (project.role === 'viewer') throw new WorkspaceError('forbidden', 'Viewers may not start executions', 403);
+  if (!['owner','editor'].includes(project.role)) throw new WorkspaceError('forbidden', 'Only owners and editors may start executions', 403);
   const parsed = parseManifest(manifest);
+  if(parsed.steps.some(step => step.producesEvidence?.some(e => ['sqlite','postgres','http'].includes(e.collector)))) {
+    throw new WorkspaceError('forbidden','Primary and response collector evidence requires the reviewed investigation planner',403);
+  }
+  const snapshot = await db.selectFrom('source_snapshots').select('id').where('project_id','=',projectId).where('digest','=',parsed.revisionDigest).executeTakeFirst();
+  if (!snapshot) throw new WorkspaceError('forbidden','Manifest revision has no source snapshot in this project',403);
   const manifestDigest = createHash('sha256').update(JSON.stringify(parsed)).digest('hex');
+  const binding = bindingId ? await db.selectFrom('execution_bindings').selectAll()
+    .where('id', '=', bindingId).where('project_id', '=', projectId)
+    .where('revision_digest', '=', parsed.revisionDigest).where('status', '=', 'approved')
+    .where('consent', '=', 1).executeTakeFirst() : undefined;
+  if (!binding || !binding.approved_by || !binding.approved_at ||
+      binding.approved_manifest_digest !== manifestDigest ||
+      parsed.budgets.totalTimeoutMs > binding.runtime_budget_ms) {
+    throw new WorkspaceError('forbidden', 'Exact manifest requires an approved execution binding', 403);
+  }
   const id = 'job-' + randomUUID();
   await db.insertInto('execution_jobs').values({
     id, project_id: projectId, runner_id: null, kind,
@@ -237,77 +252,122 @@ export async function createJob(db: WorkspaceDb, actor: AuthenticatedRequest, pr
   return { id, manifestDigest };
 }
 
-export async function leaseNextJob(db: WorkspaceDb, identity: RunnerIdentity): Promise<{ id: string; manifest: ExecutionManifest; kind: string } | null> {
-  // Reclaim leases whose runner stopped heartbeating.
+export async function leaseNextJob(db: WorkspaceDb, identity: RunnerIdentity): Promise<{ id: string; leaseId: string; manifest: ExecutionManifest; kind: string } | null> {
+  // An expired attempt may have committed external effects. Fail closed rather
+  // than re-executing an ambiguous job automatically.
   const staleCutoff = new Date(Date.now() - LEASE_TIMEOUT_MS).toISOString();
   await db.updateTable('execution_jobs')
-    .set({ status: 'queued', runner_id: null, leased_at: null })
-    .where('status', 'in', ['leased', 'running'])
-    .where('heartbeat_at', 'is not', null)
-    .where('heartbeat_at', '<', staleCutoff)
-    .execute();
-  await db.updateTable('execution_jobs')
-    .set({ status: 'queued', runner_id: null, leased_at: null })
-    .where('status', 'in', ['leased', 'running'])
-    .where('leased_at', 'is not', null)
-    .where('leased_at', '<', staleCutoff)
-    .execute();
-  const job = await db.selectFrom('execution_jobs')
+    .set({ status: 'failed', completed_at: new Date().toISOString(), failure: 'Runner lease expired; external outcome may be ambiguous. Explicit review required.' })
     .where('project_id', '=', identity.projectId)
-    .where('status', '=', 'queued')
-    .orderBy('requested_at', 'asc')
-    .select(['id', 'manifest', 'kind'])
-    .executeTakeFirst();
+    .where('status', 'in', ['leased', 'running'])
+    .where(eb => eb.or([
+      eb('heartbeat_at', '<', staleCutoff),
+      eb.and([eb('heartbeat_at', 'is', null), eb('leased_at', '<', staleCutoff)])
+    ])).execute();
+  const active = await db.selectFrom('execution_jobs').select('id')
+    .where('runner_id', '=', identity.runnerId).where('status', 'in', ['leased','running']).executeTakeFirst();
+  if (active) return null;
+  const job = await db.selectFrom('execution_jobs')
+    .where('project_id', '=', identity.projectId).where('status', '=', 'queued')
+    .orderBy('requested_at', 'asc').select(['id','manifest','kind']).executeTakeFirst();
   if (!job) return null;
   const now = new Date().toISOString();
-  await db.updateTable('execution_jobs')
+  const claim = await db.updateTable('execution_jobs')
     .set({ status: 'leased', runner_id: identity.runnerId, leased_at: now, heartbeat_at: now })
-    .where('id', '=', job.id)
-    .where('status', '=', 'queued')
-    .execute();
-  // The lease must be re-verified: two runners racing the same job are
-  // serialized by the status predicate, and the survivor owns the row.
-  const claimed = await db.selectFrom('execution_jobs').where('id', '=', job.id).select(['runner_id', 'status']).executeTakeFirst();
-  if (!claimed || claimed.runner_id !== identity.runnerId || claimed.status !== 'leased') return null;
-  return { id: job.id, manifest: JSON.parse(job.manifest) as ExecutionManifest, kind: job.kind };
+    .where('id', '=', job.id).where('status', '=', 'queued').executeTakeFirst();
+  if (claim.numUpdatedRows !== 1n) return null;
+  return { id: job.id, leaseId: now, manifest: JSON.parse(job.manifest) as ExecutionManifest, kind: job.kind };
 }
 
-export async function heartbeatJob(db: WorkspaceDb, identity: RunnerIdentity, jobId: string, progress?: unknown): Promise<{ status: string }> {
-  const job = await db.selectFrom('execution_jobs').where('id', '=', jobId).where('project_id', '=', identity.projectId).select(['id', 'status', 'runner_id']).executeTakeFirst();
-  if (!job || job.runner_id !== identity.runnerId) throw new WorkspaceError('not-found', 'Job not leased by this runner', 404);
-  if (job.status === 'cancelled') return { status: 'cancelled' };
-  await db.updateTable('execution_jobs').set({ heartbeat_at: new Date().toISOString(), status: job.status === 'leased' ? 'running' : job.status }).where('id', '=', jobId).execute();
-  void progress;
-  return { status: job.status === 'leased' ? 'running' : job.status };
+export async function heartbeatJob(db: WorkspaceDb, identity: RunnerIdentity, jobId: string, leaseId: string): Promise<{ status: string }> {
+  const job = await db.selectFrom('execution_jobs').where('id', '=', jobId).where('project_id', '=', identity.projectId).select(['id','status','runner_id','leased_at']).executeTakeFirst();
+  if (!job || job.runner_id !== identity.runnerId || job.leased_at !== leaseId) throw new WorkspaceError('not-found','Job not leased by this runner attempt',404);
+  if (!['leased','running'].includes(job.status)) return { status: job.status };
+  const result = await db.updateTable('execution_jobs').set({ heartbeat_at: new Date().toISOString(), status: 'running' })
+    .where('id', '=', jobId).where('runner_id','=',identity.runnerId).where('leased_at','=',leaseId).where('status','in',['leased','running']).executeTakeFirst();
+  if (result.numUpdatedRows !== 1n) {
+    const current = await db.selectFrom('execution_jobs').select('status').where('id','=',jobId).executeTakeFirst();
+    return { status: current?.status ?? 'failed' };
+  }
+  return { status: 'running' };
 }
 
 export async function cancelJob(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, jobId: string): Promise<{ status: string }> {
   const project = await requireProjectMembership(db, actor.user.id, projectId);
-  const job = await db.selectFrom('execution_jobs').where('id', '=', jobId).where('project_id', '=', projectId).select(['id', 'status']).executeTakeFirst();
-  if (!job) throw new WorkspaceError('not-found', 'Job not found', 404);
-  if (job.status === 'complete' || job.status === 'failed') throw new WorkspaceError('invalid-input', 'Job already finished', 400);
-  await db.updateTable('execution_jobs').set({ status: 'cancelled', completed_at: new Date().toISOString() }).where('id', '=', jobId).execute();
+  if (!['owner','editor'].includes(project.role)) throw new WorkspaceError('forbidden','Only owners and editors may cancel jobs',403);
+  const job = await db.selectFrom('execution_jobs').where('id', '=', jobId).where('project_id', '=', projectId).select(['id','status']).executeTakeFirst();
+  if (!job) throw new WorkspaceError('not-found','Job not found',404);
+  if (job.status === 'cancelled') return { status: 'cancelled' };
+  const result = await db.updateTable('execution_jobs').set({ status:'cancelled',completed_at:new Date().toISOString() })
+    .where('id','=',jobId).where('status','in',['queued','leased','running']).executeTakeFirst();
+  if(result.numUpdatedRows!==1n) throw new WorkspaceError('invalid-input','Job already finished',400);
   await appendAudit(db, project.workspaceId, actor.user.id, 'job.cancelled', jobId, JSON.stringify({ projectId }));
-  return { status: 'cancelled' };
+  return { status:'cancelled' };
 }
 
-export async function completeJob(db: WorkspaceDb, identity: RunnerIdentity, jobId: string, outcome: { ok: boolean; result?: unknown; failure?: string; evidence?: unknown[] }): Promise<{ accepted: boolean; evidenceStored: number }> {
-  const job = await db.selectFrom('execution_jobs').where('id', '=', jobId).where('project_id', '=', identity.projectId).select(['id', 'status', 'runner_id', 'requested_by']).executeTakeFirst();
-  if (!job || job.runner_id !== identity.runnerId) throw new WorkspaceError('not-found', 'Job not leased by this runner', 404);
-  if (job.status === 'cancelled') return { accepted: false, evidenceStored: 0 };
-  const now = new Date().toISOString();
-  const result = outcome.ok && outcome.result !== undefined ? JSON.stringify(outcome.result) : null;
-  await db.updateTable('execution_jobs').set({
-    status: outcome.ok ? 'complete' : 'failed',
-    completed_at: now, heartbeat_at: now,
-    result: result ?? null, result_digest: result ? createHash('sha256').update(result).digest('hex') : null,
-    failure: outcome.ok ? null : (typeof outcome.failure === 'string' ? outcome.failure.slice(0, 2000) : 'unspecified failure')
-  }).where('id', '=', jobId).execute();
-  let evidenceStored = 0;
-  for (const record of Array.isArray(outcome.evidence) ? outcome.evidence.slice(0, 100) : []) {
-    evidenceStored += await storeEvidence(db, jobId, record);
+export async function completeJob(db: WorkspaceDb, identity: RunnerIdentity, jobId: string, leaseId: string, outcome: { ok:boolean; result?:unknown; failure?:string; evidence?:unknown[] }): Promise<{ accepted:boolean; evidenceStored:number }> {
+  return db.transaction().execute(async trx => {
+    const job = await trx.selectFrom('execution_jobs').where('id','=',jobId).where('project_id','=',identity.projectId).select(['status','runner_id','leased_at','manifest']).executeTakeFirst();
+    if (!job || job.runner_id !== identity.runnerId || job.leased_at !== leaseId) throw new WorkspaceError('not-found','Job not leased by this runner attempt',404);
+    if (!['leased','running'].includes(job.status)) return { accepted:false,evidenceStored:0 };
+    const now = new Date().toISOString();
+    const result = outcome.ok && outcome.result !== undefined ? JSON.stringify(outcome.result) : null;
+    const changed = await trx.updateTable('execution_jobs').set({
+      status:outcome.ok?'complete':'failed',completed_at:now,heartbeat_at:now,result,
+      result_digest:result?createHash('sha256').update(result).digest('hex'):null,
+      failure:outcome.ok?null:(typeof outcome.failure==='string'?outcome.failure.slice(0,2000):'unspecified failure')
+    }).where('id','=',jobId).where('runner_id','=',identity.runnerId).where('leased_at','=',leaseId).where('status','in',['leased','running']).executeTakeFirst();
+    if(changed.numUpdatedRows!==1n) return {accepted:false,evidenceStored:0};
+    let evidenceStored=0;
+    const manifest = JSON.parse(job.manifest) as ExecutionManifest;
+    for(const record of Array.isArray(outcome.evidence)?outcome.evidence.slice(0,100):[]) {
+      const validated = validateCompletionEvidence(manifest,jobId,record);
+      if(validated) evidenceStored += await storeEvidence(trx,jobId,validated);
+    }
+    return {accepted:true,evidenceStored};
+  });
+}
+
+// Runner credentials are an explicit trust boundary, not an attestation of
+// arbitrary application stdout. Primary records require a manifest-declared
+// independent collector and exact run/effect/revision/operation scope.
+function validateCompletionEvidence(manifest: ExecutionManifest, jobId: string, record: unknown): unknown | null {
+  if(!record || typeof record !== 'object') return null;
+  const item = record as Record<string,unknown>;
+  if(item.collector !== 'sqlite' && item.collector !== 'postgres' && item.collector !== 'http') return item;
+  if(item.collector === 'postgres' || item.sourceIdentity !== manifest.revisionDigest || item.runId !== jobId ||
+     typeof item.effectId !== 'string' || !item.payload || typeof item.payload !== 'object') return null;
+  const payload = item.payload as Record<string,unknown>;
+  for(const step of manifest.steps) for(const declaration of step.producesEvidence ?? []) {
+    if(declaration.collector !== item.collector || declaration.effectId !== item.effectId || declaration.scope !== item.scope) continue;
+    try {
+      const config=JSON.parse(declaration.uri);
+      if(item.collector === 'http') {
+        if(config.kind !== 'http-readback-v1' || payload.collectorProtocol !== config.kind ||
+           payload.operation !== config.operation || payload.correlationKey !== config.correlationKey ||
+           item.completeness !== 'partial' || !Array.isArray(payload.attempts) || payload.attempts.length !== 2 ||
+           !Array.isArray(payload.attemptsMeta) || payload.attemptsMeta.length !== 2) continue;
+        const digestValid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+        const valid = payload.attempts.every((attempt,index) => {
+          const meta = (payload.attemptsMeta as Record<string,unknown>[])[index];
+          return attempt && typeof attempt === 'object' && meta && attempt.attempt === index+1 &&
+            meta.attempt === index+1 && attempt.status === meta.status && Number.isInteger(attempt.status) &&
+            attempt.status >= 200 && attempt.status < 300 && typeof attempt.outcomeId === 'string' &&
+            attempt.outcomeId.trim().length > 0 && attempt.outcomeId.length <= 256 &&
+            attempt.operation === config.operation && attempt.correlationKey === config.correlationKey &&
+            digestValid(meta.requestDigest) && digestValid(meta.responseDigest);
+        });
+        if(valid && payload.attemptsMeta[0].requestDigest === payload.attemptsMeta[1].requestDigest) return item;
+        continue;
+      }
+      if(config.kind !== 'sqlite-readback-v1' || payload.collectorProtocol !== config.kind ||
+        payload.table !== config.table || payload.operation !== config.operation ||
+        payload.correlationKey !== config.correlationKey || payload.scriptSha256 !== config.scriptSha256 ||
+        !Array.isArray(payload.rows) || payload.beforeCount !== 0 || payload.afterCount !== payload.rows.length) continue;
+      return item;
+    } catch { /* malformed or old collector declaration is not trusted */ }
   }
-  return { accepted: true, evidenceStored };
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -437,6 +497,7 @@ export interface BindingInput {
   collectorConfig: unknown;      // collectors to attach
   cleanupProcedure?: unknown;
   runtimeBudgetMs?: unknown;
+  approvedManifest?: unknown; // Optional exact raw manifest for explicit advanced execution.
   consent: unknown;              // explicit human consent for executing THIS app
 }
 
@@ -468,6 +529,12 @@ export async function createExecutionBinding(db: WorkspaceDb, actor: Authenticat
     throw new WorkspaceError('invalid-input', 'Shell interpreters are not permitted in startup manifests', 400);
   }
   const consent = input.consent === true;
+  let approvedManifestDigest: string | null = null;
+  if(input.approvedManifest !== undefined) {
+    const manifest = parseManifest(input.approvedManifest);
+    if(manifest.revisionDigest !== revisionDigest) throw new WorkspaceError('invalid-input','Manifest revision must match binding',400);
+    approvedManifestDigest = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+  }
   const id = 'bnd-' + randomUUID();
   const now = new Date().toISOString();
   await db.insertInto('execution_bindings').values({
@@ -480,6 +547,7 @@ export async function createExecutionBinding(db: WorkspaceDb, actor: Authenticat
     collector_config: assertBindingText(input.collectorConfig, 'collectorConfig', 4096),
     cleanup_procedure: typeof input.cleanupProcedure === 'string' ? input.cleanupProcedure.slice(0, 2048) : 'remove the disposable work directory',
     runtime_budget_ms: typeof input.runtimeBudgetMs === 'number' && input.runtimeBudgetMs > 0 ? Math.min(input.runtimeBudgetMs, 900000) : 300000,
+    approved_manifest_digest: approvedManifestDigest,
     consent: consent ? 1 : 0,
     approved_by: consent ? actor.user.id : null,
     approved_at: consent ? now : null,

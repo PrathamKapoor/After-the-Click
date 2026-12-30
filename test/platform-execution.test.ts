@@ -61,6 +61,19 @@ async function fixtureProject(user: User, tag: string): Promise<{ projectId: str
   return { projectId: project.id, workspaceId, snapshotId: snapshot.snapshotId };
 }
 
+async function queueApproved(user: User, projectId: string, manifest: any): Promise<Response> {
+  const snapshot = await user.setup.db.selectFrom('source_snapshots').select('digest').where('project_id','=',projectId).executeTakeFirstOrThrow();
+  manifest = {...manifest, revisionDigest:snapshot.digest};
+  const approval = await handleWorkspaceRequest(user.setup, authed(user, '/api/workspace/projects/'+projectId+'/bindings', { method:'POST', body:{
+    revisionDigest:manifest.revisionDigest, startupManifest:JSON.stringify(manifest.steps[0].argv),
+    readinessCheck:'test',authorizedEndpoints:'loopback fixture',collectorConfig:'test',
+    runtimeBudgetMs:manifest.budgets.totalTimeoutMs, consent:true, approvedManifest:manifest
+  }}));
+  assert.equal(approval.status,201);
+  const {id:bindingId}=await approval.json() as {id:string};
+  return handleWorkspaceRequest(user.setup, authed(user, '/api/workspace/projects/'+projectId+'/jobs',{method:'POST',body:{kind:'scenario',manifest,bindingId}}));
+}
+
 const MANIFEST = {
   revisionDigest: 'a'.repeat(64),
   scenario: 'booking pickup',
@@ -68,7 +81,7 @@ const MANIFEST = {
     { argv: ['node', '-e', 'process.stdout.write("pickup step ok")'], timeoutMs: 30000 },
     {
       argv: ['node', '-e', 'process.stdout.write("evidence step")'],
-      producesEvidence: [{ collector: 'sqlite', scope: 'bookings table after run', authority: 'primary-record', uri: '' }]
+      producesEvidence: [{ collector: 'events', scope: 'bookings table after run', authority: 'telemetry', uri: '' }]
     }
   ],
   budgets: { totalTimeoutMs: 60000, maxBufferBytes: 1048576 }
@@ -130,14 +143,12 @@ test('runner registration, scoped polling, job lifecycle and evidence storage', 
   assert.match(rows[0].credential_hash, /^[a-f0-9]{64}$/);
 
   // A job is queued with a manifest.
-  const job = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${projectId}/jobs`, {
-    method: 'POST', body: { kind: 'scenario', manifest: MANIFEST }
-  }))).json() as { id: string; manifestDigest: string };
+  const job = await (await queueApproved(user,projectId,MANIFEST)).json() as { id: string; manifestDigest: string };
   assert.match(job.manifestDigest, /^[a-f0-9]{64}$/);
 
   // The runner leases it through the data plane.
   const poll = await runnerFetch(user.setup, registration.token, '/api/runner/poll', {});
-  const leased = await poll.json() as { lease: { id: string; manifest: { scenario: string } } | null };
+  const leased = await poll.json() as { lease: { id: string; leaseId: string; manifest: { scenario: string } } | null };
   assert.ok(leased.lease, 'runner receives the queued job');
   assert.equal(leased.lease.manifest.scenario, 'booking pickup');
 
@@ -147,11 +158,12 @@ test('runner registration, scoped polling, job lifecycle and evidence storage', 
   assert.equal(((await secondPoll.json()) as { lease: unknown }).lease, null, 'job is exclusively leased');
 
   // Heartbeat keeps the lease.
-  const beat = await runnerFetch(user.setup, registration.token, '/api/runner/poll', { progress: { jobId: leased.lease.id } });
+  const beat = await runnerFetch(user.setup, registration.token, '/api/runner/poll', { progress: { jobId: leased.lease.id, leaseId: leased.lease.leaseId } });
   assert.equal(((await beat.json()) as { lease: unknown }).lease, null, 'no new lease while one is held');
 
   // Completion stores the result and evidence.
   const completion = await runnerFetch(user.setup, registration.token, `/api/runner/jobs/${leased.lease.id}/complete`, {
+    leaseId: leased.lease.leaseId,
     ok: true,
     result: { scenario: 'booking pickup', verified: 'step outputs recorded' },
     evidence: [
@@ -161,20 +173,19 @@ test('runner registration, scoped polling, job lifecycle and evidence storage', 
     ]
   });
   const stored = await completion.json() as { evidenceStored: number };
-  assert.equal(stored.evidenceStored, 2, 'unknown collectors are refused');
+  assert.equal(stored.evidenceStored, 1, 'unknown and unbound primary collectors are refused');
 
   const jobState = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${projectId}/jobs/${leased.lease.id}`))).json() as { status: string; result_digest: string | null };
   assert.equal(jobState.status, 'complete');
   assert.match(jobState.result_digest ?? '', /^[a-f0-9]{64}$/);
 
   const evidence = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${projectId}/jobs/${leased.lease.id}/evidence`))).json() as { evidence: { id: string; authority: string; collector: string; withdrawn_at: string | null }[] };
-  assert.equal(evidence.evidence.length, 2);
-  assert.equal(evidence.evidence[0].authority, 'primary-record', 'sqlite rows are primary records');
-  assert.equal(evidence.evidence[1].authority, 'telemetry', 'spans are telemetry, never durable proof');
+  assert.equal(evidence.evidence.length, 1);
+  assert.equal(evidence.evidence[0].authority, 'telemetry', 'spans are telemetry, never durable proof');
 
   // Withdrawal requires a reason and is recorded.
   const withdrawn = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${projectId}/jobs/${leased.lease.id}/evidence`, {
-    method: 'POST', body: { evidenceId: evidence.evidence[1].id, reason: 'collector scope exceeded the run window' }
+    method: 'POST', body: { evidenceId: evidence.evidence[0].id, reason: 'collector scope exceeded the run window' }
   }))).json() as { withdrawn_at: string | null };
   assert.ok(withdrawn.withdrawn_at, 'withdrawal recorded with timestamp');
 });
@@ -186,7 +197,7 @@ test('runner credentials are scoped: foreign projects, forgery and revocation', 
   const registration = await (await handleWorkspaceRequest(owner.setup, authed(owner, `/api/workspace/projects/${projectId}/runners`, { method: 'POST', body: {} }))).json() as { token: string };
   // Job queued in the stranger's project must not be visible to this runner.
   const strangerProject = await fixtureProject(stranger, 'other');
-  await handleWorkspaceRequest(stranger.setup, authed(stranger, `/api/workspace/projects/${strangerProject.projectId}/jobs`, { method: 'POST', body: { kind: 'scenario', manifest: MANIFEST } }));
+  await queueApproved(stranger,strangerProject.projectId,MANIFEST);
   const poll = await runnerFetch(owner.setup, registration.token, '/api/runner/poll', {});
   const leased = await poll.json() as { lease: { id: string } | null };
   assert.equal(leased.lease, null, 'runners only see their own project queue');
@@ -199,7 +210,7 @@ test('runner credentials are scoped: foreign projects, forgery and revocation', 
   const revokedPoll = await runnerFetch(owner.setup, secondRegistration.token, '/api/runner/poll', {});
   assert.equal(revokedPoll.status, 403);
   // Jobs queued for the owner project are now unreachable until a new runner registers.
-  await handleWorkspaceRequest(owner.setup, authed(owner, `/api/workspace/projects/${projectId}/jobs`, { method: 'POST', body: { kind: 'scenario', manifest: MANIFEST } }));
+  await queueApproved(owner,projectId,MANIFEST);
   const afterRevocation = await runnerFetch(owner.setup, secondRegistration.token, '/api/runner/poll', {});
   assert.equal(afterRevocation.status, 403);
 });
@@ -240,7 +251,7 @@ test('the real runner binary executes a leased manifest job end to end', { concu
     steps: [{ argv: [process.execPath, '-e', 'process.stdout.write("runner-ran")'], timeoutMs: 20000 }],
     budgets: { totalTimeoutMs: 30000, maxBufferBytes: 65536 }
   };
-  const job = await (await handleWorkspaceRequest(user.setup, authed(user, `/api/workspace/projects/${projectId}/jobs`, { method: 'POST', body: { kind: 'scenario', manifest } }))).json() as { id: string };
+  const job = await (await queueApproved(user,projectId,manifest)).json() as { id: string };
 
   // Start the runner with a control-plane bridge served from the test setup.
   const { createServer } = await import('node:http');

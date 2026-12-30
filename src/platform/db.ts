@@ -277,6 +277,7 @@ export interface ExecutionBindingTable {
   readiness_check: string;
   authorized_endpoints: string;
   collector_config: string;
+  approved_manifest_digest?: string | null;
   cleanup_procedure: string;
   runtime_budget_ms: number;
   consent: number;
@@ -480,5 +481,6 @@ export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'po
   await run('005-investigation-layer', INVESTIGATION_DDL);
   await run('006-campaign-integrity', CAMPAIGN_DDL);
   await run('007-guidance-registry', GUIDANCE_DDL);
+  await run('008-exact-manifest-approval', ['alter table execution_bindings add column approved_manifest_digest text']);
   return result;
 }

@@ -234,3 +234,26 @@
 .atc-landing__account-menu button{color:#f0f7f3;text-align:left;border:0;border-radius:4px;background:transparent;padding:11px 9px;min-height:44px;font-size:14px!important;cursor:pointer}
 .atc-landing__account-menu button:hover{background:#213a30}
 .atc-landing__account-foot{font-size:11px;color:var(--land-muted);line-height:1.5;padding:8px 9px 4px;border-top:1px solid #2c4740;margin-top:6px}
+
+/* Build 39: keep the visual identity while fitting authenticated and anonymous mobile headers. */
+.atc-landing__signin .signin-short{display:none}
+@media(max-width:760px){
+ .atc-landing__header{grid-template-columns:auto minmax(0,1fr) auto;gap:8px;padding-inline:12px}
+ .atc-landing__header-center{display:block;white-space:normal;overflow-wrap:anywhere;text-align:center;min-width:0}
+ .atc-landing__header-actions{min-width:0;gap:6px}
+ .atc-landing__signin{padding:7px 8px;min-height:44px;flex:none;font-size:12px}
+ .atc-landing__signin .signin-full,.atc-landing__signin svg{display:none}
+ .atc-landing__signin .signin-short{display:inline}
+ .atc-landing__menu-trigger{flex:0 0 44px;width:44px;min-height:44px}
+ .atc-landing__account-name{display:none}
+ .atc-landing__account-trigger{min-width:44px;min-height:44px;padding:6px;justify-content:center}
+ .atc-landing__auth-note{white-space:normal;max-width:72px;text-align:right}
+}
+@media(max-width:350px){
+ .atc-landing__proof-strip-grid{grid-template-columns:minmax(0,1fr)}
+ .atc-landing__proof-strip-grid>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:7px 10px;gap:2px 8px}
+ .atc-landing__proof-strip-grid>div+div{border-left:0;border-top:1px solid #2c4b40}
+ .atc-landing__proof-strip-grid strong{white-space:normal;text-align:right}
+ .atc-landing__proof-strip-grid small{grid-column:1/-1;text-align:right}
+}
+@media(max-width:350px){.atc-landing__header-center{font-size:10px;white-space:nowrap;letter-spacing:.035em}.atc-landing__header{gap:5px;padding-inline:10px}.atc-landing__identity,.atc-landing__mark{width:36px;height:36px}}

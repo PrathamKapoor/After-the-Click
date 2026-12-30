@@ -138,7 +138,7 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
       if (method === 'POST') return withSession(setup, request, async actor => jsonResponse(201, await importSourceSnapshot(setup.db, actor, second, await readJsonBody(request, SOURCE_BODY_LIMIT))));
     }
     if (third === 'repository' && !fourth && method === 'POST') {
-      return withSession(setup, request, async actor => jsonResponse(201, await importRepositorySnapshot(setup.db, actor, second, await readJsonBody(request, BODY_LIMIT), () => process.env.GITHUB_TOKEN)));
+      return withSession(setup, request, async actor => jsonResponse(201, await importRepositorySnapshot(setup.db, actor, second, await readJsonBody(request, BODY_LIMIT), undefined)));
     }
     if (third === 'contracts' && !fourth) {
       if (method === 'GET') return withSession(setup, request, actor => listContracts(setup.db, actor, second).then(data => jsonResponse(200, { contracts: data })));
@@ -188,7 +188,7 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
       return withSession(setup, request, async actor => {
         const body = await readJsonBody(request);
         const kind = body.kind === 'comparison' || body.kind === 'collect_only' ? body.kind : 'scenario';
-        return jsonResponse(201, await createJob(setup.db, actor, second, body.manifest, kind));
+        return jsonResponse(201, await createJob(setup.db, actor, second, body.manifest, kind, typeof body.bindingId === 'string' ? body.bindingId : undefined));
       });
     }
     // Phase 6 · evidence for a job must match before the generic job view.
@@ -286,9 +286,11 @@ export async function handleRunnerRequest(setup: AuthAvailableSetup, request: Re
   try {
     const identity = await authenticateRunner(setup.db, request.headers.get('authorization'));
     if (path === '/api/runner/poll' && request.method === 'POST') {
-      const body = await readOptionalJsonBody(request) as { progress?: { jobId?: string } };
+      const body = await readOptionalJsonBody(request) as { progress?: { jobId?: string; leaseId?: string } };
       if (body?.progress?.jobId) {
-        await heartbeatJob(setup.db, identity, body.progress.jobId, body.progress);
+        if(typeof body.progress.leaseId !== 'string') throw new WorkspaceError('invalid-input','leaseId required',400);
+        const heartbeat = await heartbeatJob(setup.db, identity, body.progress.jobId, body.progress.leaseId);
+        return jsonResponse(200, { lease: null, status: heartbeat.status });
       }
       const lease = await leaseNextJob(setup.db, identity);
       return jsonResponse(200, { lease });
@@ -302,7 +304,8 @@ export async function handleRunnerRequest(setup: AuthAvailableSetup, request: Re
         failure: typeof body.failure === 'string' ? body.failure : undefined,
         evidence: Array.isArray(body.evidence) ? body.evidence : []
       };
-      const accepted = await completeJob(setup.db, identity, completeMatch[1], outcome);
+      if(typeof body.leaseId !== 'string') throw new WorkspaceError('invalid-input','leaseId required',400);
+      const accepted = await completeJob(setup.db, identity, completeMatch[1], body.leaseId, outcome);
       return jsonResponse(200, accepted);
     }
     return jsonResponse(404, { error: 'not-found', message: 'Unknown runner route' });

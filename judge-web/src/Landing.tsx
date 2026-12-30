@@ -121,7 +121,7 @@ function AccountChip({ session, onSignOut, onOpenWorkspace }: { session: AtcSess
   const name = session.user.name || session.user.email || 'Signed in';
   const initial = (name.trim()[0] ?? 'A').toUpperCase();
   return <div className="atc-landing__account" ref={box}>
-    <button type="button" className="atc-landing__account-trigger" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(v => !v)}>
+    <button type="button" className="atc-landing__account-trigger" aria-expanded={open} aria-label={'Account: '+name} aria-haspopup="menu" onClick={() => setOpen(v => !v)}>
       <span className="atc-landing__avatar" aria-hidden="true">{initial}</span>
       <span className="atc-landing__account-name">{name}</span>
     </button>
@@ -142,7 +142,7 @@ function AuthAffordance({ session, authState, onSignIn, signInNote }: { session?
       ? <span className="atc-landing__auth-note" title={signInNote}>Sign in coming soon</span>
       : null;
   }
-  return <button type="button" className="atc-landing__signin" onClick={onSignIn}>Sign in with Google<svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M2.5 8h10M8.5 4l4 4-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg></button>;
+  return <button type="button" className="atc-landing__signin" aria-label="Sign in with Google" onClick={onSignIn}><span className="signin-full">Sign in with Google</span><span className="signin-short" aria-hidden="true">Sign in</span><svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M2.5 8h10M8.5 4l4 4-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg></button>;
 }
 
 export default function Landing({onRun, onExplore, busy, session, authState, onSignIn, onSignOut, onOpenWorkspace, signInNote}: LandingProps) {

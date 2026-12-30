@@ -3,6 +3,8 @@
 Master plan for the `product/next` development branch, created from the verified
 v1.0.0 stable commit `edab4647b76684500c78c22a3392e4e85698dac6`.
 
+**Current extension:** [Builds 34–40 independent hardening and acceptance](BUILD34-40-ACCEPTANCE.md). Retain dashboards, agent features, domains, motion and enterprise functionality; no unverified production promotion.
+
 ## Invariants (apply to every build)
 
 1. The stable release (`main`, `alt`, `aftertheclick.vercel.app`, deployment

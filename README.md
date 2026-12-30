@@ -2,7 +2,7 @@
   <img src="public/mark.svg" width="76" alt="After the Click logo" />
   <h1>After the Click</h1>
   <p><strong>Know what happened before you tell a user to try again.</strong></p>
-  <p>A developer platform for investigating retries, verifying durable outcomes, and catching changes in user-facing guidance across software releases.</p>
+  <p>Verify whether applications actually do what they tell their users, and catch releases that break those promises.</p>
 
   <a href="https://aftertheclick.vercel.app/"><strong>Try the live demo</strong></a> ·
   <a href="https://github.com/PrathamKapoor/After-the-Click/tree/product/next"><strong>Developer platform</strong></a> ·
@@ -27,6 +27,8 @@
 ---
 
 ## The problem
+
+> **Development candidate (Builds 34–40):** see [independent acceptance, CI integration and reproduction](docs/campaign/BUILD34-40-ACCEPTANCE.md). The new campaign branch is locally verified, not deployed. The public Workshop demo remains the stable release; the developer preview is a separate surface.
 
 A student is trying to reserve the last seat in a workshop. They click **Register**, the request times out, and the page asks them to try again.
 

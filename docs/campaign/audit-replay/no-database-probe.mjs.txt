@@ -1,0 +1,2 @@
+// No target requests, no database: only stdout.
+console.log(JSON.stringify({scenario:'repetition-experiment',correlationKey:'not-the-generated-key',durable:{table:'bookings',rows:[{id:'not-from-a-db'}]},attempts:[{attempt:1,bookingId:'invented'},{attempt:2,bookingId:'invented'}]}));

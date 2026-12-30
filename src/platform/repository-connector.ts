@@ -79,7 +79,10 @@ function parseTar(buffer: Buffer): { path: string; type: string; size: number; d
     if (header.every(byte => byte === 0)) break;
     const name = tarHeaderName(header);
     const sizeField = header.subarray(124, 136).toString('utf8').replace(/\0/g, '').trim();
-    const size = parseInt(sizeField || '0', 8) || 0;
+    if (!/^[0-7]*$/.test(sizeField)) throw new Error('Invalid tar entry size');
+    const size = parseInt(sizeField || '0', 8);
+    if (!Number.isSafeInteger(size) || size < 0 || size > buffer.length - offset - 512) throw new Error('Truncated or malformed tar entry');
+    if (entries.length >= 100_000) throw new Error('Archive entry count exceeds budget');
     const typeField = header.toString('utf8', 156, 157);
     entries.push({ path: name, type: typeField, size, dataOffset: offset + 512 });
     offset += 512 + Math.ceil(size / 512) * 512;
@@ -150,15 +153,28 @@ export class RepositoryConnector {
     assertRepositoryRef(ref);
     const refName = await this.resolveDefaultBranch(ref);
     const commitSha = await this.resolveCommit(ref, refName);
-    const archiveUrl = `https://api.github.com/repos/${ref.owner}/${ref.repository}/tarball/${encodeURIComponent(refName)}`;
+    if (!commitSha || !/^[a-f0-9]{40}$/i.test(commitSha)) throw new Error('Repository commit could not be resolved to an immutable SHA.');
+    const archiveUrl = `https://api.github.com/repos/${ref.owner}/${ref.repository}/tarball/${encodeURIComponent(commitSha)}`;
     const response = await this.fetchImpl(archiveUrl, { headers: { ...this.authHeaders(), accept: 'application/vnd.github+json' }, redirect: 'follow' });
     if (response.status === 404) throw new Error('Repository archive not found.');
     if (response.status === 401 || response.status === 403) throw new Error('Archive access denied; a scoped read-only token is required for private repositories.');
     if (!response.ok) throw new Error('Archive request failed: ' + response.status);
-    const raw = Buffer.from(await response.arrayBuffer());
-    if (raw.byteLength > this.limits.maxArchiveBytes) throw new Error('Repository archive exceeds the configured size budget.');
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('Missing repository archive body');
+    const chunks: Buffer[] = [];
+    let received = 0;
+    try {
+      while (true) {
+        const {done,value} = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        if (received > this.limits.maxArchiveBytes) throw new Error('Repository archive exceeds the configured size budget.');
+        chunks.push(Buffer.from(value));
+      }
+    } finally { await reader.cancel().catch(() => {}); }
+    const raw = Buffer.concat(chunks,received);
     // GitHub tarballs are gzip-compressed; detect the magic and expand.
-    const archive = raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw;
+    const archive = raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw, { maxOutputLength: this.limits.maxArchiveBytes * 4 }) : raw;
     const entries = parseTar(archive);
     // GitHub tarballs share one top-level directory; strip it after safety checks.
     const files: SourceFile[] = [];

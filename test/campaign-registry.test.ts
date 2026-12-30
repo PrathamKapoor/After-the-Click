@@ -88,3 +88,28 @@ test('source revision changes: obligations reviewed against an older revision ch
   assert.equal(comparison.rows[0].transition, 'applicability_changed');
   assert.equal(comparison.rows[0].candidateState, null);
 });
+
+test('completed comparison refuses unequal or missing executed scope, even for equal predicate', () => {
+  const reference = obligation('ref', {verdict:'supported',executionContext:'saved + sqlite'});
+  for (const executionContext of ['prewrite + sqlite', null]) {
+    const candidate = obligation('candidate', {verdict:'contradicted',executionContext});
+    const result = compareObligations([reference],[candidate]);
+    assert.equal(result.rows[0].transition, 'unresolved');
+    assert.equal(result.compatible, false);
+    assert.match(result.incompatibilityReason!, /context/);
+  }
+  const candidate = obligation('candidate',{verdict:'contradicted',executionContext:reference.executionContext});
+  assert.equal(compareObligations([reference],[candidate]).rows[0].transition, 'newly_contradicted');
+});
+
+test('execution context rejects malformed metadata and distinguishes schedules and collector authority', async () => {
+  const {comparisonExecutionContext} = await import('../src/platform/registry.ts');
+  const manifest = (scenario:string,authority='primary-record',revisionDigest='a',table='orders')=>JSON.stringify({revisionDigest,scenario,steps:[{argv:['node','/test/path'],producesEvidence:[{collector:'sqlite',authority,scope:'terminal durable read',uri:JSON.stringify({kind:'sqlite-readback-v1',file:'db-'+revisionDigest,table,idColumn:'id',correlationColumn:'key',operation:'POST /order',correlationKey:'run-'+revisionDigest,scriptSha256:revisionDigest})}]}]});
+  assert.equal(comparisonExecutionContext('{}'),null);
+  const context=comparisonExecutionContext(manifest('saved-lost'));
+  assert.ok(context);
+  assert.equal(context,comparisonExecutionContext(manifest('saved-lost','primary-record','b')));
+  assert.notEqual(context,comparisonExecutionContext(manifest('native-503')));
+  assert.notEqual(context,comparisonExecutionContext(manifest('saved-lost','telemetry')));
+  assert.notEqual(context,comparisonExecutionContext(manifest('saved-lost','primary-record','a','other_table')));
+});
