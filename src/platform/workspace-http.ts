@@ -6,6 +6,7 @@ import { proposeObligations, listObligations, reviewObligation } from './obligat
 import { guidanceRegistry, compareProjectSnapshots } from './registry.ts';
 import { planInvestigation, advanceInvestigation, cancelInvestigation, getInvestigationDetail, listInvestigationsExt, exportInvestigationReport } from './investigation.ts';
 import type { AuthSetup } from './auth.ts';
+import {getCancellationReceipt,approveCancellationReconciliation,getApprovedReconciliation,recordCancellationReconciliation} from './cancellation-reconciliation.ts';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
 
@@ -286,6 +287,12 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     if (third === 'investigation-runs' && !fourth && method === 'GET') {
       return withSession(setup, request, actor => listInvestigationsExt(setup.db, actor, second).then(data => jsonResponse(200, { investigations: data })));
     }
+    if(third==='investigation-runs'&&fourth&&fifthSegment(path)==='cancellation-receipt'&&method==='GET'){
+      return withSession(setup,request,actor=>getCancellationReceipt(setup.db,actor,second,fourth).then(data=>jsonResponse(200,data)));
+    }
+    if(third==='investigation-runs'&&fourth&&fifthSegment(path)==='reconciliation'&&method==='POST'){
+      return withSession(setup,request,async actor=>jsonResponse(201,await approveCancellationReconciliation(setup.db,actor,second,fourth,await readJsonBody(request))));
+    }
     // The report and advance routes must match before the generic detail view.
     if (third === 'investigation-runs' && fourth && fifthSegment(path) === 'report' && method === 'GET') {
       return withSession(setup, request, actor => exportInvestigationReport(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
@@ -326,6 +333,10 @@ export async function handleRunnerRequest(setup: AuthAvailableSetup, request: Re
   const path = url.pathname;
   try {
     const identity = await authenticateRunner(setup.db, request.headers.get('authorization'));
+    const recon=/^\/api\/runner\/reconciliations\/([a-z0-9-]+)(\/receipt)?$/.exec(path);
+    if(recon&&!recon[2]&&request.method==='GET')return jsonResponse(200,await getApprovedReconciliation(setup.db,identity,recon[1]));
+    if(recon&&recon[2]&&request.method==='POST')return jsonResponse(200,await recordCancellationReconciliation(setup.db,identity,recon[1],await readJsonBody(request,SOURCE_BODY_LIMIT)));
+
     if (path === '/api/runner/poll' && request.method === 'POST') {
       const body = await readOptionalJsonBody(request) as { progress?: { jobId?: string; leaseId?: string } };
       if (body?.progress?.jobId) {
