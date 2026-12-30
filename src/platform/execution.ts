@@ -288,7 +288,18 @@ export async function leaseNextJob(db: WorkspaceDb, identity: RunnerIdentity): P
   return { id: job.id, leaseId: now, manifest: JSON.parse(job.manifest) as ExecutionManifest, kind: job.kind };
 }
 
+// A late packet may arrive before the next lease poll. Fence on the worker's
+// own request as well as the queue sweeper; never revive an expired attempt.
+async function expireAttempt(db:WorkspaceDb, identity:RunnerIdentity, jobId:string, leaseId:string) {
+  const cutoff=new Date(Date.now()-LEASE_TIMEOUT_MS).toISOString();
+  await db.updateTable('execution_jobs').set({status:'failed',completed_at:new Date().toISOString(),
+    failure:'Runner lease expired; external outcome may be ambiguous. Explicit review required.'})
+    .where('id','=',jobId).where('project_id','=',identity.projectId).where('runner_id','=',identity.runnerId)
+    .where('leased_at','=',leaseId).where('status','in',['leased','running'])
+    .where(eb=>eb.or([eb('heartbeat_at','<',cutoff),eb.and([eb('heartbeat_at','is',null),eb('leased_at','<',cutoff)])])).execute();
+}
 export async function heartbeatJob(db: WorkspaceDb, identity: RunnerIdentity, jobId: string, leaseId: string): Promise<{ status: string }> {
+  await expireAttempt(db,identity,jobId,leaseId);
   const job = await db.selectFrom('execution_jobs').where('id', '=', jobId).where('project_id', '=', identity.projectId).select(['id','status','runner_id','leased_at']).executeTakeFirst();
   if (!job || job.runner_id !== identity.runnerId || job.leased_at !== leaseId) throw new WorkspaceError('not-found','Job not leased by this runner attempt',404);
   if (!['leased','running'].includes(job.status)) return { status: job.status };
@@ -316,6 +327,7 @@ export async function cancelJob(db: WorkspaceDb, actor: AuthenticatedRequest, pr
 
 export async function completeJob(db: WorkspaceDb, identity: RunnerIdentity, jobId: string, leaseId: string, outcome: { ok:boolean; result?:unknown; failure?:string; evidence?:unknown[] }): Promise<{ accepted:boolean; evidenceStored:number }> {
   return db.transaction().execute(async trx => {
+    await expireAttempt(trx,identity,jobId,leaseId);
     const job = await trx.selectFrom('execution_jobs').where('id','=',jobId).where('project_id','=',identity.projectId).select(['status','runner_id','leased_at','manifest']).executeTakeFirst();
     if (!job || job.runner_id !== identity.runnerId || job.leased_at !== leaseId) throw new WorkspaceError('not-found','Job not leased by this runner attempt',404);
     if (!['leased','running'].includes(job.status)) return { accepted:false,evidenceStored:0 };
