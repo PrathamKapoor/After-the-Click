@@ -2,16 +2,28 @@
 // Source revision is only a clean Git or Vercel-reported identity, not a signature.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 export const BUILD_FILE = 'atc-build-manifest.json';
 const sha = /^[0-9a-f]{40}$/i;
 export function buildSourceIdentity(env=process.env, root=projectRoot) {
-  if (env.VERCEL==='1') return sha.test(env.VERCEL_GIT_COMMIT_SHA??'')
-    ? {sourceRevision:env.VERCEL_GIT_COMMIT_SHA.toLowerCase(),revisionOrigin:'vercel-git'}
-    : {sourceRevision:null,revisionOrigin:'unavailable'};
+  if (env.VERCEL==='1') {
+    if (sha.test(env.VERCEL_GIT_COMMIT_SHA??'')) {
+      return {sourceRevision:env.VERCEL_GIT_COMMIT_SHA.toLowerCase(),revisionOrigin:'vercel-git'};
+    }
+    try {
+      const idPath = resolve(root, 'src/generated-release-identity.json');
+      if (existsSync(idPath)) {
+        const raw = JSON.parse(readFileSync(idPath, 'utf8'));
+        if (raw && raw.schema === 'atc-release-identity/v1' && raw.externalAttestation === false && sha.test(raw.sourceRevision ?? '') && sha.test(raw.sourceTree ?? '')) {
+          return {sourceRevision:raw.sourceRevision.toLowerCase(),sourceTree:raw.sourceTree.toLowerCase(),revisionOrigin:'build-manifest'};
+        }
+      }
+    } catch { /* fall back honestly to unavailable */ }
+    return {sourceRevision:null,revisionOrigin:'unavailable'};
+  }
   try {
     const execOptions = {cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']};
     if (!execFileSync('git',['status','--porcelain','--untracked-files=normal'],execOptions).trim()) {

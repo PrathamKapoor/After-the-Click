@@ -104,5 +104,6 @@ function hasAuthEnv(env = process.env): boolean {
 export async function versionHandler(request:Request):Promise<Response> {
   if (request.method!=='GET') return reply({error:'Method not allowed'},405,{allow:'GET'});
   const provenance=judgeProvenance();
-  return reply({status:'ok',...provenance,sourceAttested:provenance.sourceRevision!==null,authConfigured:hasAuthEnv()});
+  const sourceAttested=provenance.sourceRevision!==null && provenance.sourceRevisionOrigin!=='build-manifest';
+  return reply({status:'ok',...provenance,sourceAttested,authConfigured:hasAuthEnv()});
 }

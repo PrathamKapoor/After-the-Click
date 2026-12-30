@@ -15,7 +15,8 @@ export type JudgeGuide = ReturnType<typeof import('./contracts.ts').guidance>;
 export type JudgeReleaseScope = Pick<import('./contracts.ts').Manifest, 'build' | 'revision' | 'configDigest' | 'action'>;
 export type JudgeProvenance = {
   mode: 'stateless-judge'; version: string; evaluator: typeof judgeEvaluator; protocol: typeof judgeProtocol;
-  sourceRevision: string | null; sourceRevisionOrigin: 'vercel-git' | 'local-git' | 'unavailable';
+  sourceRevision: string | null; sourceRevisionOrigin: 'vercel-git' | 'build-manifest' | 'local-git' | 'unavailable';
+  sourceTree?: string | null; lockfileDigest?: string | null;
   engine: 'managed-sqlite'; runtime: string;
 };
 export type JudgeContext = {guide:JudgeGuide; manifests:JudgeReleaseScope[]; provenance:JudgeProvenance};

@@ -7,13 +7,13 @@
   "functions": {
     "api/compare.ts": {
       "maxDuration": 10,
-      "includeFiles": "{src/**/*.ts,public/app.js}"
+      "includeFiles": "{src/**/*.ts,src/generated-release-identity.json,public/app.js}"
     },
     "api/version.ts": {
-      "includeFiles": "src/**/*.ts"
+      "includeFiles": "{src/**/*.ts,src/generated-release-identity.json}"
     },
     "api/**/*.ts": {
-      "includeFiles": "src/**/*.ts"
+      "includeFiles": "{src/**/*.ts,src/generated-release-identity.json}"
     }
   },
   "headers": [

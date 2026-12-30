@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { judgeProtocol, judgeEvaluator, judgeDigest, validateJudgeRequest } from './judge-contract.ts';
 import type { JudgeProvenance } from './judge-contract.ts';
 import { validateJudgeResponse } from './judge-response.ts';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { digest, guidance, manifests, schedules, InputError } from './contracts.ts';
@@ -36,19 +36,41 @@ const DEFAULTS: JudgeParameters = { baseline:'A', candidate:'B', schedule:'saved
 const known = new Set(Object.keys(DEFAULTS));
 const VALID_SHA = /^[0-9a-f]{40}$/i;
 
+function readBuildManifestIdentity(): { sourceRevision: string; sourceTree: string; lockfileSha256: string } | null {
+  try {
+    const file = new URL('./generated-release-identity.json', import.meta.url);
+    if (!existsSync(file)) return null;
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (raw.schema !== 'atc-release-identity/v1' || raw.externalAttestation !== false) return null;
+    if (typeof raw.sourceRevision !== 'string' || !VALID_SHA.test(raw.sourceRevision)) return null;
+    if (typeof raw.sourceTree !== 'string' || !VALID_SHA.test(raw.sourceTree)) return null;
+    if (typeof raw.lockfileSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(raw.lockfileSha256)) return null;
+    return {
+      sourceRevision: raw.sourceRevision.toLowerCase(),
+      sourceTree: raw.sourceTree.toLowerCase(),
+      lockfileSha256: raw.lockfileSha256.toLowerCase()
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function judgeProvenance(env = process.env): JudgeProvenance {
   const vercelSha = env.VERCEL_GIT_COMMIT_SHA;
   const localSha = env.ATC_SOURCE_REVISION;
-  // Only use a local revision from our explicit clean-tree development launcher.
+  // Provider-reported Vercel Git SHA always takes precedence when present.
   const verifiedVercel = env.VERCEL === '1' && !!vercelSha && VALID_SHA.test(vercelSha);
+  const manifest = !verifiedVercel && env.VERCEL === '1' ? readBuildManifestIdentity() : null;
   const verifiedLocal = env.VERCEL !== '1' && !!localSha && VALID_SHA.test(localSha);
   return {
     mode:'stateless-judge' as const,
     version,
     protocol:judgeProtocol,
     evaluator:judgeEvaluator,
-    sourceRevision: verifiedVercel ? vercelSha!.toLowerCase() : verifiedLocal ? localSha!.toLowerCase() : null,
-    sourceRevisionOrigin: verifiedVercel ? 'vercel-git' : verifiedLocal ? 'local-git' : 'unavailable',
+    sourceRevision: verifiedVercel ? vercelSha!.toLowerCase() : manifest ? manifest.sourceRevision : verifiedLocal ? localSha!.toLowerCase() : null,
+    sourceRevisionOrigin: verifiedVercel ? 'vercel-git' : manifest ? 'build-manifest' : verifiedLocal ? 'local-git' : 'unavailable',
+    ...(manifest ? { sourceTree: manifest.sourceTree, lockfileDigest: manifest.lockfileSha256 } : {}),
     engine:'managed-sqlite' as const,
     runtime:process.version
   };

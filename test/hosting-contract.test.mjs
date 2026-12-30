@@ -78,9 +78,9 @@ test('vercel.json enforces packaging, security headers, no-store, and avoids bli
   assert.equal(config.outputDirectory, 'judge-web/dist');
   assert.equal(config.buildCommand, 'npm --prefix judge-web run build');
   assert.equal(config.functions['api/compare.ts'].maxDuration, 10);
-  assert.equal(config.functions['api/compare.ts'].includeFiles, '{src/**/*.ts,public/app.js}');
-  assert.equal(config.functions['api/version.ts'].includeFiles, 'src/**/*.ts');
-  assert.equal(config.functions['api/**/*.ts'].includeFiles, 'src/**/*.ts');
+  assert.equal(config.functions['api/compare.ts'].includeFiles, '{src/**/*.ts,src/generated-release-identity.json,public/app.js}');
+  assert.equal(config.functions['api/version.ts'].includeFiles, '{src/**/*.ts,src/generated-release-identity.json}');
+  assert.equal(config.functions['api/**/*.ts'].includeFiles, '{src/**/*.ts,src/generated-release-identity.json}');
   assert.equal(config.rewrites, undefined, 'no blind catch-all rewrite turning missing assets into soft-404s');
 
   const globalHeaders = headerMap(config.headers, '/(.*)');

@@ -10,6 +10,7 @@ import { authClient, fetchWorkspaceOverview, signInWithGoogle, type WorkspaceOve
 import WorkspacePanel from './WorkspacePanel';
 import RemediationPanel from './RemediationPanel';
 import ReleaseImpactPanel from './ReleaseImpactPanel';
+import DeveloperExplorer from './DeveloperExplorer';
 
 const LibraryReplayPanel=lazy(()=>import('./LibraryReplayPanel'));
 const repo='https://github.com/PrathamKapoor/After-the-Click';
@@ -277,9 +278,10 @@ export default function App(){
  <Suspense fallback={<p role="status">Loading recorded library evidence…</p>}><LibraryReplayPanel/></Suspense>
  <CookedGallery recorded={recorded} error={recordedError}/>
  <Architecture/>
+ <DeveloperExplorer onRunWorkshop={()=>{explore();void run(defaults)}}/>
  <RemediationPanel/>
  <ReleaseImpactPanel signedIn={!!session} authUnavailable={authState==='unconfigured'}/>
- </main><footer className="judge-footer"><div><a href="/" className="footer-brand"><img src="/mark.svg" alt="" width={28} height={28}/> After the Click</a><span>Evidence before advice.</span></div><div>{revisionMismatch?<span className="footer-warning" role="status">Source revision mismatch between /api/version and /api/compare — reload before relying on results.</span>:<span>{activeProvenance?.version?'Judge v'+activeProvenance.version:'Release judge demo'} · {footerRev?<>Source {footerLinkable?<a href={repo+'/tree/'+footerRev}><code title={footerRev}>{shortId(footerRev)}</code></a>:<code title={footerRev}>{shortId(footerRev)}</code>}</>:'Deployment source unavailable'}</span>}<a href={repo}>GitHub <Arrow/></a></div></footer>
+ </main><footer className="judge-footer"><div><a href="/" className="footer-brand"><img src="/mark.svg" alt="" width={28} height={28}/> After the Click</a><span>Evidence before advice.</span></div><div>{revisionMismatch?<span className="footer-warning" role="status">Source revision mismatch between /api/version and /api/compare — reload before relying on results.</span>:<span>{activeProvenance?.version?'Judge v'+activeProvenance.version:'Release judge demo'} · {footerRev?<>Source {footerLinkable?<a href={repo+'/tree/'+footerRev}><code title={footerRev}>{shortId(footerRev)}</code></a>:<code title={footerRev}>{shortId(footerRev)}</code>}{activeProvenance?.sourceRevisionOrigin==='build-manifest'?' (build manifest)':''}</>:'Deployment source unavailable'}</span>}<a href={repo}>GitHub <Arrow/></a></div></footer>
  {effect&&result&&!stale&&<EvidenceDrawer effect={effect} data={result.data} onClose={()=>setEffect(null)}/>}
  </>
 }
