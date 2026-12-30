@@ -360,9 +360,10 @@ export function discoverFromSource(files: SourceFile[]): DiscoveryResult {
   // Phase A: collect router mounts across the whole snapshot (they may live
   // in different files than the route definitions they prefix).
   const mounts: RouterMount[] = [];
+  const knownPaths=new Set(files.map(f=>f.path));
   for (const file of files) {
     if (!file.path.endsWith('.py') && /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(file.path)) {
-      try { discoverWithAst(file, [], mounts); } catch { /* phase B falls back */ }
+      try { discoverWithAst(file, [], mounts,knownPaths); } catch { /* phase B falls back */ }
     }
   }
   // Phase B: discovery with mount knowledge available.
@@ -378,7 +379,7 @@ export function discoverFromSource(files: SourceFile[]): DiscoveryResult {
       // fallback for files the parser cannot accept and for other languages.
       let astSucceeded = false;
       try {
-        discoverWithAst(file, candidates, mounts);
+        discoverWithAst(file, candidates, mounts,knownPaths);
         astSucceeded = true;
       } catch { /* fall through to the scanner */ }
       if (astSucceeded) {

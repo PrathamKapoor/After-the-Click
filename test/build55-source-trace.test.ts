@@ -31,3 +31,9 @@ test('different method is not a linked form; computed success or failed response
  const p=proposeOnboarding(mod(mod(kits,'panel.tsx',s=>s.replace("method:'POST'","method:'GET'")),'desk.mjs',s=>s.replace('return res.status(200).json({loan_id:loan.id,correlation_id,message:',"if(!kit)return res.status(200).json({unrelated:true});return res.status(200).json({loan_id:loan.id,correlation_id,message:")));
  assert.ok(!p.sourceTrace.links.some(l=>l.kind==='client'||l.kind==='form'));assert.equal(p.fields.outcomeIdField.value,null);
 });
+
+test('same router variable in two files cannot leak an imported alias mount to the orphan',()=>{
+ const p=proposeOnboarding([{path:'app.ts',content:"import {router as api} from './live'; const app=express();app.use('/v2',api);"},{path:'live.ts',content:"export const router=express.Router();router.post('/book',handler);"},{path:'other.ts',content:"export const router=express.Router();router.post('/other',h);"},{path:'client.ts',content:"axios.post('/telemetry',{});"}]);
+ assert.equal(p.fields.endpoint.value,'/v2/book');assert.ok(p.interactions.some(i=>i.path==='/other'&&i.status==='INFERRED'));
+ assert.ok(!p.interactions.some(i=>i.path==='/v2/other'||i.path==='/telemetry'));
+});
