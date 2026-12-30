@@ -6,10 +6,14 @@ import {createHash} from 'node:crypto';
 import {existsSync,readFileSync,writeFileSync,statSync,realpathSync} from 'node:fs';
 import {resolve,dirname,isAbsolute,relative,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {deviceInfo} from './atc-device-info.mjs';
+import {quickstart} from './atc-quickstart.mjs';
+import {buildSavedReport} from './atc-report.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const args=process.argv.slice(2), command=args.shift();
 const help=`After the Click — local developer CLI (Node 24)
 Usage: node scripts/atc.mjs COMMAND [arguments]
+  quickstart NEW_DIRECTORY --approve-local-synthetic   Run the bundled isolated example, no remote account
   init CONFIG.json                            Create an inert versioned project draft
   discover SOURCE_DIR FILE [...]              Static onboarding proposal (no execution)
   review CONFIG.json [--approve-digest SHA --out RECEIPT.json]
@@ -18,11 +22,14 @@ Usage: node scripts/atc.mjs COMMAND [arguments]
   impact REPO BASE HEAD OBLIGATIONS.json [OUT]  Read-only immutable Git impact report
   investigate CONFIG.json REVIEW.json --trusted-local
                                               Run approved local Git gate
+  adaptive init STATE --fixture healthy|duplicate|withheld|conflict --approve-local-synthetic
+  adaptive run STATE | resume STATE [--json]     Resume one bounded step without reissuing uncertain writes
   gate --repo ... --base ... --head ... --policy ... --out ...
                                               Existing direct trusted release gate
   validate INPUT | compare INPUT ...           Existing version-2 portable evaluator
   verify RECEIPT ... | replay RECEIPT ...       Offline anchor/recomputation check
-  report GATE_DIRECTORY                        Read saved human/JSON gate result
+  report GATE_DIRECTORY [--expected-sha256 RECEIPT_DIGEST] [--html NEW_FILE | --bundle NEW_DIR]
+                                              Offline recomputation and redacted portable export
 Exit: 0 success, 2 invalid input/prerequisite, 3 receipt mismatch,
 4 infrastructure failure, 10 contradiction, 11 unresolved.
 Discovery and impact reports are not observations or release acceptance.`;
@@ -78,6 +85,7 @@ function policyBinding(path,x){
 
 try{
   if(!command||['help','--help','-h'].includes(command)){console.log(help);}
+  else if(command==='quickstart'){emit(quickstart(args));}
   else if(command==='init'){
     requireThat(args.length===1,'init needs a new JSON path');writeNew(args[0],draft);emit({status:'draft-created',executionAuthorized:false,missing:['sourceRevision','candidateRevision','trustedPolicyRoot','policy']});
   }else if(command==='discover'){requireThat(args.length>=2,'discover requires explicit file selection');run('atc-onboard.mjs',args);}
@@ -96,7 +104,7 @@ try{
     let sqlite=false;try{const {DatabaseSync}=await import('node:sqlite');const d=new DatabaseSync(':memory:');sqlite=d.prepare('select 1 as ok').get().ok===1;d.close();}catch{}
     const required=['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','BETTER_AUTH_SECRET'];const configured=Object.fromEntries(required.map(k=>[k,!!process.env[k]?.trim()]));
     const databaseSource=process.env.DATABASE_URL?.trim()?'DATABASE_URL':process.env.POSTGRES_URL?.trim()?'POSTGRES_URL':'none';
-    emit({schemaVersion:1,platform:process.platform,arch:process.arch,checks,sqlite,databaseSource,authEnvironmentPresence:configured,authMissing:[...required.filter(k=>!configured[k]),...(databaseSource==='none'?['DATABASE_URL or POSTGRES_URL']:[])],execution:{trustedLocal:checks.node.available&&checks.git.available,isolated:'not-qualified; tool availability is not runtime acceptance',hosted:'not-verified'},credentialValuesExposed:false});
+    emit({schemaVersion:1,platform:process.platform,arch:process.arch,device:await deviceInfo(root),checks,sqlite,databaseSource,authEnvironmentPresence:configured,authMissing:[...required.filter(k=>!configured[k]),...(databaseSource==='none'?['DATABASE_URL or POSTGRES_URL']:[])],execution:{trustedLocal:checks.node.available&&checks.git.available,isolated:'not-qualified; tool availability is not runtime acceptance',hosted:'not-verified'},credentialValuesExposed:false});
     if(!checks.node.available||!checks.git.available||!sqlite)process.exitCode=2;
   }else if(command==='impact'){run('atc-impact.mjs',args);}
   else if(command==='investigate'){
@@ -106,9 +114,12 @@ try{
     const binding=policyBinding(args[0],x);
     requireThat(binding.policyDigest===r.policyDigest&&binding.collectorDigest===r.collectorDigest,'Policy or collector changed since review');
     run('atc-release-gate.mjs',['--repo',resolve(binding.base,c.repository),'--base',c.sourceRevision,'--head',c.candidateRevision,'--trusted-policy-root',binding.policyRoot,'--policy',binding.policyPath,'--out',resolve(binding.base,c.output)]);
+  }else if(command==='resume'||command==='adaptive'){
+    if(command==='resume')requireThat(args.length===1||args.length===2&&args[1]==='--json','resume STATE [--json]');
+    run('atc-adaptive.mjs',command==='resume'?['resume',...args]:args);
   }else if(command==='gate'){run('atc-release-gate.mjs',args);}
   else if(['validate','compare','verify','replay'].includes(command)){run(legacy(),[command==='replay'?'verify':command,...args]);}
   else if(command==='report'){
-    requireThat(args.length===1,'report requires a gate evidence directory');const report=readJSON(resolve(args[0],'gate-result.json'));emit({status:'saved-report',verifiedLive:false,report,summary:readFileSync(resolve(args[0],'summary.md'),'utf8').slice(0,65536)});
+    emit(buildSavedReport(args,legacy()));
   }else throw Error(help);
-}catch(e){console.error(JSON.stringify({code:'INVALID_OR_UNAVAILABLE',error:String(e.message)}));process.exitCode=2;}
+}catch(e){console.error(JSON.stringify({code:'INVALID_OR_UNAVAILABLE',error:String(e.message)}));process.exitCode=e.exit===3?3:2;}

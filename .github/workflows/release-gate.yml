@@ -16,6 +16,10 @@ on:
         description: Reviewed policy path in trusted baseline checkout
         type: string
         default: examples/ci/release-policy.json
+      authorized_disposable_target:
+        description: Owner reviewed both exact revisions and explicitly permits this synthetic target on a disposable runner
+        type: boolean
+        default: false
       consumer_preflight:
         description: Check immutable consumer declarations before executing the reviewed gate
         type: boolean
@@ -29,7 +33,16 @@ permissions:
   contents: read
 
 jobs:
+  not-authorized:
+    if: ${{ !inputs.authorized_disposable_target }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Do not run unreviewed candidate code
+        run: |
+          echo "Not verified. The owner must authorize both exact revisions of a disposable synthetic target." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
   release-evidence:
+    if: ${{ inputs.authorized_disposable_target == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -88,14 +101,22 @@ jobs:
             echo "After the Click: infrastructure or invalid input (exit $rc). No supported verdict." >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$rc"
+      - name: Retain comparison qualification at exact revisions
+        id: local-check
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          node "$GATE_ROOT/scripts/check-release-artifact.mjs" "$RUNNER_TEMP/atc-evidence" "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/atc-artifact-check.json"
+          cat "$RUNNER_TEMP/atc-artifact-check.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Retain comparison evidence on pass or failure
         id: evidence
-        if: always()
+        if: always() && steps.local-check.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: after-the-click-evidence
           path: ${{ runner.temp }}/atc-evidence
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
 
       - name: Link evidence in pull request check summary
