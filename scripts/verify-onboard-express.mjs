@@ -55,7 +55,7 @@ async function run(mode){
    const obligation=(await api(p+'/obligations')).obligations.find(o=>o.kind===reviewed.obligationKind);
    assert.ok(obligation);
    const invalid=await handleWorkspaceRequest(setup,new Request(ORIGIN+p+'/obligations/'+obligation.id,{method:'POST',headers:{'content-type':'application/json',cookie},body:'{}'}));
-   assert.equal(invalid.status,400);const stillDraft=(await api(p+'/obligations')).obligations.find(o=>o.id===obligation.id);assert.equal(stillDraft.state,obligation.state);
+   assert.equal(invalid.status,400);const stillDraft=(await api(p+'/obligations')).obligations.find(o=>o.id===obligation.id);assert.equal(stillDraft.review_state,'discovered');assert.equal(stillDraft.review_state,obligation.review_state);
    assert.equal((await setup.db.selectFrom('execution_jobs').where('project_id','=',project.id).selectAll().execute()).length,0);
    await api(p+'/obligations/'+obligation.id,'POST',{decision:'approved'});
    target=spawn(process.execPath,[entry,...(mode==='seeded-duplicate'?[shape.mutation]:[])],{cwd:dir,env:{PATH:'/usr/bin:/bin'},stdio:['ignore','pipe','pipe']});

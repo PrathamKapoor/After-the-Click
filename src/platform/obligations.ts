@@ -146,25 +146,42 @@ export async function proposeObligations(db: WorkspaceDb, actor: AuthenticatedRe
   return { created: created.length, obligations: created };
 }
 
+// A scalar query for use inside reads and conditional writes. Ambiguous latest
+// timestamps (distinct revisions at the same instant) are not current proof.
+export function currentSourceDigestQuery(db: WorkspaceDb, projectId: string, field: 'digest'|'id' = 'digest') {
+  const sources = db.selectFrom('source_snapshots').where('project_id', '=', projectId);
+  const latestTime = sources.select('created_at').orderBy('created_at', 'desc').limit(1);
+  return sources.where('created_at', '=', latestTime)
+    .select(eb => eb.fn.min<string>(field).as('digest'))
+    .having(eb => eb(eb.fn.count(field).distinct(), '=', 1));
+}
+
 export async function listObligations(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string): Promise<Record<string, unknown>[]> {
   await requireProjectMembership(db, actor.user.id, projectId);
-  return (await db.selectFrom('obligations')
+  const rows = await db.selectFrom('obligations')
     .where('project_id', '=', projectId)
     .orderBy('created_at', 'desc')
-    .select(['id', 'kind', 'title', 'description', 'predicate', 'entity', 'operation', 'required_evidence', 'limitations', 'review_state', 'revision_digest', 'candidate_id', 'created_at'])
-    .limit(200)
-    .execute()) as unknown as Record<string, unknown>[];
+    .select(['id', 'kind', 'title', 'description', 'predicate', 'entity', 'operation', 'required_evidence', 'limitations', 'review_state', 'revision_digest', 'candidate_id', 'created_at','snapshot_id'])
+    .select(currentSourceDigestQuery(db,projectId,'id').as('current_snapshot_id'))
+    .select(currentSourceDigestQuery(db, projectId).as('current_revision_digest'))
+    .limit(200).execute();
+  return rows.map(row => ({...row, recorded_review_state:row.review_state,
+    review_state:row.snapshot_id===row.current_snapshot_id&&row.revision_digest===row.current_revision_digest?row.review_state:'stale'}));
 }
 
 export async function reviewObligation(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, obligationId: string, decision: 'approved' | 'superseded'): Promise<Record<string, unknown>> {
   const project = await requireProjectMembership(db, actor.user.id, projectId);
   if (project.role === 'viewer') throw new WorkspaceError('forbidden', 'Viewers may not review obligations', 403);
+  if (decision !== 'approved' && decision !== 'superseded') throw new WorkspaceError('invalid-input','Explicit obligation review decision required',400);
+  const original = await db.selectFrom('obligations').where('id','=',obligationId).where('project_id','=',projectId).select('id').executeTakeFirst();
+  if(!original)throw new WorkspaceError('not-found','Obligation not found',404);
   const now = new Date().toISOString();
-  await db.updateTable('obligations').set({ review_state: decision, reviewed_by: actor.user.id, reviewed_at: now, updated_at: now })
-    .where('id', '=', obligationId).where('project_id', '=', projectId).execute();
+  const update = await db.updateTable('obligations').set({ review_state: decision, reviewed_by: actor.user.id, reviewed_at: now, updated_at: now })
+    .where('id', '=', obligationId).where('project_id', '=', projectId)
+    .where('snapshot_id','=',currentSourceDigestQuery(db,projectId,'id')).where('revision_digest','=',currentSourceDigestQuery(db,projectId)).executeTakeFirst();
+  if(Number(update.numUpdatedRows)!==1)throw new WorkspaceError('stale-obligation','Review an obligation from the current source; the old decision is retained only for its recorded revision.',409);
   await appendAudit(db, project.workspaceId, actor.user.id, 'obligation.' + decision, obligationId, JSON.stringify({ projectId }));
-  const updated = await db.selectFrom('obligations').where('id', '=', obligationId).selectAll().executeTakeFirst();
-  if (!updated) throw new WorkspaceError('not-found', 'Obligation not found', 404);
+  const updated = await db.selectFrom('obligations').where('id', '=', obligationId).where('project_id','=',projectId).selectAll().executeTakeFirstOrThrow();
   return updated as unknown as Record<string, unknown>;
 }
 
