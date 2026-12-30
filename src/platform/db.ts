@@ -1,5 +1,6 @@
 import { Kysely, PostgresDialect, sql, type Dialect } from 'kysely';
 import { Pool } from '@neondatabase/serverless';
+import { Pool as TcpPool } from 'pg';
 import { NodeSqliteDialect } from '@better-auth/kysely-adapter/node-sqlite-dialect';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -184,6 +185,12 @@ export interface ExecutionJobTable {
   result: string | null;
   failure: string | null;
 }
+export interface CancellationReconciliationTable {
+  id: string; project_id:string; investigation_id:string; job_id:string;
+  runner_id:string; collector_id:string; scope_json:string; scope_digest:string;
+  status:'approved'|'observed'|'unavailable'; approved_by:string; approved_at:string;
+  receipt_json:string|null; receipt_digest:string|null; observed_at:string|null;
+}
 export interface EvidenceRecordTable {
   id: string;
   job_id: string;
@@ -325,6 +332,7 @@ export interface AtcWorkspaceDatabase {
   runner_registrations: RunnerRegistrationTable;
   execution_jobs: ExecutionJobTable;
   evidence_records: EvidenceRecordTable;
+  cancellation_reconciliations: CancellationReconciliationTable;
   obligations: ObligationTable;
   guidance_entries: GuidanceEntryTable;
   execution_bindings: ExecutionBindingTable;
@@ -440,12 +448,23 @@ export function createWorkspaceDb(config: DatabaseConfig): { db: WorkspaceDb; en
   return { db: new Kysely<AtcWorkspaceDatabase>({ dialect }), engine: 'sqlite' };
 }
 
+export function postgresTransport(databaseUrl: string): 'tcp-loopback' | 'neon-websocket' {
+  const parsed = new URL(databaseUrl);
+  if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]') {
+    // Avoid connection-string query parameters overriding the reviewed local endpoint.
+    if (parsed.search || parsed.hash || !parsed.port) throw new Error('Local PostgreSQL requires an explicit port and no query or fragment.');
+    return 'tcp-loopback';
+  }
+  return 'neon-websocket';
+}
+
 function createPostgresDb(databaseUrl: string): WorkspaceDb {
   // The Neon serverless Pool speaks the pg wire protocol, which Kysely's
   // PostgresDialect consumes directly. The pool typing differs between the
   // Neon driver and Kysely's pg view, so the assignment is explicit.
   type PostgresDialectConfig = ConstructorParameters<typeof PostgresDialect>[0];
-  const pool = new Pool({ connectionString: databaseUrl }) as unknown as PostgresDialectConfig['pool'];
+  const transport = postgresTransport(databaseUrl);
+  const pool = (transport === 'tcp-loopback' ? new TcpPool({ connectionString: databaseUrl, ssl: false, connectionTimeoutMillis: 5000, max: 5 }) : new Pool({ connectionString: databaseUrl })) as unknown as PostgresDialectConfig['pool'];
   return new Kysely<AtcWorkspaceDatabase>({ dialect: new PostgresDialect({ pool }) });
 }
 
@@ -459,20 +478,24 @@ export interface MigrationResult {
 }
 
 export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'postgres'): Promise<MigrationResult> {
-  await db.schema.createTable('atc_migrations')
+  return db.transaction().execute(async trx => {
+  // Serialize migration applications across independent PostgreSQL pools. The
+  // lock and DDL share one transaction, so partial migrations cannot be recorded.
+  if(engine==='postgres') await sql.raw('select pg_advisory_xact_lock(1635017524,54)').execute(trx);
+  await trx.schema.createTable('atc_migrations')
     .addColumn('id', 'text', column => column.primaryKey())
     .addColumn('applied_at', 'text', column => column.notNull())
     .ifNotExists()
     .execute();
-  const appliedRows = await db.selectFrom('atc_migrations').select('id').execute();
+  const appliedRows = await trx.selectFrom('atc_migrations').select('id').execute();
   const applied = new Set(appliedRows.map(row => row.id));
   const result: MigrationResult = { engine, applied: [] };
   const run = async (id: string, statements: string[]) => {
     if (applied.has(id)) return;
     for (const statement of statements) {
-      await sql.raw(statement).execute(db);
+      await sql.raw(statement).execute(trx);
     }
-    await db.insertInto('atc_migrations').values({ id, applied_at: new Date().toISOString() }).execute();
+    await trx.insertInto('atc_migrations').values({ id, applied_at: new Date().toISOString() }).execute();
     result.applied.push(id);
   };
   await run('001-better-auth-core-sqlite', betterAuthDdlStatements(engine));
@@ -484,5 +507,10 @@ export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'po
   await run('007-guidance-registry', GUIDANCE_DDL);
   await run('008-exact-manifest-approval', ['alter table execution_bindings add column approved_manifest_digest text']);
   await run('009-onboarding-proposal', ['alter table source_snapshots add column proposal_json text']);
+  await run('010-cancellation-reconciliation', [
+    `create table if not exists cancellation_reconciliations (id text not null primary key, project_id text not null references projects(id) on delete cascade, investigation_id text not null references investigations_ext(id) on delete cascade, job_id text not null references execution_jobs(id) on delete cascade, runner_id text not null references runner_registrations(id) on delete cascade, collector_id text not null, scope_json text not null, scope_digest text not null, status text not null check(status in ('approved','observed','unavailable')), approved_by text not null, approved_at text not null, receipt_json text, receipt_digest text, observed_at text)`,
+    `create index if not exists cancellation_reconciliation_case_idx on cancellation_reconciliations(project_id,investigation_id)`
+  ]);
   return result;
+  });
 }

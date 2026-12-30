@@ -11,6 +11,6 @@ test('PostgreSQL plan refuses remote target, unapproved DB and injection',()=>{
  assert.throws(()=>postgresReadPlan(config,{env:{}}),/not operator-approved/);
 });
 test('missing PostgreSQL runtime fails closed without network access',t=>{
- if(postgresCapability().available)return t.skip('local psql exists; requires explicit disposable DB integration test');
- assert.throws(()=>scopedPostgresRead(config,{env}),/psql missing/);
+ if(postgresCapability().available)return t.skip('TCP driver exists; requires explicit disposable DB integration test');
+ assert.throws(()=>scopedPostgresRead(config,{env}),/TCP driver missing/);
 });

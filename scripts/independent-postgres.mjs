@@ -2,14 +2,18 @@
 // Only explicit disposable loopback targets are supported. This module never
 // creates roles/databases, and never imports application-declared rows.
 import {existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {createRequire} from 'node:module';
 import {spawnSync} from 'node:child_process';
 const PSQL=['/usr/bin/psql','/usr/local/bin/psql'].find(existsSync);
+const require=createRequire(import.meta.url);
+const PG_TCP=(()=>{try{return !!require.resolve('pg')}catch{return false}})();
 const identifier = (name) => {
   if(typeof name!=='string'||! /^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(name))throw new Error('Invalid PostgreSQL identifier');
   return '"'+name+'"';
 };
 export function postgresCapability() {
-  return {available:!!PSQL,reason:PSQL?'psql available; approved disposable database required':'psql unavailable',kind:'postgres-readback-v1'};
+  return {available:PG_TCP,reason:PG_TCP?'Pinned TCP driver available; approved disposable local database still required':'TCP driver unavailable',kind:'postgres-readback-v1',psqlAvailable:!!PSQL};
 }
 export function postgresReadPlan(config,{env=process.env}={}) {
   if(!config||config.kind!=='postgres-readback-v1'||config.host!=='127.0.0.1')throw new Error('Only explicitly approved local PostgreSQL readback is supported');
@@ -27,12 +31,18 @@ export function postgresReadPlan(config,{env=process.env}={}) {
   return {args:['--no-psqlrc','--no-password','--host=127.0.0.1','--port='+config.port,'--username='+config.user,'--dbname='+config.database,'--tuples-only','--no-align','--quiet','--set=ON_ERROR_STOP=1','--command='+query],query};
 }
 export function scopedPostgresRead(config,options) {
-  const {args}=postgresReadPlan(config,options);
-  if(!PSQL)throw new Error('PostgreSQL collector unavailable: psql missing');
-  // No inherited credential, libpq service file or connection overrides.
-  // A disposable instance must permit this dedicated read-only local user.
-  const result=spawnSync(PSQL,args,{env:{PATH:'/usr/local/bin:/usr/bin:/bin',PGCONNECT_TIMEOUT:'3',PGOPTIONS:'-c default_transaction_read_only=on -c statement_timeout=3000 -c lock_timeout=1000',PGPASSFILE:'/dev/null',HOME:'/nonexistent'},encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024});
-  if(result.status!==0||result.error)throw new Error('PostgreSQL local readback failed; no authoritative evidence collected');
+  postgresReadPlan(config,options);
+  if(!PG_TCP)throw new Error('PostgreSQL collector unavailable: TCP driver missing');
+  // Isolate connection ownership from the runner. No ambient database URLs or
+  // libpq settings are inherited and the worker never logs raw driver errors.
+  const allowed=options?.env??process.env;
+  const worker=fileURLToPath(new URL('./postgres-read-worker.mjs',import.meta.url));
+  const result=spawnSync(process.execPath,[worker],{input:JSON.stringify(config),
+    env:{PATH:process.platform==='win32'?'': '/usr/local/bin:/usr/bin:/bin',
+      ...(process.platform==='win32'&&process.env.SystemRoot?{SystemRoot:process.env.SystemRoot}:{}),
+      ATC_ALLOWED_POSTGRES_TARGETS:allowed.ATC_ALLOWED_POSTGRES_TARGETS??'[]'},
+    encoding:'utf8',timeout:8000,maxBuffer:2*1024*1024});
+  if(result.status!==0||result.error) {const stage=/collector-stage:(validate|connect|transaction|relation|attributes|records)(?::[A-Z0-9]{5})?/.exec(result.stderr??'');throw new Error('PostgreSQL local readback failed; no authoritative evidence collected'+(stage?' ('+stage[0]+')':''));}
   const rows=JSON.parse(result.stdout.trim());
   if(!Array.isArray(rows)||rows.length>10000||rows.some(row=>!row||typeof row.id!=='string'||!row.id.trim()))throw new Error('Invalid or incomplete PostgreSQL readback');
   const ids=new Set(rows.map(row=>row.id));
