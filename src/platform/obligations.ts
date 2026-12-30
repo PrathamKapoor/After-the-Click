@@ -304,7 +304,7 @@ export interface Evaluation {
 /** Evaluate evidence only in an established effect, execution and requested
  * operation/correlation context. Authority is supplied by the trusted caller;
  * this function checks the semantics of its observations, not their origin. */
-export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecordView[], context: { correlationKey?: string; operation?: string; obligationKind?: ObligationKind; correlationScope?: string; effectId?: string | undefined; triggerEstablished?: boolean | undefined; expectedRevisionDigest?: string | undefined; actualRevisionDigest?: string | undefined }): Evaluation {
+export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecordView[], context: { correlationKey?: string; operation?: string; obligationKind?: ObligationKind; correlationScope?: string; effectId?: string | undefined; triggerEstablished?: boolean | undefined; triggerEvidenceIds?: string[] | undefined; expectedRevisionDigest?: string | undefined; actualRevisionDigest?: string | undefined }): Evaluation {
   const predicate = parsePredicate(predicateRaw);
   const limitations: string[] = [];
   const usedEvidence: string[] = [];
@@ -375,7 +375,7 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
   });
   const inScope = attributed.filter(record => record.authority === 'primary-record');
   const responseEvidence = attributed.filter(record => record.authority === 'response');
-  usedEvidence.push(...inScope.map(record => record.id), ...responseEvidence.map(record => record.id));
+  usedEvidence.push(...inScope.map(record => record.id));
   if (!inScope.length) {
     return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Durable readback evidence bound to this effect and execution is required; observed responses alone are insufficient.', countedRows: null, usedEvidence, limitations };
   }
@@ -433,6 +433,7 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
   // A count violation can still refute the durable side independently.
   const needsResponseOutcome = predicate.expectation === 'no_new_rows_on_repeat';
   if (needsResponseOutcome && distinctRecords < 2) {
+    usedEvidence.push(...responseEvidence.map(record=>record.id));
     const outcomes = new Map<number, Set<string>>([[1, new Set()], [2, new Set()]]);
     let malformed = false;
     for (const record of responseEvidence) {
@@ -489,6 +490,9 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
     }
     // Complete read, zero records: separate applicability from behaviour.
     if (context.triggerEstablished === true) {
+      const triggerIds = responseEvidence.filter(record => context.triggerEvidenceIds?.includes(record.id)).map(record=>record.id);
+      if (context.expectedRevisionDigest && !triggerIds.length) return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'The claimed trigger has no attributed current evidence.', countedRows: 0, usedEvidence, limitations };
+      usedEvidence.push(...triggerIds);
       return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'contradicted', reason: 'The trigger was established and a complete read observed zero records — the claimed effect did not occur.', countedRows: 0, usedEvidence, limitations };
     }
     if (context.triggerEstablished === false) {

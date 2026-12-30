@@ -31,3 +31,12 @@ test('explicit exactly-once delivery is not established by one persisted row',()
  assert.equal(ev('count_exactly_one',[row()],{obligationKind:'duplicate_resource'}).verdict,'supported');
  assert.equal(ev('count_exactly_one',[record('two',{rows:[{id:'a'},{id:'b'}]})],{obligationKind:'exactly_once'}).verdict,'contradicted');
 });
+test('only causal response evidence is cited for withdrawal, zero-count triggers require current attribution',()=>{
+ const response=record('response',{collectorProtocol:'http-readback-v1',attempts:[{attempt:1,outcomeId:'order-1',operation:'checkout',correlationKey:'key',status:200}]},{authority:'response',collector:'http',completeness:'partial'});
+ assert.deepEqual(ev('count_at_most_one',[row(),response]).usedEvidence,['primary']);
+ const zero=record('empty',{rows:[]});
+ assert.equal(ev('count_exactly_one',[zero,response],{triggerEstablished:true}).verdict,'unresolved');
+ const attributed=ev('count_exactly_one',[zero,response],{triggerEstablished:true,triggerEvidenceIds:['response']});
+ assert.equal(attributed.verdict,'contradicted');assert.deepEqual(attributed.usedEvidence,['empty','response']);
+ assert.equal(ev('count_exactly_one',[zero,{...response,withdrawn:true}],{triggerEstablished:true,triggerEvidenceIds:['response']}).verdict,'unresolved');
+});
