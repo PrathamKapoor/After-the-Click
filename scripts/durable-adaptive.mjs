@@ -150,7 +150,7 @@ function persistSubmission(db,p,attempt){
 // after waiting for both locks and again immediately before COMMIT.
 function fencedTargetWrite(dir,eligible,write){
   return app(dir,target=>{
-    target.exec('BEGIN IMMEDIATE');let inTransaction=true;
+    target.exec('BEGIN EXCLUSIVE');let inTransaction=true;
     try{
       return ledger(dir,planner=>tx(planner,()=>{
         if(!eligible(planner))return false;

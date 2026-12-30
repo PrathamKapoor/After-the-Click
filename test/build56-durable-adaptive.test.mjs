@@ -117,3 +117,25 @@ test('cancel between physical submissions prevents the second attempt and never 
   await w.release();assert.deepEqual(physical(d),{attempts:1,records:1,terminal:0});
   const view=invoke('run',d);assert.equal(view.exit,11);assert.equal(view.recordedVerdict,null);assert.deepEqual(view.evidenceIds,[]);
 });
+
+test('contended target writes recheck authority after lock acquisition: no physical writes after acknowledged cancel or expired lease',{timeout:20000},async t=>{
+  const path=directories(t);
+  for(const condition of ['cancel','expire']){
+    const d=path(condition);initialize(d,'healthy',{leaseMs:condition==='cancel'?3000:200,maxMs:9000});
+    const db=new DatabaseSync(join(d,'target.sqlite'));db.exec('BEGIN IMMEDIATE');
+    const p=spawn(process.execPath,[cli,'resume',d],{stdio:['ignore','ignore','pipe']});
+    try{
+      for(let i=0;i<150&&statusAdaptive(d).attempts.used===0;i++)await sleep(10);
+      assert.equal(statusAdaptive(d).attempts.used,1);assert.equal(db.prepare('SELECT count(*) n FROM attempts').get().n,0);
+      if(condition==='cancel')assert.equal(invoke('cancel',d).phase,'cancelled');else await expired(d);
+      const exit=once(p,'exit');db.exec('COMMIT');await exit;
+      assert.deepEqual(physical(d),{attempts:0,records:0,terminal:0});
+    }finally{db.close();if(p.exitCode===null&&p.signalCode===null)p.kill('SIGKILL');}
+  }
+});
+test('run and resume agree when an approval wait hits its absolute deadline',{timeout:10000},async t=>{
+  const d=directories(t)('expired-pending');initialize(d,'withheld',{maxMs:1500});
+  assert.equal(invoke('run',d).phase,'approval-required');
+  await sleep(Math.max(0,Date.parse(statusAdaptive(d).deadline)-Date.now()+15));
+  assert.equal(invoke('run',d).phase,'exhausted');assert.equal(invoke('resume',d).phase,'exhausted');assert.equal(physical(d).records,1);
+});
