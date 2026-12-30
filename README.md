@@ -28,6 +28,8 @@
 
 ## The problem
 
+> **Release intelligence candidate (Builds 49–54):** local development introduces immutable revision impact analysis, conservative experiment selection, receipt revalidation, a portable CLI and actual disposable PostgreSQL testing. Neither hosted deployment has been modified. See [developer guide](docs/campaign-49-54/DEVELOPER-GUIDE.md) and [technical boundaries](docs/campaign-49-54/RUNTIME-ACCEPTANCE.md).
+
 > **Builds 41–48 local review candidate:** see [integrated independent acceptance](docs/campaign-41-48/ACCEPTANCE.md). New review branch is not deployed; previous evidence is historical.
 
 > **Development candidate (Builds 34–40):** see [independent acceptance, CI integration and reproduction](docs/campaign/BUILD34-40-ACCEPTANCE.md). The new campaign branch is locally verified, not deployed. The public Workshop demo remains the stable release; the developer preview is a separate surface.
@@ -92,6 +94,19 @@ Approve an execution binding for the exact revision. The engine plans a bounded 
 </p>
 
 Screenshots are actual local browser captures from the corresponding release and candidate, rather than mockups or claims about current hosted authentication.
+
+### 5. Trace a release change to a reviewed promise
+
+Analyze two immutable Git revisions (no target code execution). Source relationships are static or inferred; the report identifies affected, unknown, stale and explicitly omitted obligations. An omitted obligation is not a passing test. The local product can import a genuine impact report, or a configured local operator can analyze a dedicated repository.
+
+<img src="docs/media/release-impact-actual.png" width="100%" alt="Actual local release impact explorer with an affected reviewed checkout obligation" />
+
+```sh
+node scripts/atc.mjs doctor
+node scripts/atc.mjs impact /path/to/repo BASE_SHA HEAD_SHA obligations.json report.json
+```
+
+[Impact input and evidence limits](docs/campaign-49-54/RELEASE_IMPACT.md)
 
 ## Core capabilities
 
