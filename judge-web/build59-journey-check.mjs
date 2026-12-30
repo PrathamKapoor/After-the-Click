@@ -35,7 +35,7 @@ try{
   for(const [width,height] of widths){
     const page=await b.newPage({viewport:{width,height},reducedMotion:'reduce'});const errors=[];
     page.on('pageerror',e=>errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
-    const t0=performance.now();await page.goto(base);const cta=page.getByRole('button',{name:'Run live investigation',exact:true});await cta.waitFor();const proof=await page.locator('.atc-landing__proof-strip').boundingBox();assert(proof&&proof.y+proof.height<=height+1,'Illustrative counts visible at '+width+'x'+height+': '+JSON.stringify(proof));await screenshot(page,'hero-'+width);
+    const t0=performance.now();await page.goto(base);const cta=page.getByRole('button',{name:'Run live investigation',exact:true});await cta.waitFor();const ctaReadyMs=Math.round(performance.now()-t0);const proof=await page.locator('.atc-landing__proof-strip').boundingBox();assert(proof&&proof.y+proof.height<=height+1,'Illustrative counts visible at '+width+'x'+height+': '+JSON.stringify(proof));await screenshot(page,'hero-'+width);
     const cold=await run(page,cta);assert(!ids.has(cold.receipt));ids.add(cold.receipt);
     const timeToReceipt=Math.round(performance.now()-t0);const output=page.getByRole('region',{name:'Comparison result'});assert.match(await output.locator('h3').innerText(),/One extra confirmation job/);const counts=await output.locator('.snapshot-counts strong').allTextContents();assert.deepEqual(counts,['1','2']);
     assert(await output.getByRole('region',{name:'Primary observed difference'}).isVisible());const geometry=await output.locator('.snapshot-counts').boundingBox();assert(geometry && geometry.y>=-1&&geometry.y+geometry.height<=height+1);
@@ -54,7 +54,17 @@ try{
     }
     await page.getByRole('combobox',{name:'Candidate release'}).selectOption('C');assert(await output.getByText('Previous result · historical',{exact:true}).isVisible());assert(await output.getByRole('button',{name:'Export JSON'}).isDisabled());
     await page.reload();assert.equal(await page.locator('#comparison-result').count(),0);await page.getByText('No comparison executed yet.',{exact:true}).waitFor();
-    assert.deepEqual(errors,[]);summary.entries.push({width,height,motion:'reduced',cold,warm,firstNavigationThroughReceiptMs:timeToReceipt,focusedCounts:counts,keyboardDialog:true,pausedReplay:true,withheld:true,historical:true,refreshResets:true,textContrast:Number(ratio.toFixed(2)),runtimeErrors:errors});await page.close();
+    let recordedContrast=null;
+    if(process.env.ATC_ALLOW_MISSING_CAPTURE!=='1'){
+      const panel=page.locator('#cooked-journey');await panel.getByRole('button',{name:'Open recorded Cooked cases'}).click();await panel.getByRole('heading',{name:'Casebook: four isolated runs'}).waitFor();
+      const d=panel.getByRole('button',{name:'CASE D Isolated repair'});await d.focus();await d.press('Enter');await panel.getByText('Unaffected control',{exact:true}).waitFor();
+      assert.equal(await panel.locator('.journey-metrics strong').last().textContent(),'₹699');
+      const contrastSample=await d.evaluate(el=>{const s=getComputedStyle(el);return {bg:s.backgroundColor,fg:s.color}});recordedContrast=Number(contrast(contrastSample.bg,contrastSample.fg).toFixed(2));assert(recordedContrast>=4.5);
+      await panel.locator('.journey-detail').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));await screenshot(page,'repair-'+width);
+      await panel.getByText('Inspect case receipt and records',{exact:true}).click();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      await panel.getByRole('button',{name:'CASE C Evidence withheld',exact:true}).click();assert.deepEqual((await panel.locator('.journey-metrics strong').allTextContents()).slice(1),['Unknown','Unknown']);
+    }
+    assert.deepEqual(errors,[]);summary.entries.push({width,height,motion:'reduced',cold,warm,navigationToCtaReadyMs:ctaReadyMs,firstNavigationThroughReceiptMs:timeToReceipt,focusedCounts:counts,keyboardDialog:true,pausedReplay:true,withheld:true,historical:true,refreshResets:true,textContrast:Number(ratio.toFixed(2)),recordedContrast,runtimeErrors:errors});await page.close();
   }
   const p=await b.newPage({viewport:{width:1280,height:800},reducedMotion:'no-preference'});await p.goto(base);const section=p.locator('#cooked-journey');const open=section.getByRole('button',{name:'Open recorded Cooked cases'});await open.click();
   if(await section.getByRole('alert').waitFor({timeout:550}).then(()=>true,()=>false)){
@@ -70,7 +80,12 @@ try{
     summary.entries.push({casebook:'four cases; exact downloaded bytes',caseRows,downloadSha256:hash,inspectedBCDtoRepairMs:Math.round(performance.now()-t)});
     await p.reload();await p.route('**/evidence/cooked-journey-v1.json',async route=>route.fulfill({contentType:'application/json',body:JSON.stringify({...actual,runId:'stale-recorded-run'})}));await open.click();await section.getByRole('alert').filter({hasText:/does not match/}).waitFor();assert.equal(await section.locator('.journey-metrics').count(),0);assert.equal(await section.getByRole('link',{name:/Download/}).count(),0);summary.entries.push({mismatchedRecordedBytes:'rejected; no results or export'});await p.unrouteAll();
   }
-  let pending;const seen=new Promise(resolve=>{pending=resolve});await p.route('**/api/compare',async route=>{if(route.request().method()==='POST'){pending();await sleep(1000);await route.abort().catch(()=>{})}else await route.continue()});await p.getByRole('button',{name:'Run live investigation',exact:true}).click();await seen;await p.getByRole('button',{name:'Stop waiting'}).click();await p.getByText(/No current verdict was accepted/).waitFor();assert.equal(await p.locator('#comparison-result').count(),0);summary.intentionalTransportFailures.push('User stops waiting for delayed response; no accepted result');await p.close();
+  let pending;const seen=new Promise(resolve=>{pending=resolve});await p.route('**/api/compare',async route=>{if(route.request().method()==='POST'){pending();await sleep(1000);await route.abort().catch(()=>{})}else await route.continue()});await p.getByRole('button',{name:'Run live investigation',exact:true}).click();await seen;await p.getByRole('button',{name:'Stop waiting'}).click();await p.getByText(/No current verdict was accepted/).waitFor();assert.equal(await p.locator('#comparison-result').count(),0);summary.intentionalTransportFailures.push('User stops waiting for delayed response; no accepted result');await p.unrouteAll({behavior:'wait'});
+  // Race a delayed response against the frontend's REAL 30-second deadline.
+  // Fast-forwarding the page clock exercises its registered timer, not server latency.
+  await p.clock.install();let pending2;const waiting=new Promise(resolve=>{pending2=resolve});await p.route('**/api/compare',async route=>{if(route.request().method()==='POST'){pending2();await waitForRelease;await route.abort().catch(()=>{})}else await route.continue()});
+  let release;const waitForRelease=new Promise(resolve=>{release=resolve});await p.getByRole('button',{name:'Run live investigation',exact:true}).click();await waiting;await p.clock.fastForward(31000);await p.getByText(/timed out. Try again/).waitFor();assert.equal(await p.locator('#comparison-result').count(),0);release();await p.unrouteAll({behavior:'wait'});const recovered=await run(p,p.getByRole('button',{name:'Run comparison',exact:true}));assert(recovered.receipt);
+  summary.intentionalTransportFailures.push('Clock-advanced native 30s timeout left no verdict; fresh real retry succeeded');await p.close();
   summary.status='passed';
 }catch(e){summary.status='failed';summary.errors.push(String(e));console.error(e);process.exitCode=1}
 finally{summary.completedAt=new Date().toISOString();await writeFile(join(out,'results.json'),JSON.stringify(summary,null,2));await writeFile(join(out,'server.log'),logs);await b?.close();child.kill();console.log(summary.status,summary.entries.length+' checks/viewport groups',out)}
