@@ -57,10 +57,10 @@ try {
       if(!target) throw Error('No actual relational INSERT discovered; manual onboarding API needed');
       await api(p+'/obligations/'+target.id,'POST',{decision:'approved'});
       const sqlite={file:c.evidence==='unavailable'?fixture.dbPath+'.missing':fixture.dbPath,table:'purchases',idColumn:'id',correlationColumn:'request_id',fixedScope:{column:'customer',value:c.input.customer}};
-      const config=c.evidence==='withheld'?[]:c.evidence==='conflicting'?{version:1,scriptSha256,readbacks:[{id:'primary',kind:'sqlite',...sqlite},{id:'reporting-projection',kind:'sqlite',...sqlite,table:'purchase_replica'}]}:{version:1,scriptSha256,sqlite};
+      const config=c.evidence==='withheld'?[]:c.evidence==='conflicting'?{version:1,scriptSha256,readbacks:[{id:'primary',kind:'sqlite',...sqlite},{id:'reporting_projection',kind:'sqlite',...sqlite,table:'purchase_replica'}]}:{version:1,scriptSha256,sqlite};
       // The specific source file is real Python. Static stdlib HTTP route discovery is not supported;
       // approved mapping is the explicitly selected INSERT obligation + authorized POST checkout.
-      await api(p+'/bindings','POST',{revisionDigest:snapshot.digest,repositoryRef:'independent-external-checkout',runnerSelection:'local',startupManifest:JSON.stringify(['node',clientPath,'--url',fixture.url,'--input',JSON.stringify(c.input),...(c.unrelated?['--unrelated']:[])]),readinessCheck:'loopback HTTP /health',authorizedEndpoints:JSON.stringify(['POST /checkout']),collectorConfig:JSON.stringify(config),runtimeBudgetMs:30000,consent:true});
+      await api(p+'/bindings','POST',{revisionDigest:snapshot.digest,repositoryRef:'independent-external-checkout',runnerSelection:'local',startupManifest:JSON.stringify([process.execPath,clientPath,'--url',fixture.url,'--input',JSON.stringify(c.input),...(c.unrelated?['--unrelated']:[])]),readinessCheck:'loopback HTTP /health',authorizedEndpoints:JSON.stringify(['POST /checkout']),collectorConfig:JSON.stringify(config),runtimeBudgetMs:30000,consent:true});
       const onboardingMs=performance.now()-onboardingStart;
       const run=await api(p+'/investigation-runs','POST',{obligationId:target.id,budgetCents:200});
       await api(p+'/investigation-runs/'+run.id+'/advance','POST');

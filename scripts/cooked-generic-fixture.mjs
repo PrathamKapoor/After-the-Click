@@ -47,7 +47,7 @@ export async function openCooked(prepared,{mutant=false,nodeExecutable=process.e
   if(!bootstrap)throw Error('Cooked bootstrap failed: '+logs);
   const dbPath=join(data,'store.sqlite');
   const state=()=>{const db=new DatabaseSync(dbPath,{readOnly:true});try{return JSON.parse(db.prepare('SELECT payload FROM state WHERE key=?').get('pickup:v1').payload);}finally{db.close();}};
-  const inspect=device=>{const owner=sha(device),s=state(),orders=s.orders.filter(o=>o.owner===owner);return {owner,records:orders.map(o=>({id:o.id,status:o.status,passId:o.passId})),held:orders.filter(o=>!['Collected','Cancelled','Expired'].includes(o.status)).length,globalOrderCount:s.orders.length};};
+  const inspect=device=>{const owner=sha(device),s=state(),orders=s.orders.filter(o=>o.owner===owner);return {owner,payloadDigest:sha(JSON.stringify(s)),requestRecorded:Object.hasOwn(s.requests,owner+':'+device),records:orders.map(o=>({id:o.id,status:o.status,passId:o.passId})),held:orders.filter(o=>!['Collected','Cancelled','Expired'].includes(o.status)).length,globalOrderCount:s.orders.length};};
   return {app,baseUrl,dbPath,sourceInventory,deps,storeSha256,setupMs:performance.now()-started,inspect,state,logs:()=>logs,cleanup:async()=>{await cleanup();if(verifyCookedInstallation(prepared,sourceInventory)!==deps)throw Error('Original prepared dependencies changed');}};
  }catch(error){await cleanup();throw error;}
 }
