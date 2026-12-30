@@ -132,8 +132,10 @@ test('guidance registry: superseded verification propagates from evidence withdr
   }).execute();
   registry = await guidanceRegistry(harness.setup.db, await realSession(harness) as never, harness.projectId);
   const entryWithVerdict = registry.flatMap(entry => entry.obligations).find(obligation => obligation.id === target.id);
-  assert.equal(entryWithVerdict?.verification, 'verified', 'current supported verdict is shown as verified before withdrawal');
-  // Withdraw: supersede the finding (the same propagation withdrawal performs).
+  assert.equal(entryWithVerdict?.verification, 'superseded', 'a current evaluator label alone cannot establish current verification without cited receipt anchors');
+  // Legacy fabricated positive result remains historical through withdrawal.
+  // The actual positive-to-withdrawn transition is exercised independently
+  // by the runner-backed build54-receipt-integrity test.
   await harness.setup.db.updateTable('findings').set({
     superseded_at: now, superseded_reason: 'evidence withdrawn'
   }).where('investigation_id', '=', investigationId).execute();

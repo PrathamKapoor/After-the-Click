@@ -457,6 +457,7 @@ export async function recordFinding(db: WorkspaceDb, investigationId: string, pr
   // Bind the exact receipt digests at the moment the finding is recorded. The
   // evidence foreign key alone cannot detect missing or replaced observations.
   const citedIds=[...new Set(evaluation?.usedEvidence??[])];
+  const citedJob=jobId?await db.selectFrom('execution_jobs').where('id','=',jobId).where('project_id','=',projectId).select(['manifest_digest']).executeTakeFirst():undefined;
   const citedRows=jobId&&citedIds.length?await db.selectFrom('evidence_records').where('job_id','=',jobId).where('id','in',citedIds)
     .select(['id','payload_digest','source_identity','run_id','effect_id','collector','authority','completeness']).execute():[];
   const severity = verdict === 'contradicted' ? 'major' : 'informational';
@@ -468,7 +469,7 @@ export async function recordFinding(db: WorkspaceDb, investigationId: string, pr
     obligation_id: obligationId,
     expected_behavior: obligation?.description ?? '',
     observed_behavior: observedBehavior,
-    evidence_refs: JSON.stringify({ version:2,evaluation:evaluation??null,jobId:jobId??null,receipts:citedRows }),
+    evidence_refs: JSON.stringify({ version:2,evaluation:evaluation??null,jobId:jobId??null,manifestDigest:citedJob?.manifest_digest??null,receipts:citedRows }),
     revision_digest: obligation?.revision_digest ?? '',
     limitations: obligation?.limitations ?? '',
     remediation: verdict === 'contradicted'
@@ -529,12 +530,12 @@ export async function getInvestigationDetail(db: WorkspaceDb, actor: Authenticat
   if(investigation.verdict==='supported'||investigation.verdict==='contradicted'){
     if(!findings.length)integrityProblems.push('Recorded finding missing.');
     for(const finding of findings){
-      const ref=safeJson(String(finding.evidence_refs)) as {version?:number;jobId?:string;evaluation?:{usedEvidence?:string[]};receipts?:Record<string,unknown>[]};
+      const ref=safeJson(String(finding.evidence_refs)) as {version?:number;jobId?:string;manifestDigest?:string;evaluation?:{usedEvidence?:string[]};receipts?:Record<string,unknown>[]};
       const cited=ref?.evaluation?.usedEvidence;
       const job=projectJobs.find(j=>j.id===ref?.jobId);
       let jobRevision:unknown;
       try{if(job?.status==='complete'&&hashOf(job.manifest)===job.manifest_digest)jobRevision=JSON.parse(job.manifest).revisionDigest;}catch{}
-      if(ref?.version!==2||!Array.isArray(cited)||!cited.length||!Array.isArray(ref.receipts)||jobRevision!==finding.revision_digest){
+      if(ref?.version!==2||!Array.isArray(cited)||!cited.length||!Array.isArray(ref.receipts)||jobRevision!==finding.revision_digest||!ref.manifestDigest||ref.manifestDigest!==job?.manifest_digest){
         integrityProblems.push('Finding '+finding.id+' lacks a complete revision-bound receipt anchor.');continue;
       }
       for(const id of new Set(cited)){
