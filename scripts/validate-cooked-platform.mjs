@@ -17,7 +17,7 @@ import {once} from 'node:events';
 const [prepared,output,selection='all']=process.argv.slice(2);
 const allScenarios=['baseline','dedupe-mutant','withheld-readback','native-prewrite','response-loss','response-loss-mutant','cancel-native'];
 const scenarios=selection==='all'?allScenarios:selection.split(',');
-if(scenarios.some(s=>!allScenarios.includes(s)))throw Error('Unknown scenario');
+if(scenarios.some(s=>!allScenarios.includes(s)&&s!=='cancel-reconcile'))throw Error('Unknown scenario');
 if(!prepared||!output||process.version!=='v24.21.0')throw Error('Run with Node v24.21.0: node scripts/validate-cooked-platform.mjs PREPARED_DIR RESULT_JSON');
 const sha=v=>createHash('sha256').update(v).digest('hex');
 const origin='http://localhost:4174',start=performance.now(),results=[];
@@ -38,7 +38,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const control='http://127.0.0.1:'+server.address().port;
 try{
  for(const scenario of scenarios){
-  const mode=['native-prewrite','cancel-native'].includes(scenario)?'native-prewrite':scenario.startsWith('response-loss')?'response-loss':'repeat';
+  const mode=['native-prewrite','cancel-native','cancel-reconcile'].includes(scenario)?'native-prewrite':scenario.startsWith('response-loss')?'response-loss':'repeat';
   let fixture,child;
   try{
    fixture=await openCooked(prepared,{mutant:scenario.endsWith('-mutant')});
@@ -73,7 +73,7 @@ try{
    child=spawn(process.execPath,['scripts/atc-runner.mjs'],{env:{...process.env,ATC_CONTROL_PLANE:control,ATC_RUNNER_TOKEN:reg.token,ATC_RUNNER_POLL_MS:'100'},stdio:['ignore','ignore','pipe']});
    let runnerError='';child.stderr.on('data',d=>{runnerError=(runnerError+d).slice(-4000)});
    let cancellation;
-   if(scenario==='cancel-native'){
+   if(['cancel-native','cancel-reconcile'].includes(scenario)){
      let active;
      for(let i=0;i<50;i++){await new Promise(r=>setTimeout(r,100));active=await api(p+'/jobs/'+queued.jobId);if(['leased','running'].includes(active.status))break;}
      if(!['leased','running'].includes(active?.status))throw Error('Job not actively leased before cancellation');
@@ -86,6 +86,24 @@ try{
      const evidence=await api(p+'/jobs/'+queued.jobId+'/evidence');
      cancellation={before:active.status,investigation:cancelled.status,job:finalJob.status,evidenceCount:evidence.evidence.length};
      if(cancelled.status!=='cancelled'||finalJob.status!=='cancelled'||evidence.evidence.length!==0)throw Error('Cancelled generic run exposed completion or evidence');
+     if(scenario==='cancel-reconcile'){
+       const ownerPath=p+'/investigation-runs/'+run.id;
+       const initial=await api(ownerPath+'/cancellation-receipt');
+       if(initial.rollbackGuaranteed!==false||initial.availableCollectors.length!==1)throw Error('Expected a cancelled run with one original persistent collector');
+       const approved=await api(ownerPath+'/reconciliation','POST',{consent:true,collectorId:initial.availableCollectors[0].collectorId});
+       const reconciliationStart=performance.now();
+       const operator=spawn(process.execPath,['scripts/reconcile-cancelled.mjs',approved.id],{env:{...process.env,ATC_CONTROL_PLANE:control,ATC_RUNNER_TOKEN:reg.token,ATC_ALLOWED_RECONCILIATION_SQLITE_PATHS:JSON.stringify([fixture.dbPath])},stdio:['ignore','pipe','pipe']});
+       let out='',err='';operator.stdout.on('data',d=>out+=d);operator.stderr.on('data',d=>err+=d);const [code]=await once(operator,'close');
+       if(code!==0)throw Error('Approved read-only reconciliation failed: '+err.slice(0,300));
+       const after=await api(ownerPath+'/cancellation-receipt');
+       const observed=after.reconciliations.find(x=>x.id===approved.id);
+       if(!observed||observed.status!=='observed'||after.rollbackGuaranteed!==false||after.executionStopped!=='unknown')throw Error('Incorrect reconciliation receipt');
+       const independent=fixture.inspect(observed.receipt.correlationKey).records.map(r=>r.id).sort();
+       if(JSON.stringify(independent)!==JSON.stringify([...observed.receipt.recordIds].sort()))throw Error('Post-cancel observation differs from independent SQL');
+       const original=await api(ownerPath),originalEvidence=await api(p+'/jobs/'+queued.jobId+'/evidence');
+       if(original.status!=='cancelled'||originalEvidence.evidence.length!==0)throw Error('Reconciliation modified original cancellation');
+       cancellation.reconciliation={initial,approved: {id:approved.id,status:approved.status},result:JSON.parse(out),after,durationMs:performance.now()-reconciliationStart,independentRecordIds:independent};
+     }
    }
    let detail;
    for(let i=0;i<300;i++){await new Promise(r=>setTimeout(r,200));await api(p+'/investigation-runs/'+run.id+'/advance','POST').catch(()=>null);detail=await api(p+'/investigation-runs/'+run.id);if(['complete','failed','cancelled'].includes(detail.status))break;}
@@ -100,4 +118,4 @@ try{
   await writeFile(output,JSON.stringify({sourceRevision:'9016008fe72f8beda0ceb06d33056025e92b8fb4',node:process.version,scriptSha256,elapsedMs:performance.now()-start,results},null,2)+'\n');
  }
 }finally{server.close();await setup.db.destroy();}
-if(results.some(r=>r.scenario==='cancel-native'?(r.status!=='cancelled'||r.cancellation?.job!=='cancelled'||r.cleanupError):r.status!=='complete'||r.verdict!==(r.scenario==='withheld-readback'?'unresolved':r.scenario.endsWith('-mutant')?'contradicted':'supported')||r.cleanupError))process.exitCode=1;
+if(results.some(r=>['cancel-native','cancel-reconcile'].includes(r.scenario)?(r.status!=='cancelled'||r.cancellation?.job!=='cancelled'||r.cleanupError):r.status!=='complete'||r.verdict!==(r.scenario==='withheld-readback'?'unresolved':r.scenario.endsWith('-mutant')?'contradicted':'supported')||r.cleanupError))process.exitCode=1;
