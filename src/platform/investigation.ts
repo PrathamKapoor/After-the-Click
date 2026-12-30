@@ -276,7 +276,7 @@ async function advanceInTransaction(db:WorkspaceDb,actor:AuthenticatedRequest,pr
       .orderBy('updated_at', 'desc')
       .selectAll()
       .executeTakeFirst();
-    const sampleAllowed = process.env.ATC_SAMPLE_PROJECT === projectId;
+    const sampleAllowed = !process.env.VERCEL && !process.env.VERCEL_ENV && process.env.ATC_SAMPLE_PROJECT === projectId;
     // The runner executes from a disposable work directory, so the binding's
     // startup manifest is resolved to absolute paths here, by the platform.
     // Bare executable names (node, python) stay untouched for PATH lookup;

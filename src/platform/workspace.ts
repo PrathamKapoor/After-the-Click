@@ -173,7 +173,7 @@ export async function appendAudit(db: WorkspaceDb, workspaceId: string, actorUse
   }).execute();
 }
 
-export async function userOverview(db: WorkspaceDb, actor: AuthenticatedRequest): Promise<Record<string, unknown>> {
+export async function userOverview(db: WorkspaceDb, actor: AuthenticatedRequest, allowProvision = true): Promise<Record<string, unknown>> {
   const workspaces = (await db.selectFrom('workspaces')
     .innerJoin('workspace_members', join => join.onRef('workspace_members.workspace_id', '=', 'workspaces.id').on('workspace_members.user_id', '=', actor.user.id))
     .select(['workspaces.id', 'workspaces.name', 'workspaces.kind', 'workspaces.owner_user_id', 'workspace_members.role'])
@@ -181,9 +181,9 @@ export async function userOverview(db: WorkspaceDb, actor: AuthenticatedRequest)
     .limit(50)
     .execute()) as unknown as Record<string, unknown>[];
   const personal = workspaces.find(space => space.kind === 'personal');
-  if (!personal) {
-    const id = await provisionPersonalWorkspace(db, actor.user.id, actor.user.name ?? actor.user.email ?? 'Personal workspace');
-    return userOverview(db, actor);
+  if (!personal && allowProvision) {
+    await provisionPersonalWorkspace(db, actor.user.id, actor.user.name ?? actor.user.email ?? 'Personal workspace');
+    return userOverview(db, actor, false);
   }
   void personal;
   return { user: actor.user, workspaces };
@@ -223,20 +223,22 @@ export async function exportUserData(db: WorkspaceDb, actor: AuthenticatedReques
 
 export async function deleteAccount(db: WorkspaceDb, actor: AuthenticatedRequest): Promise<{ deleted: true; workspacesRemoved: number }> {
   const userId = actor.user.id;
-  const ownedRows = await db.selectFrom('workspaces')
-    .innerJoin('workspace_members', join => join.onRef('workspace_members.workspace_id', '=', 'workspaces.id').on('workspace_members.user_id', '=', userId))
-    .where('workspaces.owner_user_id', '=', userId)
-    .where('workspace_members.role', '=', 'owner')
-    .select('workspaces.id')
-    .execute();
-  for (const row of ownedRows) {
-    await db.deleteFrom('workspaces').where('id', '=', row.id).execute();
-  }
-  await db.deleteFrom('workspace_members').where('user_id', '=', userId).execute();
-  await db.deleteFrom('session').where('userId', '=', userId).execute();
-  await db.deleteFrom('account').where('userId', '=', userId).execute();
-  await db.deleteFrom('user').where('id', '=', userId).execute();
-  return { deleted: true, workspacesRemoved: ownedRows.length };
+  return db.transaction().execute(async trx => {
+    const ownedRows = await trx.selectFrom('workspaces')
+      .innerJoin('workspace_members', join => join.onRef('workspace_members.workspace_id', '=', 'workspaces.id').on('workspace_members.user_id', '=', userId))
+      .where('workspaces.owner_user_id', '=', userId)
+      .where('workspace_members.role', '=', 'owner')
+      .select('workspaces.id')
+      .execute();
+    for (const row of ownedRows) {
+      await trx.deleteFrom('workspaces').where('id', '=', row.id).execute();
+    }
+    await trx.deleteFrom('workspace_members').where('user_id', '=', userId).execute();
+    await trx.deleteFrom('session').where('userId', '=', userId).execute();
+    await trx.deleteFrom('account').where('userId', '=', userId).execute();
+    await trx.deleteFrom('user').where('id', '=', userId).execute();
+    return { deleted: true, workspacesRemoved: ownedRows.length };
+  });
 }
 
 async function digestOf(value: unknown): Promise<string> {

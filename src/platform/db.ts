@@ -433,15 +433,70 @@ export function betterAuthDdlStatements(engine: 'sqlite' | 'postgres'): string[]
 }
 
 export function isPostgresUrl(url: string): boolean {
-  return /^postgres(ql)?:\/\//i.test(url);
+  return /^postgres(ql)?:\/\//i.test(url.trim());
+}
+
+export interface DatabaseTargetIdentity {
+  protocol: 'postgres:' | 'postgresql:';
+  host: string;
+  port: string;
+  database: string;
+}
+
+/** Parses a PostgreSQL URL into a sanitized target identity without userinfo,
+ *  passwords, query parameters, or fragments. Returns null when invalid. */
+export function parseDatabaseTarget(databaseUrl: string): DatabaseTargetIdentity | null {
+  try {
+    const trimmed = databaseUrl.trim();
+    if (!isPostgresUrl(trimmed)) return null;
+    const parsed = new URL(trimmed);
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol !== 'postgres:' && protocol !== 'postgresql:') return null;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (!host) return null;
+    const rawDb = parsed.pathname.replace(/^\/+/, '');
+    if (!rawDb) return null;
+    return {
+      protocol: protocol as 'postgres:' | 'postgresql:',
+      host,
+      port: parsed.port || '5432',
+      database: decodeURIComponent(rawDb)
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function formatDatabaseTarget(databaseUrl: string): string {
+  const target = parseDatabaseTarget(databaseUrl);
+  if (!target) return '(invalid-postgres-target)';
+  return `${target.host}:${target.port}/${target.database}`;
+}
+
+export function isLoopbackPostgresHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/\.$/, '');
+  return (
+    normalized === 'localhost' ||
+    normalized === '[::1]' ||
+    normalized === '::1' ||
+    normalized === '0.0.0.0' ||
+    /^127(?:\.\d{1,3}){3}$/.test(normalized)
+  );
 }
 
 export function createWorkspaceDb(config: DatabaseConfig): { db: WorkspaceDb; engine: 'sqlite' | 'postgres' } {
-  if (config.databaseUrl && isPostgresUrl(config.databaseUrl)) {
-    if (/DO_NOT_CONNECT/i.test(config.databaseUrl)) {
+  const trimmedUrl = config.databaseUrl?.trim();
+  if (trimmedUrl && isPostgresUrl(trimmedUrl)) {
+    if (/DO_NOT_CONNECT/i.test(trimmedUrl)) {
       throw new Error('Refusing to connect: placeholder database URL.');
     }
-    return { db: createPostgresDb(config.databaseUrl), engine: 'postgres' };
+    if (!parseDatabaseTarget(trimmedUrl)) {
+      throw new Error('Refusing to connect: invalid PostgreSQL database URL.');
+    }
+    return { db: createPostgresDb(trimmedUrl), engine: 'postgres' };
+  }
+  if (trimmedUrl && !config.sqliteFile && !/^sqlite-memory:\/\//i.test(trimmedUrl)) {
+    throw new Error('Unsupported database URL protocol; expected postgres:// or postgresql://.');
   }
   const database = new DatabaseSync(config.sqliteFile ?? ':memory:');
   const dialect = createSqliteDialect(database);
@@ -449,8 +504,13 @@ export function createWorkspaceDb(config: DatabaseConfig): { db: WorkspaceDb; en
 }
 
 export function postgresTransport(databaseUrl: string): 'tcp-loopback' | 'neon-websocket' {
-  const parsed = new URL(databaseUrl);
-  if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]') {
+  let parsed: URL;
+  try {
+    parsed = new URL(databaseUrl.trim());
+  } catch {
+    throw new Error('Invalid PostgreSQL database URL.');
+  }
+  if (isLoopbackPostgresHost(parsed.hostname)) {
     // Avoid connection-string query parameters overriding the reviewed local endpoint.
     if (parsed.search || parsed.hash || !parsed.port) throw new Error('Local PostgreSQL requires an explicit port and no query or fragment.');
     return 'tcp-loopback';
