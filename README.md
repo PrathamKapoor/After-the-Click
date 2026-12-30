@@ -4,8 +4,8 @@
   <p><strong>Know what happened before you tell a user to try again.</strong></p>
   <p>Verify whether applications actually do what they tell their users, and catch releases that break those promises.</p>
 
-  <a href="https://aftertheclick.vercel.app/"><strong>Try the live demo</strong></a> ·
-  <a href="https://github.com/PrathamKapoor/After-the-Click/tree/product/next"><strong>Developer platform</strong></a> ·
+  <a href="https://aftertheclick.vercel.app/"><strong>Try the existing hosted Workshop</strong></a> ·
+  <a href="#quickstart"><strong>Run this candidate locally</strong></a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#architecture">Architecture</a>
 
@@ -27,6 +27,13 @@
 ---
 
 ## The problem
+
+> **OpenVerse development candidate (Builds 55–64).** This checkout is an independently testable local candidate, not the revision currently served by either existing hosted site. Start with [the judge guide](docs/campaign-55-64/JUDGE-GUIDE.md), [developer and deployment boundaries](docs/campaign-55-64/RELEASE-BOUNDARIES.md), and the final transfer's revision-bound qualification ledger. Historical screenshots and links below are labeled; do not submit an older hosted revision as though it were this candidate.
+
+### The ₹699 retry story
+
+In a controlled local run of the pinned Cooked campus ordering application, a successful retry followed a deliberately lost response. Independent scoped ticket reads distinguish the healthy path (one ticket), a deliberately seeded duplicate (two), an evidence-withheld path (unresolved), and an isolated correction (one again). The accompanying separate **synthetic charge ledger** recorded ₹699 and ₹1,398 for the first two cases. No payment was made, no real orders were placed, and the recorded browser panel does not execute Cooked in a hosted function. Inspect the actual receipt rather than trusting a screenshot.
+
 
 > **Release intelligence candidate (Builds 49–54):** local development introduces immutable revision impact analysis, conservative experiment selection, receipt revalidation, a portable CLI and actual disposable PostgreSQL testing. Neither hosted deployment has been modified. See [developer guide](docs/campaign-49-54/DEVELOPER-GUIDE.md) and [technical boundaries](docs/campaign-49-54/RUNTIME-ACCEPTANCE.md).
 
@@ -121,7 +128,7 @@ node scripts/atc.mjs impact /path/to/repo BASE_SHA HEAD_SHA obligations.json rep
 | **Release comparisons** | Identifies newly contradicted promises, existing problems, possible fixes and unresolved results. Incompatible comparisons are flagged explicitly. |
 | **Reports and CI** | Exports reviewable JSON and Markdown reports. The portable verification CLI supports machine-readable release checks and receipts. |
 
-The extended capabilities above are implemented in the [Build 33 candidate](https://github.com/PrathamKapoor/After-the-Click/tree/product/next). The anonymous public demonstration is intentionally smaller.
+The historical [Build 33 candidate](https://github.com/PrathamKapoor/After-the-Click/tree/product/next) is an older public branch. The current private development checkout extends it. The anonymous hosted Workshop is intentionally smaller; local and hosted revisions must be verified independently.
 
 ---
 
