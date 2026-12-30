@@ -83,6 +83,7 @@ export function buildContainerPlan(step,workDir,budget,isolation,{env=process.en
   if(!Number.isFinite(timeoutMs)||timeoutMs<=0)throw new Error('Invalid execution budget');
   const maxBufferBytes=boundedBuffer(step,budget);
   const uid=process.getuid?.(),gid=process.getgid?.();
+  if(process.platform!=='linux')throw new Error('Container isolation unavailable on '+process.platform);
   if(!Number.isInteger(uid)||uid===0||!Number.isInteger(gid))throw new Error('Non-root operator identity required');
   const translate=arg => arg===src?'/target':arg.startsWith(src+sep)?'/target/'+arg.slice(src.length+1):arg===scratch?'/output':arg.startsWith(scratch+sep)?'/output/'+arg.slice(scratch.length+1):arg;
   const command=step.argv.map(translate);

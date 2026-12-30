@@ -73,7 +73,7 @@ try {
     if (width === 320) {
       await page.getByRole('button', { name: 'Open navigation' }).focus();
       await page.keyboard.press('Enter');
-      const evidenceLink = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Evidence', exact: true });
+      const evidenceLink = page.getByRole('navigation', { name: 'Mobile navigation' }).getByRole('link', { name: 'Evidence', exact: true });
       await evidenceLink.focus();
       await page.keyboard.press('Enter');
       await page.getByRole('heading', { name: 'The screen is not the evidence.' }).waitFor();
@@ -100,11 +100,15 @@ try {
     const after = await page.locator('.atc-landing__chapter').evaluate(element => element.style.getPropertyValue('--chapter-limb-shift'));
     assert.equal(before === after, reducedMotion === 'reduce', 'Scroll choreography must respect reduced motion');
     if (reducedMotion === 'reduce') {
-      await page.addScriptTag({ path: resolve(process.cwd(), 'docs/evidence/build06/tools/vendor/axe.min.js') });
-      const violations = await page.evaluate(async () => {
+      const axeContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion, bypassCSP: true });
+      const axePage = await axeContext.newPage();
+      await axePage.goto(base, { waitUntil: 'networkidle' });
+      await axePage.addScriptTag({ path: resolve(process.cwd(), 'docs/evidence/build06/tools/vendor/axe.min.js') });
+      const violations = await axePage.evaluate(async () => {
         const axe = window.axe;
         return (await axe.run()).violations.map(row => row.id);
       });
+      await axeContext.close();
       assert.deepEqual(violations, [], `Axe violations: ${violations.join(', ')}`);
     }
     await page.close();
