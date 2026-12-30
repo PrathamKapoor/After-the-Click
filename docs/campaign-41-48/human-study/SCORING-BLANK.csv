@@ -1,0 +1,1 @@
+participant_id,condition,task_id,sealed_case_id,scorer_id,correctness_0_2,evidence_0_2,reproduction_0_2,explanation_0_2,maintainability_0_2,applicable_criteria,total,denominator,false_supported,correct_abstention,independent_evidence_access,status,justification
