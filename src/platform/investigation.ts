@@ -381,10 +381,11 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
       if(hashOf(job.manifest)===job.manifest_digest&&typeof parsed.revisionDigest==='string'&&/^[a-f0-9]{64}$/.test(parsed.revisionDigest))actualRevisionDigest=parsed.revisionDigest;
     } catch {/* invalid manifest, evaluator abstains */}
     const expectedRevisionDigest=obligationRow?.revision_digest;
-    const triggerEstablished=views.some(view=>view.authority==='response'&&!view.withdrawn&&view.sourceRevisionDigest===expectedRevisionDigest&&view.runId===jobId&&hashOf(view.rawPayload??'')===view.payloadDigest&&view.payload.collectorProtocol==='http-readback-v1'&&view.payload.correlationKey===checkpoint.correlationKey&&view.payload.operation===obligationRow?.operation);
+    const triggerEvidenceIds=views.filter(view=>view.authority==='response'&&!view.withdrawn&&view.sourceRevisionDigest===expectedRevisionDigest&&view.runId===jobId&&hashOf(view.rawPayload??'')===view.payloadDigest&&view.payload.collectorProtocol==='http-readback-v1'&&view.payload.correlationKey===checkpoint.correlationKey&&view.payload.operation===obligationRow?.operation&&Array.isArray(view.payload.attempts)&&view.payload.attempts.some(attempt=>attempt&&typeof attempt==='object'&&Number.isInteger(attempt.status)&&attempt.status>=200&&attempt.status<300)).map(view=>view.id);
+    const triggerEstablished=triggerEvidenceIds.length?true:undefined;
     const evaluation = evaluateObligation(obligationRow?.predicate ?? '{}', views, {
       expectedRevisionDigest:expectedRevisionDigest??'missing',actualRevisionDigest,effectId:obligationRow?.effect_id??undefined,
-      correlationScope:jobId,correlationKey:checkpoint.correlationKey,triggerEstablished,
+      correlationScope:jobId,correlationKey:checkpoint.correlationKey,triggerEstablished,triggerEvidenceIds,
       operation:obligationRow?.operation??(obligationRow?safeEffect(obligationRow.predicate):undefined),...({obligationKind:obligationRow?.kind} as object)
     });
     await addStep(db, investigation.id, seq, 'evaluation', JSON.stringify({ evaluatorVersion: evaluation.evaluatorVersion, verdict: evaluation.verdict, reason: evaluation.reason, countedRows: evaluation.countedRows, usedEvidence: evaluation.usedEvidence, limitations: evaluation.limitations }), jobId, evaluation.usedEvidence);
