@@ -26,7 +26,7 @@ assert.equal(process.env.${tokenName},undefined);
 await assert.rejects(fetch('http://127.0.0.1:${port}',{signal:AbortSignal.timeout(1000)}));
 writeFileSync('/output/allowed.txt','allowed scoped write');
 console.log('synthetic confinement probes passed');`);
- writeFileSync(join(src,'cancel.mjs'),"import {spawn} from 'node:child_process'; spawn(process.execPath,['-e','setTimeout(()=>require(\"fs\").writeFileSync(\"/output/late-marker\",\"late\"),1000)']); setInterval(()=>{},1000);");
+ writeFileSync(join(src,'cancel.mjs'),"import {spawn} from 'node:child_process'; import {writeFileSync} from 'node:fs'; writeFileSync('/output/started-marker','started'); spawn(process.execPath,['-e','setTimeout(()=>require(\"fs\").writeFileSync(\"/output/late-marker\",\"late\"),1000)']); setInterval(()=>{},1000);");
  const isolation={mode:'container-required',image,sourceDir:realpathSync(src),network:'none'};
  process.env.ATC_ALLOWED_ISOLATION_IMAGES=JSON.stringify([image]);
  process.env.ATC_ALLOWED_ISOLATION_TARGETS=JSON.stringify([isolation.sourceDir]);
@@ -37,9 +37,9 @@ console.log('synthetic confinement probes passed');`);
  assert.equal(readFileSync(join(work,'allowed.txt'),'utf8'),'allowed scoped write');
  assert.equal(readFileSync(join(src,'input.txt'),'utf8'),'synthetic approved input');
  assert.equal(readFileSync(join(anchor,'witness'),'utf8'),'synthetic private host witness');
- let cancel=false;setTimeout(()=>{cancel=true},200);
+ let cancel=false;const watch=setInterval(()=>{if(existsSync(join(work,'started-marker')))cancel=true;},25);
  const cancelled=await runIsolatedStep({argv:['node',join(src,'cancel.mjs')],timeoutMs:10000},work,budget,{isolation,isCancelled:()=>cancel});
- assert.equal(cancelled.ok,false);assert.match(cancelled.failure,/cancelled/);await new Promise(r=>setTimeout(r,1300));assert.equal(existsSync(join(work,'late-marker')),false);
+ clearInterval(watch);assert.ok(existsSync(join(work,'started-marker')),'container process actually started before cancellation');assert.equal(cancelled.ok,false);assert.match(cancelled.failure,/cancelled/);await new Promise(r=>setTimeout(r,1300));assert.equal(existsSync(join(work,'late-marker')),false);
  console.log(JSON.stringify({status:'PASS',scope:'synthetic local container only; no production or aggregate storage guarantee'}));
 }catch(error){failed=true;console.error(JSON.stringify({status:'FAIL',reason:String(error.message??error).slice(0,300)}));}
 finally{server.close();for(const p of [src,work,anchor])rmSync(p,{recursive:true,force:true});delete process.env[tokenName];}

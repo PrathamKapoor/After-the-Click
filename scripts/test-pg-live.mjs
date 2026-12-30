@@ -135,8 +135,10 @@ try{
 }catch(error){failure=true;console.error('FAIL '+String(error?.message??error).replace(/postgres(?:ql)?:\/\/[^\s]+/gi,'[database URL redacted]').slice(0,500));}
 finally{
  await setup?.db?.destroy().catch(()=>{});await db?.destroy().catch(()=>{});await otherDb?.destroy().catch(()=>{});await admin?.end().catch(()=>{});
- if(server&&server.exitCode===null){const stop=run('pg_ctl',['-D',data,'-m','fast','-w','stop']);if(stop.status!==0){failure=true;server.kill('SIGTERM');}await new Promise(r=>server.exitCode!==null?r():server.once('exit',r));}
- if(server&&server.exitCode===null){failure=true;console.error('FAIL server cleanup uncertain');}
+ const alive=()=>server&&server.exitCode===null&&server.signalCode===null;
+ const waitExit=async ms=>{if(!alive())return;await Promise.race([new Promise(r=>server.once('exit',r)),sleep(ms)]);};
+ if(alive()){const stop=run('pg_ctl',['-D',data,'-m','fast','-w','stop']);if(stop.status!==0){failure=true;server.kill('SIGTERM');}await waitExit(5000);if(alive()){failure=true;server.kill('SIGKILL');await waitExit(2000);}}
+ if(alive()){failure=true;console.error('FAIL server cleanup uncertain');}
  else{rmSync(root,{recursive:true,force:true});ok('connection and disposable cleanup','server stopped; private cluster removed');}
  console.log(JSON.stringify({status:failure?'FAIL':'PASS',runtime:'actual disposable PostgreSQL',results,elapsedMs:Date.now()-started}));
 }
