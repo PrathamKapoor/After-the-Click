@@ -321,7 +321,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     ++advanceEpoch.current;setAutoAdvance(false);
     try{const response=await fetch('/api/workspace/projects/'+project+'/investigation-runs/'+run,{method:'DELETE'});if(!response.ok)throw new Error('Cancellation not accepted ('+response.status+')');
       const detail=await fetch('/api/workspace/projects/'+project+'/investigation-runs/'+run,{cache:'no-store'});if(!detail.ok)throw new Error('Cancellation accepted; refresh to confirm current status.');
-      const current=await detail.json();if(project!==projectRef.current)return;setOpenRun(normalizeInvestigation(current));setNotice('Investigation status: '+current.status+'. No new result has been assumed.');
+      const current=await detail.json();if(project!==projectRef.current)return;setOpenRun(normalizeInvestigation(current));setNotice('Investigation status: '+current.status+'. No new result has been assumed. Cancellation does not roll back effects already committed.');
       const list=await fetch('/api/workspace/projects/'+project+'/investigation-runs',{cache:'no-store'}).then(r=>r.json());if(project===projectRef.current)setRuns(list.investigations??[]);
     }catch(e){if(project===projectRef.current)setNotice(e instanceof Error?e.message:'Cancellation unavailable.')}
   }
@@ -443,7 +443,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     </header>
     <p className="workspace-intro">Current workspace role: <strong>{role??'not established'}</strong>. Source review and execution require distinct permissions. A persistent personal workspace keeps reviewed promises and investigations across visits. The public demo below stays anonymous and disposable either way.</p>
     {notice && <p role="status" className="workspace-notice">{notice}</p>}
-    <nav className="workspace-quick-links" aria-label="Workspace actions"><a href="#onboarding">Verify an application</a><a href="#run-investigation">Investigations</a><a href="#release-comparison">Compare releases</a><a href="#guidance-registry">Guidance</a><a href="#remediation">CI and remediation</a></nav>
+    <nav className="workspace-quick-links" aria-label="Workspace actions"><a href="#onboarding">Verify an application</a><a href="#run-investigation">Investigations</a><a href="#release-comparison">Compare releases</a><a href="#release-impact">Release impact</a><a href="#guidance-registry">Guidance</a><a href="#remediation">CI and remediation</a></nav>
     <div className="workspace-grid">
       <ExecutionOnboarding key={(selectedProject??'none')+':'+(snapshot?.digest??'none')} projectId={selectedProject} revision={snapshot?.digest??null} proposal={snapshot?.proposal} role={role} state={{source:!!snapshot,interaction:!!mappings?.some(m=>m.state==='confirmed'&&m.revision_digest===snapshot?.digest),obligation:!!obligations?.some(o=>o.review_state==='approved'&&o.revision_digest===snapshot?.digest),run:!!runs?.some(r=>r.verdict!==null)}} onApproved={()=>setNotice('Execution binding recorded. Select a current approved obligation to run an investigation.')}/>
       <div className="workspace-card">
@@ -640,7 +640,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         {openRun && <div className="investigation-detail">
           <h4 className="workspace-subheading">Run {openRun.id.slice(0, 18)}… · {openRun.status}</h4>
           <div className="workspace-notice"><strong>Current verdict: {openRun.verdictStatus==='current-recorded'||openRun.verdictStatus==='historical-superseded'?(openRun.currentVerdict??'Not established'):'Not supplied by this API'}</strong>{openRun.verdict&&<p>Recorded verdict: {openRun.verdict}{openRun.verdictStatus==='historical-superseded'?' · historical, supporting evidence superseded':''}</p>}</div>
-          {canWrite&&['planning','running','awaiting_runner'].includes(openRun.status)&&<button type="button" className="secondary-button" onClick={()=>void cancelOpenInvestigation()}>Cancel investigation</button>}{openRun.plan && <div className="investigation-plan">
+          {canWrite&&['planning','running','awaiting_runner'].includes(openRun.status)&&<button type="button" className="secondary-button" onClick={()=>void cancelOpenInvestigation()}>Cancel investigation (not rollback)</button>}{openRun.plan && <div className="investigation-plan">
             <div><strong>Known</strong><ul>{openRun.plan.known.map(item => <li key={item}>{item}</li>)}</ul></div>
             <div><strong>Inferred</strong><ul>{openRun.plan.inferred.map(item => <li key={item}>{item}</li>)}</ul></div>
             <div><strong>Needs verification</strong><ul>{openRun.plan.needsVerification.map(item => <li key={item}>{item}</li>)}</ul></div>

@@ -7,6 +7,7 @@ import { type Build, type Schedule, type Params, type Comparison, type Recorded,
 import { authClient, fetchWorkspaceOverview, signInWithGoogle, type WorkspaceOverview } from './platform/authClient';
 import WorkspacePanel from './WorkspacePanel';
 import RemediationPanel from './RemediationPanel';
+import ReleaseImpactPanel from './ReleaseImpactPanel';
 
 const LibraryReplayPanel=lazy(()=>import('./LibraryReplayPanel'));
 const repo='https://github.com/PrathamKapoor/After-the-Click';
@@ -212,6 +213,7 @@ export default function App(){
  <CookedGallery recorded={recorded} error={recordedError}/>
  <Architecture/>
  <RemediationPanel/>
+ <ReleaseImpactPanel signedIn={!!session}/>
  </main><footer className="judge-footer"><div><a href="/" className="footer-brand"><img src="/mark.svg" alt="" width={28} height={28}/> After the Click</a><span>Evidence before advice.</span></div><div><span>{provenance?.version??'Release judge demo'} · {provenance?.sourceRevision?shortId(provenance.sourceRevision):'Deployment source unavailable'}</span><a href={repo}>GitHub <Arrow/></a></div></footer>
  {effect&&result&&!stale&&<EvidenceDrawer effect={effect} data={result.data} onClose={()=>setEffect(null)}/>}
  </>

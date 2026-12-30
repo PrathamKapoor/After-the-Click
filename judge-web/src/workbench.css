@@ -204,3 +204,26 @@
 .receipt-list pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;color:var(--muted);font-size:11px}
 .binding-review textarea{max-width:100%;width:100%;min-width:0}
 .step-full-detail{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.5 var(--mono);max-width:100%;margin:5px 0}
+
+/* Release-impact explorer uses existing graphite/jade surface and controls. */
+.impact-card,.impact-result,.impact-form,.impact-inspector{min-width:0;overflow-wrap:anywhere}
+.impact-form,.impact-result{display:grid;gap:1rem;margin-top:1rem}
+.impact-form label,.impact-filter{display:grid;gap:.4rem;min-width:0;font-size:.9rem}
+.impact-fields,.impact-revisions,.impact-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}
+.impact-form input,.impact-form textarea,.impact-form select,.impact-filter select{width:100%;min-width:0;padding:.65rem;color:#e0ebe8;background:#101918;border:1px solid #52625e;border-radius:.4rem;font:inherit}
+.impact-form textarea{resize:vertical}
+.impact-summary button[aria-pressed=true],.impact-list button[aria-pressed=true]{border-color:#5de5b7;box-shadow:inset 3px 0 #5de5b7}
+.impact-result dl{display:grid;gap:.7rem;margin:0}
+.impact-result dt{font-weight:600;color:#a5b6b2;font-size:.85rem}
+.impact-result dd{margin:.2rem 0 0}
+.impact-result pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;margin:0;font:inherit}
+.impact-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.5rem;list-style:none;padding:0;margin:0;max-height:26rem;overflow-y:auto;overscroll-behavior:contain}
+.impact-list button{width:100%;text-align:left;display:grid;gap:.4rem;white-space:normal;height:100%;min-height:3rem}
+.impact-list small,.impact-path small{font-size:.8rem;color:#a5b6b2}
+.impact-inspector{border:1px solid #40534d;padding:1rem;border-radius:.6rem;display:grid;gap:.8rem}
+.impact-path{padding-left:1.6rem;display:grid;gap:.4rem}
+.impact-path button{white-space:normal;text-align:left}
+.impact-result details{border:1px solid #40534d;border-radius:.4rem;padding:.65rem}
+.impact-result summary,.impact-form summary{cursor:pointer;line-height:1.6}
+.impact-result :focus-visible,.impact-card :focus-visible{outline:2px solid #5de5b7;outline-offset:3px}
+@media(max-width:560px){.impact-fields,.impact-revisions{grid-template-columns:minmax(0,1fr)}.impact-inspector{padding:.65rem}}
