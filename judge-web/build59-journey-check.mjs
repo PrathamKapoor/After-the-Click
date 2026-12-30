@@ -85,13 +85,14 @@ try{
   try{await p.getByRole('button',{name:'Run live investigation',exact:true}).click();await seen;const stop=p.getByRole('button',{name:'Stop waiting'});await stop.focus();await stop.press('Enter');await p.getByText(/No current verdict was accepted/).waitFor();assert.equal(await p.locator('#comparison-result').count(),0);}
   finally{releaseStop();await p.unrouteAll({behavior:'wait'})}
   summary.intentionalTransportFailures.push('User stops waiting for a deliberately held response; no accepted result');
+  await p.close();const timed=await b.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'});await timed.goto(base);
   // Hold the browser transport beyond the actual app deadline. No product timer
   // is replaced, and the delayed test response is discarded rather than invented.
-  await p.route('**/api/compare',async route=>{if(route.request().method()==='POST'){await sleep(31500);await route.abort().catch(()=>{})}else await route.continue()});
-  const deadlineStarted=performance.now();await p.getByRole('button',{name:'Run live investigation',exact:true}).click();
-  await p.getByText(/timed out. Try again/).waitFor({timeout:39000});const actualDeadline=Math.round(performance.now()-deadlineStarted);assert(actualDeadline>=29500);assert.equal(await p.locator('#comparison-result').count(),0);
-  await p.unrouteAll({behavior:'wait'});const recovered=await run(p,p.getByRole('button',{name:'Run comparison',exact:true}));assert(recovered.receipt);
-  summary.intentionalTransportFailures.push({case:'Actual 30s timeout left no verdict; fresh real retry succeeded',elapsedMs:actualDeadline});await p.close();
+  await timed.route('**/api/compare',async route=>{if(route.request().method()==='POST'){await sleep(31500);await route.abort().catch(()=>{})}else await route.continue()});
+  const deadlineStarted=performance.now();await timed.getByRole('button',{name:'Run live investigation',exact:true}).click();
+  await timed.getByText(/timed out. Try again/).waitFor({timeout:39000}).catch(async e=>{throw Error(String(e)+'; rendered status: '+await timed.locator('.status-line').innerText())});const actualDeadline=Math.round(performance.now()-deadlineStarted);assert(actualDeadline>=29500);assert.equal(await timed.locator('#comparison-result').count(),0);
+  await timed.unrouteAll({behavior:'wait'});const recovered=await run(timed,timed.getByRole('button',{name:'Run comparison',exact:true}));assert(recovered.receipt);
+  summary.intentionalTransportFailures.push({case:'Actual 30s timeout left no verdict; fresh real retry succeeded',elapsedMs:actualDeadline});await timed.close();
   summary.status='passed';
 }catch(e){summary.status='failed';summary.errors.push(String(e));console.error(e);process.exitCode=1}
 finally{summary.completedAt=new Date().toISOString();await writeFile(join(out,'results.json'),JSON.stringify(summary,null,2));await writeFile(join(out,'server.log'),logs);await b?.close();child.kill();console.log(summary.status,summary.entries.length+' checks/viewport groups',out)}
