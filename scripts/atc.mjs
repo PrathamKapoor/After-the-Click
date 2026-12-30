@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {existsSync,readFileSync,writeFileSync,statSync,realpathSync} from 'node:fs';
 import {resolve,dirname,isAbsolute,relative,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {buildSavedReport} from './atc-report.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const args=process.argv.slice(2), command=args.shift();
 const help=`After the Click — local developer CLI (Node 24)
@@ -18,11 +19,14 @@ Usage: node scripts/atc.mjs COMMAND [arguments]
   impact REPO BASE HEAD OBLIGATIONS.json [OUT]  Read-only immutable Git impact report
   investigate CONFIG.json REVIEW.json --trusted-local
                                               Run approved local Git gate
+  adaptive init STATE --fixture healthy|duplicate|withheld|conflict --approve-local-synthetic
+  adaptive run STATE | resume STATE [--json]     Resume one bounded step without reissuing uncertain writes
   gate --repo ... --base ... --head ... --policy ... --out ...
                                               Existing direct trusted release gate
   validate INPUT | compare INPUT ...           Existing version-2 portable evaluator
   verify RECEIPT ... | replay RECEIPT ...       Offline anchor/recomputation check
-  report GATE_DIRECTORY                        Read saved human/JSON gate result
+  report GATE_DIRECTORY [--expected-sha256 RECEIPT_DIGEST] [--html NEW_FILE | --bundle NEW_DIR]
+                                              Offline recomputation and redacted portable export
 Exit: 0 success, 2 invalid input/prerequisite, 3 receipt mismatch,
 4 infrastructure failure, 10 contradiction, 11 unresolved.
 Discovery and impact reports are not observations or release acceptance.`;
@@ -106,9 +110,12 @@ try{
     const binding=policyBinding(args[0],x);
     requireThat(binding.policyDigest===r.policyDigest&&binding.collectorDigest===r.collectorDigest,'Policy or collector changed since review');
     run('atc-release-gate.mjs',['--repo',resolve(binding.base,c.repository),'--base',c.sourceRevision,'--head',c.candidateRevision,'--trusted-policy-root',binding.policyRoot,'--policy',binding.policyPath,'--out',resolve(binding.base,c.output)]);
+  }else if(command==='resume'||command==='adaptive'){
+    if(command==='resume')requireThat(args.length===1||args.length===2&&args[1]==='--json','resume STATE [--json]');
+    run('atc-adaptive.mjs',command==='resume'?['resume',...args]:args);
   }else if(command==='gate'){run('atc-release-gate.mjs',args);}
   else if(['validate','compare','verify','replay'].includes(command)){run(legacy(),[command==='replay'?'verify':command,...args]);}
   else if(command==='report'){
-    requireThat(args.length===1,'report requires a gate evidence directory');const report=readJSON(resolve(args[0],'gate-result.json'));emit({status:'saved-report',verifiedLive:false,report,summary:readFileSync(resolve(args[0],'summary.md'),'utf8').slice(0,65536)});
+    emit(buildSavedReport(args,legacy()));
   }else throw Error(help);
-}catch(e){console.error(JSON.stringify({code:'INVALID_OR_UNAVAILABLE',error:String(e.message)}));process.exitCode=2;}
+}catch(e){console.error(JSON.stringify({code:'INVALID_OR_UNAVAILABLE',error:String(e.message)}));process.exitCode=e.exit===3?3:2;}
