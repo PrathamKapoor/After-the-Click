@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import LandingMagnet from './components/LandingMagnet';
 import { type AtcSession } from './platform/authClient';
 import './landing.css';
 
-type LandingProps = { onRun: () => void; onExplore: () => void; busy: boolean; session?: AtcSession | null; authState?: 'loading' | 'ready' | 'unconfigured'; onSignIn?: () => void; onSignOut?: () => void; onOpenWorkspace?: () => void; signInNote?: string | null };
+type LandingProps = { onRun: () => void; onExplore: () => void; busy: boolean; session?: AtcSession | null; authState?: 'loading' | 'ready' | 'unconfigured'; signingIn?: boolean; onSignIn?: () => void; onSignOut?: () => void; onOpenWorkspace?: () => void; signInNote?: string | null };
 
 function IconArrow({ diagonal = false }: { diagonal?: boolean }) {
   return diagonal
@@ -134,24 +134,25 @@ function AccountChip({ session, onSignOut, onOpenWorkspace }: { session: AtcSess
   </div>;
 }
 
-function AuthAffordance({ session, authState, onSignIn, signInNote }: { session?: AtcSession | null; authState?: 'loading' | 'ready' | 'unconfigured'; onSignIn?: () => void; signInNote?: string | null }) {
+function AuthAffordance({ session, authState, signingIn, onSignIn, signInNote }: { session?: AtcSession | null; authState?: 'loading' | 'ready' | 'unconfigured'; signingIn?: boolean; onSignIn?: () => void; signInNote?: string | null }) {
   if (authState === 'loading') return <span className="atc-landing__auth-loading" aria-hidden="true"/>;
   if (session) return null;
   if (authState === 'unconfigured') {
     return signInNote
-      ? <span className="atc-landing__auth-note" title={signInNote}>Sign in coming soon</span>
+      ? <span className="atc-landing__auth-note" title={signInNote}>Sign-in unavailable</span>
       : null;
   }
-  return <button type="button" className="atc-landing__signin" aria-label="Sign in with Google" onClick={onSignIn}><span className="signin-full">Sign in with Google</span><span className="signin-short" aria-hidden="true">Sign in</span><svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M2.5 8h10M8.5 4l4 4-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg></button>;
+  return <button type="button" className="atc-landing__signin" aria-label="Sign in with Google" disabled={signingIn} onClick={onSignIn}><span className="signin-full">{signingIn ? 'Opening sign-in…' : 'Sign in with Google'}</span><span className="signin-short" aria-hidden="true">{signingIn ? '…' : 'Sign in'}</span><svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M2.5 8h10M8.5 4l4 4-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg></button>;
 }
 
-export default function Landing({onRun, onExplore, busy, session, authState, onSignIn, onSignOut, onOpenWorkspace, signInNote}: LandingProps) {
+export default function Landing({onRun, onExplore, busy, session, authState, signingIn, onSignIn, onSignOut, onOpenWorkspace, signInNote}: LandingProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const chapter = useRef<HTMLElement>(null);
   const chapterHeading = useRef<HTMLHeadingElement>(null);
-  const scrollToChapter = () => {
+  const scrollToChapter = (event?: MouseEvent<HTMLElement>) => {
+    event?.preventDefault();
     setMenuOpen(false);
     const heading = chapterHeading.current;
     heading?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
@@ -193,16 +194,16 @@ export default function Landing({onRun, onExplore, busy, session, authState, onS
       <div className="atc-landing__header-center">AFTER<span className="atc-landing__brand-dot">.</span>THE<span className="atc-landing__brand-dot">.</span>CLICK</div>
       <div className="atc-landing__header-actions">
         <nav className="atc-landing__header-nav" aria-label="Main navigation">
-          <a href="#workbench" onClick={() => { setMenuOpen(false); explore(); }}>Demo</a>
+          <a href="#workbench" onClick={e => { e.preventDefault(); setMenuOpen(false); explore(); }}>Demo</a>
           <a href="#atc-landing-chapter-heading" onClick={scrollToChapter}>Evidence</a>
           <a href="#method" onClick={() => setMenuOpen(false)}>Method</a>
           <a href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source <IconArrow diagonal/></a>
         </nav>
         {session
           ? <AccountChip session={session} onSignOut={onSignOut} onOpenWorkspace={onOpenWorkspace}/>
-          : <AuthAffordance session={session} authState={authState} onSignIn={onSignIn} signInNote={signInNote}/>}
+          : <AuthAffordance session={session} authState={authState} signingIn={signingIn} onSignIn={onSignIn} signInNote={signInNote}/>}
         <button className="atc-landing__menu-trigger" ref={trigger} type="button" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="atc-landing-menu" onClick={() => setMenuOpen(v => !v)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d={menuOpen ? 'M6 6l12 12M18 6 6 18' : 'M4 9h16M4 15h16'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg></button>
-        { menuOpen && <nav id="atc-landing-menu" className="atc-landing__menu" ref={menu} aria-label="Main navigation"><span className="atc-landing__menu-label">01 / NAVIGATION</span><a href="#workbench" onClick={() => { setMenuOpen(false); explore(); }}>Demo<IconArrow/></a><a href="#atc-landing-chapter-heading" onClick={scrollToChapter}>Evidence<IconArrow/></a><a href="#method" onClick={() => setMenuOpen(false)}>Method<IconArrow/></a><a href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source<IconArrow diagonal/></a></nav> }
+        { menuOpen && <nav id="atc-landing-menu" className="atc-landing__menu" ref={menu} aria-label="Mobile navigation"><span className="atc-landing__menu-label">01 / NAVIGATION</span><a href="#workbench" onClick={e => { e.preventDefault(); setMenuOpen(false); explore(); }}>Demo<IconArrow/></a><a href="#atc-landing-chapter-heading" onClick={scrollToChapter}>Evidence<IconArrow/></a><a href="#method" onClick={() => setMenuOpen(false)}>Method<IconArrow/></a><a href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source<IconArrow diagonal/></a></nav> }
       </div>
     </header>
 

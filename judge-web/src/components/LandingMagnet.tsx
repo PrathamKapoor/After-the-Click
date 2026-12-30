@@ -164,7 +164,8 @@ const Magnet = ({
     const inner = innerRef.current;
     if (!wrapper || !inner) return undefined;
 
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let reduce = motion?.matches ?? false;
     const current: Motion = { x: 0, y: 0, tiltX: 0, tiltY: 0, scale: 1 };
     const velocity: Motion = { x: 0, y: 0, tiltX: 0, tiltY: 0, scale: 0 };
     let active = false;
@@ -251,6 +252,28 @@ const Magnet = ({
     }
 
     const entry: Entry = { wrapper, settings: settingsRef, reduce, wake, active: false };
+    const onMotionChange = () => {
+      reduce = motion?.matches ?? false;
+      entry.reduce = reduce;
+      if (reduce) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+        last = 0;
+        (Object.keys(current) as (keyof Motion)[]).forEach(key => {
+          current[key] = key === 'scale' ? 1 : 0;
+          velocity[key] = 0;
+        });
+        inner.style.transform = '';
+        if (active) {
+          active = false;
+          entry.active = false;
+          wrapper.removeAttribute('data-magnet-active');
+          settingsRef.current.onActiveChange?.(false);
+        }
+        if (field.owner === entry) field.owner = null;
+      }
+    };
+    motion?.addEventListener('change', onMotionChange);
     registry.add(entry);
     if (!detach) detach = attach();
     wakeRef.current = () => {
@@ -260,6 +283,7 @@ const Magnet = ({
 
     return () => {
       cancelAnimationFrame(raf);
+      motion?.removeEventListener('change', onMotionChange);
       wakeRef.current = null;
       registry.delete(entry);
       if (field.owner === entry) field.owner = null;

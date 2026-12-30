@@ -193,8 +193,8 @@
   .atc-landing h1{font-size:clamp(38px,10.8vw,54px);line-height:1.04;letter-spacing:-.052em}
   .atc-landing__subtitle{font-size:16px;line-height:1.4;margin-top:19px}
   .atc-landing__proof-strip{margin-top:18px}
-  .atc-landing__proof-strip-head{padding:8px 9px;font-size:12px;letter-spacing:.015em}
-  .atc-landing__proof-strip-head span:last-child{display:none}
+  .atc-landing__proof-strip-head{padding:8px 9px;font-size:10px;letter-spacing:.015em}
+  .atc-landing__proof-strip-head span:last-child{font-size:10px;white-space:nowrap}
   .atc-landing__proof-strip-grid>div{padding:9px 7px;gap:4px}
   .atc-landing__proof-strip-grid span,.atc-landing__proof-strip-grid small{font-size:12px}
   .atc-landing__proof-strip-grid strong{font-size:13px;letter-spacing:-.025em}
@@ -214,7 +214,8 @@
   .atc-landing__content{width:calc(100% - 28px)}
   .atc-landing__proof-strip-grid>div{padding-inline:5px}
   .atc-landing__proof-strip-grid strong{font-size:12px}
-  .atc-landing__proof-strip-head{font-size:12px}
+  .atc-landing__proof-strip-head{font-size:10px}
+  .atc-landing__proof-strip-head span:last-child{display:none}
 }
 @media(prefers-reduced-motion:reduce){.atc-landing__proof-strip{scroll-behavior:auto}}
 
@@ -247,7 +248,7 @@
  .atc-landing__menu-trigger{flex:0 0 44px;width:44px;min-height:44px}
  .atc-landing__account-name{display:none}
  .atc-landing__account-trigger{min-width:44px;min-height:44px;padding:6px;justify-content:center}
- .atc-landing__auth-note{white-space:normal;max-width:72px;text-align:right}
+ .atc-landing__auth-note{white-space:normal;max-width:86px;font-size:10px;line-height:1.2;text-align:right}
 }
 @media(max-width:350px){
  .atc-landing__proof-strip-grid{grid-template-columns:minmax(0,1fr)}
