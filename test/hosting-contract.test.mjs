@@ -121,15 +121,17 @@ test('.vercelignore excludes sensitive/non-runtime files while retaining build-r
     '*.zip',
     'scripts/*',
     '!scripts/frontend-build-manifest.mjs',
-    'fixtures/*',
-    '!fixtures/library-runtime/',
-    'fixtures/library-runtime/*',
-    '!fixtures/library-runtime/recorded-replay-v1.json',
-    'public/*',
-    '!public/app.js'
+    'fixtures/cooked',
+    'fixtures/qualification60',
+    'fixtures/library-runtime/outcome-oracle.json',
+    'public/demo',
+    'public/index.html'
   ]) {
     assert.ok(lines.includes(required), `.vercelignore missing required rule: ${required}`);
   }
+  assert.ok(!lines.includes('fixtures/*'), 'avoid fixtures/* rule that breaks Vercel nested negation for recorded-replay-v1.json');
+  assert.ok(!lines.includes('fixtures/library-runtime/recorded-replay-v1.json'));
+  assert.ok(!lines.includes('public/app.js'));
 });
 
 test('all anonymous api/*.ts functions load from vercel.json includeFiles alone and behave cleanly with zero env vars', async t => {

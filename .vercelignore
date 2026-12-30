@@ -52,12 +52,30 @@ scripts/*
 !scripts/frontend-build-manifest.mjs
 
 # Exclude fixtures except the recorded replay JSON imported by judge-web/src/LibraryReplayPanel.tsx
-fixtures/*
-!fixtures/library-runtime/
-fixtures/library-runtime/*
-!fixtures/library-runtime/recorded-replay-v1.json
+fixtures/cooked
+fixtures/downstream-experiments
+fixtures/equipment-desk-55
+fixtures/external-validation
+fixtures/independent-async-documents
+fixtures/independent-reservation-express
+fixtures/ordered-webhooks
+fixtures/qualification60
+fixtures/scanner-audit
+fixtures/source-analysis
+fixtures/*.mjs
+fixtures/*.ts
+fixtures/library-runtime/outcome-oracle.json
+fixtures/library-runtime/static-architecture-oracle.json
+fixtures/library-runtime/README.md
 
 # Exclude root public/ except public/app.js bundled via vercel.json includeFiles for api/compare.ts
 # (Static UI assets are built from judge-web/public/.)
-public/*
-!public/app.js
+public/alignment.js
+public/index.html
+public/replay.js
+public/style.css
+public/favicon.svg
+public/mark.svg
+public/local-cooked-kiosk.html
+public/demo
+public/fonts
