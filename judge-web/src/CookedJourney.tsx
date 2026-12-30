@@ -19,6 +19,15 @@ const string=(x:unknown)=>typeof x==='string'&&x.length>0;
 const count=(x:unknown)=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;
 const digest=(x:unknown)=>typeof x==='string'&&/^[a-f\d]{64}$/.test(x);
 
+async function readBoundedRecording(r:Response):Promise<ArrayBuffer>{
+  const cap=2*1024*1024;const reader=r.body?.getReader();if(!reader)throw new Error('Recording body unavailable.');
+  if(Number(r.headers.get('content-length'))>cap){await reader.cancel();throw new Error('Recording exceeds the 2 MiB limit.');}
+  const chunks:Uint8Array[]=[];let size=0;
+  try{for(;;){const chunk=await reader.read();if(chunk.done)break;size+=chunk.value.byteLength;if(size>cap){await reader.cancel();throw new Error('Recording exceeds the 2 MiB limit.');}chunks.push(chunk.value);}}
+  finally{reader.releaseLock()}
+  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}return bytes.buffer;
+}
+
 export async function decodeRecordedJourney(bytes:ArrayBuffer,pinned:string|undefined):Promise<Journey>{
   if(!digest(pinned)||bytes.byteLength>2*1024*1024)throw new Error('Recording unavailable or outside the local size boundary.');
   const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -48,7 +57,7 @@ export default function CookedJourney(){
     if(!attempt)return;
     const ctl=new AbortController();let active=true;let objectUrl='';const timeout=setTimeout(()=>ctl.abort(),10000);
     setJ(null);setError('');setDownload('');setLoading(true);
-    (async()=>{if(!anchor)throw new Error('This build has no pinned Cooked recording.');const r=await fetch(evidencePath,{signal:ctl.signal,cache:'no-store'});if(!r.ok)throw new Error('Recorded case evidence unavailable.');const bytes=await r.arrayBuffer();const data=await decodeRecordedJourney(bytes,anchor);if(active){objectUrl=URL.createObjectURL(new Blob([bytes],{type:'application/json'}));setDownload(objectUrl);setJ(data);setId('B');}})().catch(e=>{if(active)setError(ctl.signal.aborted?'The recording timed out. Try loading it again.':e instanceof Error?e.message:'Recording could not be verified.');}).finally(()=>{clearTimeout(timeout);if(active)setLoading(false)});
+    (async()=>{if(!anchor)throw new Error('This build has no pinned Cooked recording.');const r=await fetch(evidencePath,{signal:ctl.signal,cache:'no-store'});if(!r.ok)throw new Error('Recorded case evidence unavailable.');const bytes=await readBoundedRecording(r);const data=await decodeRecordedJourney(bytes,anchor);if(active){objectUrl=URL.createObjectURL(new Blob([bytes],{type:'application/json'}));setDownload(objectUrl);setJ(data);setId('B');}})().catch(e=>{if(active)setError(ctl.signal.aborted?'The recording timed out. Try loading it again.':e instanceof Error?e.message:'Recording could not be verified.');}).finally(()=>{clearTimeout(timeout);if(active)setLoading(false)});
     return()=>{active=false;clearTimeout(timeout);ctl.abort();if(objectUrl)URL.revokeObjectURL(objectUrl)};
   },[attempt]);
   useEffect(()=>{if(j)heading.current?.focus({preventScroll:true})},[j]);

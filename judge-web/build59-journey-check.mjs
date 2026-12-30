@@ -80,7 +80,11 @@ try{
     summary.entries.push({casebook:'four cases; exact downloaded bytes',caseRows,downloadSha256:hash,inspectedBCDtoRepairMs:Math.round(performance.now()-t)});
     await p.reload();await p.route('**/evidence/cooked-journey-v1.json',async route=>route.fulfill({contentType:'application/json',body:JSON.stringify({...actual,runId:'stale-recorded-run'})}));await open.click();await section.getByRole('alert').filter({hasText:/does not match/}).waitFor();assert.equal(await section.locator('.journey-metrics').count(),0);assert.equal(await section.getByRole('link',{name:/Download/}).count(),0);summary.entries.push({mismatchedRecordedBytes:'rejected; no results or export'});await p.unrouteAll();
   }
-  let pending;const seen=new Promise(resolve=>{pending=resolve});await p.route('**/api/compare',async route=>{if(route.request().method()==='POST'){pending();await sleep(1000);await route.abort().catch(()=>{})}else await route.continue()});await p.getByRole('button',{name:'Run live investigation',exact:true}).click();await seen;await p.getByRole('button',{name:'Stop waiting'}).click();await p.getByText(/No current verdict was accepted/).waitFor();assert.equal(await p.locator('#comparison-result').count(),0);summary.intentionalTransportFailures.push('User stops waiting for delayed response; no accepted result');await p.unrouteAll({behavior:'wait'});
+  let pending,releaseStop;const seen=new Promise(resolve=>{pending=resolve});const stopGate=new Promise(resolve=>{releaseStop=resolve});
+  await p.route('**/api/compare',async route=>{if(route.request().method()==='POST'){pending();await stopGate;await route.abort().catch(()=>{})}else await route.continue()});
+  try{await p.getByRole('button',{name:'Run live investigation',exact:true}).click();await seen;const stop=p.getByRole('button',{name:'Stop waiting'});await stop.focus();await stop.press('Enter');await p.getByText(/No current verdict was accepted/).waitFor();assert.equal(await p.locator('#comparison-result').count(),0);}
+  finally{releaseStop();await p.unrouteAll({behavior:'wait'})}
+  summary.intentionalTransportFailures.push('User stops waiting for a deliberately held response; no accepted result');
   // Hold the browser transport beyond the actual app deadline. No product timer
   // is replaced, and the delayed test response is discarded rather than invented.
   await p.route('**/api/compare',async route=>{if(route.request().method()==='POST'){await sleep(31500);await route.abort().catch(()=>{})}else await route.continue()});
