@@ -2,6 +2,7 @@ import {lazy,Suspense,useCallback,useEffect,useLayoutEffect,useRef,useState} fro
 import { createJudgeRequest, judgeEffects, type JudgeContext, type JudgeRequest } from '../../src/judge-contract.ts';
 import { validateJudgeResponse } from '../../src/judge-response.ts';
 import Landing from './Landing';
+import CookedJourney from './CookedJourney';
 import { JudgeWitnessLanes } from './JudgeWitnessLanes';
 import ShinyText from './components/ShinyText';
 import { type Build, type Schedule, type Params, type Comparison, type Recorded, type Run, type Release, type Provenance, defaults, builds, schedules, sameParams, tone, formatTime, shortId } from './types';
@@ -210,6 +211,7 @@ export default function App(){
  <p role="status" aria-live="polite" className={'status-line '+(failed?'error-message':'')}><span className={'status-mark '+(busy?'working':'')}/>{message}</p>
  <div ref={resultRef} aria-busy={busy}>{result?<Outcome key={result.data.comparisonId??JSON.stringify(result.input)} data={result.data} executed={result.input} stale={stale||busy} openEffect={setEffect} exportResult={format=>void exportCurrent(format)}/>:<div className="empty-state"><Icon name="target" className="empty-orbit"/><div><strong>{busy?'Comparing the selected releases…':failed?'No current verified result.':'No comparison executed yet.'}</strong><p>{busy?'Wait for the controlled run and independent readback.':failed?'No verdict is available. Review the status above, then retry the comparison.':'Start with the seeded divergence or choose your own release pair. The result will show the reviewed promise, observed effects and evidence.'}</p></div></div>}</div>
  </div></section>
+ <CookedJourney/>
  <section className="section-block abstain-block" id="abstention"><div className="overline">02 / The principle</div><div><h2>Know when<br/> not to conclude.</h2><div><p>The evidence boundary is part of the result. Without trusted ledger readback, the system should not infer durable state from a successful HTTP response.</p><button type="button" className="secondary-button" disabled={busy} onClick={()=>void run({...defaults,withhold:true})}>Run withheld-evidence experiment <Arrow/></button></div></div></section>
  <Suspense fallback={<p role="status">Loading recorded library evidence…</p>}><LibraryReplayPanel/></Suspense>
  <CookedGallery recorded={recorded} error={recordedError}/>
