@@ -132,6 +132,32 @@ try{
  await db.destroy();db=undefined;await otherDb.destroy();otherDb=undefined;({db}=createWorkspaceDb({databaseUrl}));
  assert.equal((await db.selectFrom('investigations_ext').where('id','=',inv.id).select('status').executeTakeFirst()).status,'cancelled');
  assert.equal((await db.selectFrom('execution_jobs').where('id','=',lease.id).select('status').executeTakeFirst()).status,'cancelled');ok('pool restart recovery','cancelled job and investigation persisted');
+
+ // Actual postmaster restart, not a connection-pool restart. All data is in the
+ // fresh synthetic cluster created above. Exercise WAL recovery of committed
+ // evidence and rollback of a write left open when the server is stopped.
+ await db.destroy();db=undefined;await setup.db.destroy();setup=undefined;
+ const oldStart=(await admin.query('SELECT pg_postmaster_start_time()::text AS t')).rows[0].t;
+ const uncommitted=new Client({...config,database:'atc54qa'});uncommitted.on('error',()=>{});
+ await uncommitted.connect();await uncommitted.query('BEGIN');await uncommitted.query("INSERT INTO qa_target VALUES ('unfinished','interrupted','uncommitted')");
+ await admin.end();admin=undefined;
+ const oldPid=server.pid,stopped=new Promise(r=>server.once('exit',r));
+ const halt=run('pg_ctl',['-D',data,'-m','immediate','-w','stop']);assert.equal(halt.status,0);
+ await stopped;await uncommitted.end().catch(()=>{});
+ server=spawn(exe('postgres'),['-D',data,'-h','127.0.0.1','-p',String(port),...(process.platform==='win32'?[]:['-c','unix_socket_directories=']),'-c','max_connections=20'],{env,stdio:['ignore','ignore','pipe'],windowsHide:true});server.stderr.resume();
+ assert.notEqual(server.pid,oldPid);
+ for(let i=0;i<100;i++){const c=new Client({...config,database:'atc54qa'});try{await c.connect();admin=c;break;}catch{await c.end().catch(()=>{});if(server.exitCode!==null)break;await sleep(100);}}
+ assert.ok(admin,'Restarted postmaster must accept fresh TCP sessions');
+ const nextStart=(await admin.query('SELECT pg_postmaster_start_time()::text AS t')).rows[0].t;
+ assert.notEqual(nextStart,oldStart);
+ assert.equal((await admin.query("SELECT id FROM qa_target WHERE id='unfinished'")).rowCount,0);
+ assert.equal((await admin.query("SELECT id FROM qa_target WHERE id='published'")).rowCount,1);
+ ({db}=createWorkspaceDb({databaseUrl}));
+ const reopened=await db.selectFrom('evidence_records').where('id','=',published[0].id).select(['withdrawn_at','payload']).executeTakeFirstOrThrow();
+ assert.ok(reopened.withdrawn_at);assert.deepEqual(JSON.parse(reopened.payload),JSON.parse(persisted.payload));
+ assert.equal((await db.selectFrom('execution_jobs').where('id','=',lease.id).select('status').executeTakeFirst()).status,'cancelled');
+ assert.deepEqual(scopedPostgresRead(collector,options),[{id:'one',state:'reserved'}]);
+ ok('postmaster crash recovery','fresh process and TCP connections; committed row, withdrawn receipt and cancelled job persisted; interrupted transaction absent; read-only observer reconnected');
 }catch(error){failure=true;console.error('FAIL '+String(error?.message??error).replace(/postgres(?:ql)?:\/\/[^\s]+/gi,'[database URL redacted]').slice(0,500));}
 finally{
  await setup?.db?.destroy().catch(()=>{});await db?.destroy().catch(()=>{});await otherDb?.destroy().catch(()=>{});await admin?.end().catch(()=>{});
