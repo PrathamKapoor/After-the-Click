@@ -227,3 +227,4 @@
 .impact-result summary,.impact-form summary{cursor:pointer;line-height:1.6}
 .impact-result :focus-visible,.impact-card :focus-visible{outline:2px solid #5de5b7;outline-offset:3px}
 @media(max-width:560px){.impact-fields,.impact-revisions{grid-template-columns:minmax(0,1fr)}.impact-inspector{padding:.65rem}}
+.impact-result>h3{scroll-margin-top:1rem}
