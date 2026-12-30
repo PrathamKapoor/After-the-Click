@@ -12,11 +12,12 @@ const text=(s)=>String(s).replace(/[\r\n|<>\x00-\x1f]/g,' ').slice(0,300);
 const args=process.argv.slice(2), options={};
 let temp;
 try{
-while(args.length){const k=args.shift();if(k==='--withhold-candidate'){options.withhold=true;continue;}if(!['--repo','--base','--head','--policy','--out'].includes(k)||!args.length||options[k])throw Error('Usage: atc-release-gate.mjs --repo REPOSITORY --base SHA --head SHA --policy TRUSTED_POLICY --out NEW_DIRECTORY [--withhold-candidate]');options[k]=args.shift();}
-  for(const k of ['--repo','--base','--head','--policy','--out']) if(!options[k]) throw Error('Missing '+k);
+while(args.length){const k=args.shift();if(k==='--withhold-candidate'){options.withhold=true;continue;}if(!['--repo','--base','--head','--policy','--out','--trusted-policy-root'].includes(k)||!args.length||options[k])throw Error('Usage: atc-release-gate.mjs --repo REPOSITORY --base SHA --head SHA --policy TRUSTED_POLICY --out NEW_DIRECTORY [--withhold-candidate]');options[k]=args.shift();}
+  for(const k of ['--repo','--base','--head','--policy','--out','--trusted-policy-root']) if(!options[k]) throw Error('Missing '+k);
   const repo=resolve(options['--repo']), out=resolve(options['--out']);
   const git=(...argv)=>execFileSync('git',['-C',repo,...argv],{maxBuffer:16*1024*1024,timeout:30000});
-  function pathInRoot(path){const p=realpathSync(resolve(trustedRoot,path)),r=relative(realpathSync(trustedRoot),p);if(r.startsWith('..')||isAbsolute(r))throw Error('Policy and collector must be in trusted checkout');return p;}
+  const policyRoot=realpathSync(options['--trusted-policy-root']??trustedRoot);
+  function pathInRoot(path){const p=realpathSync(resolve(policyRoot,path)),r=relative(policyRoot,p);if(r==='..'||r.startsWith('..'+(process.platform==='win32'?'\\':'/'))||isAbsolute(r))throw Error('Policy and collector must be in explicitly trusted checkout');return p;}
   const policyPath=pathInRoot(options['--policy']);
   const bytes=readFileSync(policyPath);if(bytes.length>65536)throw Error('Policy too large');
   const p=JSON.parse(bytes),configDigest=sha(bytes);
