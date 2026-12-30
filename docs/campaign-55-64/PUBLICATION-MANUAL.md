@@ -94,7 +94,12 @@ inside a Vercel function or downgrade isolation.
 After explicit hosted permission, verify remote SHA and actual Actions run
 ID, job name/conclusion, exact candidate/base revisions, output receipt and
 downloaded artifact content. Run check-release-artifact.mjs on extracted
-artifact using verified BASE_SHA and HEAD_SHA. A skipped job, empty artifact,
+artifact using verified BASE_SHA and HEAD_SHA plus --policy TRUSTED_POLICY_PATH
+from the independently verified baseline installation. The checker verifies
+receipt recomputation, exact policy/collector binding and consistent decision,
+exit, findings and summary; reported impact and raw provenance are not
+independently authenticated by this check. Without an explicit policy only
+fail-closed status semantics are accepted. A skipped job, empty artifact,
 wrong revision or nonexecution artifact is not a pass. The prepared workflow
 refuses candidate execution unless a trusted reusable invocation explicitly
 authorizes both reviewed synthetic revisions. Fork content and third-party
