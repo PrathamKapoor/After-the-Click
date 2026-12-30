@@ -38,17 +38,18 @@ export async function decodeRecordedJourney(bytes:ArrayBuffer,pinned:string|unde
 export default function CookedJourney(){
   const [j,setJ]=useState<Journey|null>(null),[error,setError]=useState(''),[attempt,setAttempt]=useState(0),[id,setId]=useState<CaseId>('B');
   const [loading,setLoading]=useState(false);
+  const [download,setDownload]=useState('');
   const heading=useRef<HTMLHeadingElement>(null);
   useEffect(()=>{
     if(!attempt)return;
-    const ctl=new AbortController();let active=true;const timeout=setTimeout(()=>ctl.abort(),10000);
-    setJ(null);setError('');setLoading(true);
-    (async()=>{if(!anchor)throw new Error('This build has no pinned Cooked recording.');const r=await fetch(evidencePath,{signal:ctl.signal,cache:'no-store'});if(!r.ok)throw new Error('Recorded case evidence unavailable.');const data=await decodeRecordedJourney(await r.arrayBuffer(),anchor);if(active){setJ(data);setId('B');}})().catch(e=>{if(active)setError(ctl.signal.aborted?'The recording timed out. Try loading it again.':e instanceof Error?e.message:'Recording could not be verified.');}).finally(()=>{clearTimeout(timeout);if(active)setLoading(false)});
-    return()=>{active=false;clearTimeout(timeout);ctl.abort()};
+    const ctl=new AbortController();let active=true;let objectUrl='';const timeout=setTimeout(()=>ctl.abort(),10000);
+    setJ(null);setError('');setDownload('');setLoading(true);
+    (async()=>{if(!anchor)throw new Error('This build has no pinned Cooked recording.');const r=await fetch(evidencePath,{signal:ctl.signal,cache:'no-store'});if(!r.ok)throw new Error('Recorded case evidence unavailable.');const bytes=await r.arrayBuffer();const data=await decodeRecordedJourney(bytes,anchor);if(active){objectUrl=URL.createObjectURL(new Blob([bytes],{type:'application/json'}));setDownload(objectUrl);setJ(data);setId('B');}})().catch(e=>{if(active)setError(ctl.signal.aborted?'The recording timed out. Try loading it again.':e instanceof Error?e.message:'Recording could not be verified.');}).finally(()=>{clearTimeout(timeout);if(active)setLoading(false)});
+    return()=>{active=false;clearTimeout(timeout);ctl.abort();if(objectUrl)URL.revokeObjectURL(objectUrl)};
   },[attempt]);
   useEffect(()=>{if(j)heading.current?.focus({preventScroll:true})},[j]);
   const selected=j?.cases.find(c=>c.id===id);
-  return <section id="cooked-journey" className="section-block cooked-journey" aria-labelledby="cooked-journey-heading">
+  return <section id="cooked-journey" tabIndex={-1} className="section-block cooked-journey" aria-labelledby="cooked-journey-heading">
     <header className="section-heading"><div><span className="overline">Evidence casebook / Cooked</span><h2 id="cooked-journey-heading">Would you retry a ₹699 order?</h2></div><p>One synthetic pickup order, a lost response and a retry. Inspect the recorded local application and its separately simulated ledger. No real money moves.</p></header>
     <div className="journey-surface">
       <div className="journey-label"><span className="overline">Recorded local execution</span><span>Not a live order</span></div>
@@ -64,7 +65,7 @@ export default function CookedJourney(){
         {selected.ledger&&<ul>{selected.ledger.rows.map(r=><li key={r.id}>Simulated ledger row <code>{r.id}</code> · {money(r.amountRupees)}</li>)}</ul>}</details></div>
         <details className="journey-diff"><summary>Compare original defect and isolated repair</summary><p>Each column is a separate captured run. The original receipt remains available. These results do not certify production or authorize a real retry.</p>
         <table className="judge-lanes-table"><caption className="sr-only">Recorded original defect and repair comparison</caption><thead><tr><th scope="col">Observation</th><th scope="col">B / Defect</th><th scope="col">D / Repair</th></tr></thead><tbody>{['Pickup tickets','Simulated ledger','Finding'].map((title,i)=><tr key={title}><th scope="row">{title}</th>{(['B','D'] as const).map(k=>{const c=j.cases.find(x=>x.id===k)!;return <td key={k}>{i===0?(c.after??'Unknown'):i===1?(c.ledger?money(c.ledger.totalRupees):'Unknown'):words[c.verdict]}</td>})}</tr>)}</tbody></table></details>
-        <a href={evidencePath} download="cooked-journey-v1.json">Download the recorded casebook JSON</a><p className="micro">Matched the asset digest pinned by this frontend. A matching digest does not authenticate an external authority or report current live state.</p>
+        <a href={download} download="cooked-journey-v1.json">Download the recorded casebook JSON</a><p className="micro">Matched the asset digest pinned by this frontend. A matching digest does not authenticate an external authority or report current live state.</p>
       </>}
     </div>
   </section>
