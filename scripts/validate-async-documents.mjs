@@ -10,6 +10,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {readFileSync,mkdtempSync,rmSync,existsSync,writeFileSync,symlinkSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {performance} from 'node:perf_hooks';
 import {request} from '@playwright/test';
 import {once} from 'node:events';
@@ -18,6 +19,7 @@ const root=resolve('fixtures/independent-async-documents'),baseSources=['server.
 const cases=JSON.parse(readFileSync(join(root,'cases.json'),'utf8'));
 const sha=x=>createHash('sha256').update(x).digest('hex'),sleep=ms=>new Promise(r=>setTimeout(r,ms)),origin='http://localhost:4174';
 const output=process.argv[2],selection=process.argv[3]??'portfolio';
+const impactPath=resolve(process.argv[4]??'src/platform/release-impact.ts');
 if(!existsSync(join(root,'node_modules/express/package.json')))throw Error('Install fixture dependencies');
 const shape={endpoint:'/documents/submit',table:'job_queue',wording:'Document received. Repeating the same request will not schedule another job.'};
 const maintenance=[
@@ -90,6 +92,17 @@ async function run(c, strategy='reviewed') {
   const binding={revisionDigest:snapshot.digest,repositoryRef:'local/independent-async-documents',runnerSelection:'local',startupManifest:JSON.stringify([process.execPath,entry,...flag]),readinessCheck:baseUrl+'/health',authorizedEndpoints:JSON.stringify(['POST '+desired.endpoint]),collectorConfig:JSON.stringify(collectorConfig),runtimeBudgetMs:30000,consent:true};
   const configBuildStart=performance.now();writeFileSync(join(dir,'reviewed-binding.json'),JSON.stringify(binding));const bindingConfigurationMs=performance.now()-configBuildStart;
   await api(p+'/bindings','POST',binding);
+  let releaseImpact=null;
+  if(strategy==='assisted'&&referenceSnapshot){
+   const impactStart=performance.now();
+   const {analyzeReleaseImpact}=await import(pathToFileURL(impactPath).href);
+   const reviewed={id:'reviewed-queue-once',wording:shape.wording,operation:'POST '+shape.endpoint,sourcePaths:['server.mjs','worker.mjs'],reviewedRevision:referenceSnapshot.digest};
+   const candidateReview={...reviewed,wording:changed.wording,operation:'POST '+changed.endpoint,reviewedRevision:snapshot.digest};
+   const report=analyzeReleaseImpact({base:{revision:referenceSnapshot.digest,files:baseSources,complete:true},candidate:{revision:snapshot.digest,files,complete:true},obligations:[reviewed],candidateObligations:[candidateReview],mode:'impact'});
+   releaseImpact={elapsedMs:performance.now()-impactStart,analyzerSha256:sha(readFileSync(impactPath)),expectedSelected:['reviewed-queue-once'],report};
+   // Fail closed rather than silently skipping required verification.
+   assert.ok(report.selection.selectedIds.includes('reviewed-queue-once'),'Impact omitted reviewed changed queue requirement');
+  }
   const onboardingMs=performance.now()-onboardStart;
   const run=await api(p+'/investigation-runs','POST',{obligationId:obligation.id,budgetCents:200});
   const reg=await api(p+'/runners','POST',{});
@@ -120,7 +133,7 @@ async function run(c, strategy='reviewed') {
    const oldWording=guidanceTexts(referenceGuidance,referenceSnapshot.digest),newWording=guidanceTexts(afterGuidance,snapshot.digest);
    impactSelection={elapsedMs:performance.now()-impactStart,changedProposalFields,added,removed,oldWording,newWording,expectedChangedFields:Object.keys(c.changes??{}),method:'actual returned proposal/source-candidate/guidance deltas; no automated semantic impact claim'};
   }
-  return {id:c.id,strategy,targetPatchMs,targetChangedFiles:files.filter((f,i)=>f.content!==baseSources[i].content).map(f=>f.path),baseline,proposalMs,onboardingMs,bindingConfigurationMs,assistedAccepted,manualFields,manualRuntimeFields:['absolute target entry','loopback URL','absolute disposable database','request body and owner scope','approved operation','exact revision and consent'],approvalActions:2,proposal:proposed,changedConfigFields:Object.keys(c.changes??{}),snapshotDigest:snapshot.digest,executionMs,status:detail.status,verdict:detail.verdict,conclusion:detail.conclusion,runnerError,physicalRows:actualRows,receipts,report:report.machine,comparison,impactSelection,wallMs:performance.now()-begin};
+  return {id:c.id,strategy,targetPatchMs,targetChangedFiles:files.filter((f,i)=>f.content!==baseSources[i].content).map(f=>f.path),baseline,proposalMs,onboardingMs,bindingConfigurationMs,assistedAccepted,manualFields,manualRuntimeFields:['absolute target entry','loopback URL','absolute disposable database','request body and owner scope','approved operation','exact revision and consent'],approvalActions:2,proposal:proposed,changedConfigFields:Object.keys(c.changes??{}),snapshotDigest:snapshot.digest,executionMs,status:detail.status,verdict:detail.verdict,conclusion:detail.conclusion,runnerError,physicalRows:actualRows,receipts,report:report.machine,comparison,impactSelection,releaseImpact,wallMs:performance.now()-begin};
  } finally {
   if(child&&child.exitCode===null){const ex=once(child,'exit');child.kill('SIGTERM');await ex;}
   if(target&&target.exitCode===null){const ex=once(target,'exit');target.kill('SIGTERM');await ex;}
