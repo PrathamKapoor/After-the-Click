@@ -40,3 +40,17 @@ test('only causal response evidence is cited for withdrawal, zero-count triggers
  assert.equal(attributed.verdict,'contradicted');assert.deepEqual(attributed.usedEvidence,['empty','response']);
  assert.equal(ev('count_exactly_one',[zero,{...response,withdrawn:true}],{triggerEstablished:true,triggerEvidenceIds:['response']}).verdict,'unresolved');
 });
+
+import {approvedHttp, approvedReadbacks} from '../src/platform/collector-binding.ts';
+test('collector approval rejects ambiguous correlation declarations and duplicate physical query aliases',()=>{
+ const digest='a'.repeat(64);
+ const sqlite={kind:'sqlite',file:'test.db',table:'records',idColumn:'id',correlationColumn:'request_id',fresh:true};
+ const config=(readbacks:unknown[])=>JSON.stringify({version:1,scriptSha256:digest,readbacks});
+ assert.equal(approvedReadbacks(config([{...sqlite,id:'one'},{...sqlite,id:'two'}]),'key','checkout').length,0);
+ assert.equal(approvedReadbacks(config([{...sqlite,id:'one'},{...sqlite,id:'two',table:'replica'}]),'key','checkout').length,2);
+ const http={baseUrl:'http://127.0.0.1:8080',endpoint:'/checkout',correlationField:'request_id',outcomeIdField:'id',body:{},timeoutMs:1000};
+ const parse=(h:Record<string,unknown>)=>approvedHttp(JSON.stringify({version:1,http:h}),JSON.stringify(['POST /checkout']),'key','checkout');
+ assert.ok(parse(http));
+ assert.equal(parse({...http,correlationHeader:'not-approved'}),undefined);
+ assert.equal(parse({...http,baseUrl:'http://127.1:8080'}),undefined);
+});

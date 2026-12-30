@@ -62,6 +62,13 @@ export function approvedReadbacks(raw:string, correlationKey:string,operation:st
       if(!parsed)return [];
       configs.push({...parsed,collectorId:entry.id});
     }
+    // Alias labels do not create independent observations of the exact same
+    // physical query. Separate declarations need distinct reviewed mappings.
+    const queryIdentities = configs.map(config=> {
+      const {collectorId:_alias,...query} = config;
+      return JSON.stringify(query);
+    });
+    if (new Set(queryIdentities).size !== queryIdentities.length) return [];
     return configs;
   }catch{return [];}
 }
@@ -90,7 +97,8 @@ export function approvedHttp(raw:string,endpointsRaw:string,correlationKey:strin
     const correlationField=fieldPath(h?.correlationField) ? h.correlationField : undefined;
     const correlationHeader=typeof h?.correlationHeader==='string' && ['idempotency-key','x-correlation-id','x-request-id'].includes(h.correlationHeader.toLowerCase()) ? h.correlationHeader.toLowerCase() : undefined;
     if(value?.version!==1 || !h || typeof h.baseUrl!=='string' || typeof h.endpoint!=='string' ||
-       Boolean(correlationField)===Boolean(correlationHeader) || !fieldPath(h.outcomeIdField) || (h.responseCorrelationField!==undefined && !fieldPath(h.responseCorrelationField)) || !h.body || Array.isArray(h.body) || typeof h.body!=='object')return undefined;
+       (h.correlationField!==undefined && correlationField===undefined) || (h.correlationHeader!==undefined && correlationHeader===undefined) || Boolean(correlationField)===Boolean(correlationHeader) || !fieldPath(h.outcomeIdField) || (h.responseCorrelationField!==undefined && !fieldPath(h.responseCorrelationField)) || !h.body || Array.isArray(h.body) || typeof h.body!=='object')return undefined;
+    if (!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/?$/.test(h.baseUrl)) return undefined;
     const u=new URL(h.baseUrl);
     if(u.protocol!=='http:' || u.hostname!=='127.0.0.1' || u.pathname!=='/' || u.search || u.hash || u.username || u.password || !u.port)return undefined;
     if(!/^\/[A-Za-z0-9_/-]{1,200}$/.test(h.endpoint) || h.endpoint.startsWith('//') || h.endpoint.includes('//'))return undefined;
