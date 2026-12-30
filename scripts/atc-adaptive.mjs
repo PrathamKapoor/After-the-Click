@@ -24,7 +24,7 @@ try{
       result=statusAdaptive(dir);
       // Always bounded even with a busy peer. Queued reads do not consume
       // budget while waiting; absolute persisted deadline is authoritative.
-      const stop=Math.min(Date.now()+5000,Date.parse(result.deadline)+25);
+      const stop=Date.now()+5000;
       while(!['complete','exhausted','cancelled','approval-required'].includes(result.phase)&&Date.now()<=stop){
         result=await advanceAdaptive(dir);
         if(!['complete','exhausted','cancelled','approval-required'].includes(result.phase))await wait(30);

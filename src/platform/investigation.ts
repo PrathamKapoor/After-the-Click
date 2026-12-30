@@ -560,7 +560,7 @@ export async function getInvestigationDetail(db: WorkspaceDb, actor: Authenticat
     phase==='cancelled'?['Cancelled. A committed effect may survive; reconciliation is a separate permission.']:
     phase==='done'?[investigation.conclusion??'No further action is scheduled.']:
     ['Only the exact reviewed application and collector binding can authorize an action.'];
-  const adaptiveState={schemaVersion:1,phase,decision,reasons,attempts:{used:investigation.spent_steps,max:MAX_STEPS},deadline:new Date(Date.parse(investigation.created_at)+MAX_WALL_CLOCK_MS).toISOString(),
+  const adaptiveState={schemaVersion:1,phase,decision,reasons,attempts:{used:requestedJobs.length,max:Math.max(1,requestedJobs.length)},steps:{used:investigation.spent_steps,max:MAX_STEPS},deadline:new Date(Date.parse(investigation.created_at)+MAX_WALL_CLOCK_MS).toISOString(),
     currentVerdict:superseded||integrityProblems.length?'unresolved':investigation.verdict,
     evidenceIds:receipts.filter(r=>!r.withdrawn_at).map(r=>r.id)};
   return {...investigation,steps,findings,receipts,adaptiveState,currentVerdict:superseded||integrityProblems.length?'unresolved':investigation.verdict,

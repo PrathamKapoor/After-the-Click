@@ -2,12 +2,18 @@
 // plan, accept arbitrary SQL/URLs, or offer this filesystem interface on a server.
 import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomUUID} from 'node:crypto';
-import {readFileSync,mkdirSync,realpathSync,lstatSync} from 'node:fs';
+import {readFileSync,existsSync,mkdirSync,realpathSync,lstatSync} from 'node:fs';
 import {resolve,dirname,join} from 'node:path';
 import {evaluateObligation} from '../src/platform/obligations.ts';
 
 const hash=x=>createHash('sha256').update(x).digest('hex');
-const revision=()=>hash(Buffer.concat([readFileSync(new URL(import.meta.url)),readFileSync(new URL('../src/platform/obligations.ts',import.meta.url))]));
+function revision(){
+  // Source checkouts carry TypeScript; the local pack carries only compiled JS.
+  // Do not guess between competing implementations if both are present.
+  const files=['ts','js'].map(extension=>new URL('../src/platform/obligations.'+extension,import.meta.url)).filter(url=>existsSync(url));
+  if(files.length!==1)throw Error('Cannot establish exact evaluator implementation in this installation');
+  return hash(Buffer.concat([readFileSync(new URL(import.meta.url)),readFileSync(files[0])]));
+}
 const operation='synthetic submit and retry', effect='local:submission-records';
 const predicate=JSON.stringify({effect,expectation:'count_at_most_one'});
 const modes=new Set(['healthy','duplicate','withheld','conflict','delayed']);
