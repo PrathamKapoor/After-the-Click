@@ -339,7 +339,7 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
 
   if (effectivePhase === 'evaluating') {
     const jobId = checkpoint.jobId as string;
-    const job = await db.selectFrom('execution_jobs').where('id', '=', jobId).select(['status', 'result', 'failure']).executeTakeFirst();
+    const job = await db.selectFrom('execution_jobs').where('id', '=', jobId).select(['status', 'result', 'failure', 'manifest','manifest_digest']).executeTakeFirst();
     if (!job) { await finish(db, investigation.id, 'unresolved', 'The experiment job disappeared before completion; stopping as unresolved.', project.workspaceId, actor.user.id); return { status: 'failed', message: 'Job missing.', spentSteps: seq + 1 }; }
     if (job.status === 'cancelled') {
       await finish(db, investigation.id, 'unresolved', 'The experiment was cancelled before it produced evidence.', project.workspaceId, actor.user.id, undefined, jobId, 'cancelled');
@@ -355,23 +355,38 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
     }
     // Evaluate evidence.
     const evidence = (await db.selectFrom('evidence_records').where('job_id', '=', jobId).selectAll().execute()) as unknown as Array<Record<string, unknown>>;
-    const views: EvidenceRecordView[] = evidence.map(record => ({
-      id: String(record.id),
-      collector: String(record.collector),
-      authority: record.authority as EvidenceRecordView['authority'],
-      completeness: record.completeness as EvidenceRecordView['completeness'],
-      // Every record queried here belongs to this job's execution: the
-      // execution scope is the run identity when the collector declared one,
-      // otherwise the job itself. Collector declaration text is descriptive.
-      scope: String(record.run_id ?? jobId),
-      payloadDigest: String(record.payload_digest),
-      withdrawn: record.withdrawn_at !== null,
-      payload: JSON.parse(String(record.payload)) as Record<string, unknown>,
-      recordedAt: String(record.recorded_at),
-      effectId: record.effect_id === null || record.effect_id === undefined ? undefined : String(record.effect_id)
-    }));
-    const obligationRow = await db.selectFrom('obligations').where('id', '=', investigation.obligation_id).select(['predicate', 'effect_id','operation','kind']).executeTakeFirst();
-    const evaluation = evaluateObligation(obligationRow?.predicate ?? '{}', views, { effectId: obligationRow?.effect_id ?? undefined, correlationScope: jobId, correlationKey:checkpoint.correlationKey, triggerEstablished:views.some(view=>view.authority==='response' && view.payload.collectorProtocol==='http-readback-v1' && view.payload.correlationKey===checkpoint.correlationKey), operation:obligationRow?.operation ?? (obligationRow ? safeEffect(obligationRow.predicate) : undefined), ...({obligationKind:obligationRow?.kind} as object) });
+    const views: EvidenceRecordView[] = evidence.flatMap(record => {
+      // A persisted receipt must supply its own exact provenance. The row's
+      // foreign key is not proof that its observation originated in this run.
+      const rawPayload=String(record.payload);
+      let payload:Record<string,unknown>;
+      try {const parsed=JSON.parse(rawPayload); if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))return []; payload=parsed;}
+      catch {return [];}
+      return [{
+        id:String(record.id),collector:String(record.collector),
+        authority:record.authority as EvidenceRecordView['authority'],
+        completeness:record.completeness as EvidenceRecordView['completeness'],
+        scope:String(record.run_id??record.scope??'unknown'),
+        payloadDigest:String(record.payload_digest),rawPayload,
+        sourceRevisionDigest:typeof record.source_identity==='string'?record.source_identity:undefined,
+        runId:typeof record.run_id==='string'?record.run_id:undefined,
+        withdrawn:record.withdrawn_at!==null,payload,recordedAt:String(record.recorded_at),
+        effectId:typeof record.effect_id==='string'?record.effect_id:undefined
+      }];
+    });
+    const obligationRow = await db.selectFrom('obligations').where('id', '=', investigation.obligation_id).where('project_id','=',projectId).select(['predicate', 'effect_id','operation','kind','revision_digest']).executeTakeFirst();
+    let actualRevisionDigest:string|undefined;
+    try {
+      const parsed=JSON.parse(job.manifest);
+      if(hashOf(job.manifest)===job.manifest_digest&&typeof parsed.revisionDigest==='string'&&/^[a-f0-9]{64}$/.test(parsed.revisionDigest))actualRevisionDigest=parsed.revisionDigest;
+    } catch {/* invalid manifest, evaluator abstains */}
+    const expectedRevisionDigest=obligationRow?.revision_digest;
+    const triggerEstablished=views.some(view=>view.authority==='response'&&!view.withdrawn&&view.sourceRevisionDigest===expectedRevisionDigest&&view.runId===jobId&&hashOf(view.rawPayload??'')===view.payloadDigest&&view.payload.collectorProtocol==='http-readback-v1'&&view.payload.correlationKey===checkpoint.correlationKey&&view.payload.operation===obligationRow?.operation);
+    const evaluation = evaluateObligation(obligationRow?.predicate ?? '{}', views, {
+      expectedRevisionDigest:expectedRevisionDigest??'missing',actualRevisionDigest,effectId:obligationRow?.effect_id??undefined,
+      correlationScope:jobId,correlationKey:checkpoint.correlationKey,triggerEstablished,
+      operation:obligationRow?.operation??(obligationRow?safeEffect(obligationRow.predicate):undefined),...({obligationKind:obligationRow?.kind} as object)
+    });
     await addStep(db, investigation.id, seq, 'evaluation', JSON.stringify({ evaluatorVersion: evaluation.evaluatorVersion, verdict: evaluation.verdict, reason: evaluation.reason, countedRows: evaluation.countedRows, usedEvidence: evaluation.usedEvidence, limitations: evaluation.limitations }), jobId, evaluation.usedEvidence);
     if (evaluation.verdict === 'contradicted') {
       await finish(db, investigation.id, 'contradicted', evaluation.reason, project.workspaceId, actor.user.id, evaluation, jobId);
