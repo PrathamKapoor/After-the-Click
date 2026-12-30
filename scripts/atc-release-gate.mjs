@@ -13,7 +13,7 @@ const args=process.argv.slice(2), options={};
 let temp;
 try{
 while(args.length){const k=args.shift();if(k==='--withhold-candidate'){options.withhold=true;continue;}if(!['--repo','--base','--head','--policy','--out','--trusted-policy-root'].includes(k)||!args.length||options[k])throw Error('Usage: atc-release-gate.mjs --repo REPOSITORY --base SHA --head SHA --policy TRUSTED_POLICY --out NEW_DIRECTORY [--withhold-candidate]');options[k]=args.shift();}
-  for(const k of ['--repo','--base','--head','--policy','--out','--trusted-policy-root']) if(!options[k]) throw Error('Missing '+k);
+  for(const k of ['--repo','--base','--head','--policy','--out']) if(!options[k]) throw Error('Missing '+k);
   const repo=resolve(options['--repo']), out=resolve(options['--out']);
   const git=(...argv)=>execFileSync('git',['-C',repo,...argv],{maxBuffer:16*1024*1024,timeout:30000});
   const policyRoot=realpathSync(options['--trusted-policy-root']??trustedRoot);
