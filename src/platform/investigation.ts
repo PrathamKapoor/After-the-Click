@@ -447,6 +447,11 @@ async function finish(db: WorkspaceDb, investigationId: string, verdict: Verdict
 
 export async function recordFinding(db: WorkspaceDb, investigationId: string, projectId: string, obligationId: string, verdict: Verdict, observedBehavior: string, evaluation?: Evaluation, jobId?: string): Promise<string> {
   const obligation = await db.selectFrom('obligations').where('id', '=', obligationId).select(['title', 'description', 'limitations', 'revision_digest', 'predicate']).executeTakeFirst();
+  // Bind the exact receipt digests at the moment the finding is recorded. The
+  // evidence foreign key alone cannot detect missing or replaced observations.
+  const citedIds=[...new Set(evaluation?.usedEvidence??[])];
+  const citedRows=jobId&&citedIds.length?await db.selectFrom('evidence_records').where('job_id','=',jobId).where('id','in',citedIds)
+    .select(['id','payload_digest','source_identity','run_id','effect_id','collector','authority','completeness']).execute():[];
   const severity = verdict === 'contradicted' ? 'major' : 'informational';
   const id = 'fnd-' + randomUUID();
   await db.insertInto('findings').values({
@@ -456,7 +461,7 @@ export async function recordFinding(db: WorkspaceDb, investigationId: string, pr
     obligation_id: obligationId,
     expected_behavior: obligation?.description ?? '',
     observed_behavior: observedBehavior,
-    evidence_refs: JSON.stringify({ evaluation: evaluation ?? null, jobId: jobId ?? null }),
+    evidence_refs: JSON.stringify({ version:2,evaluation:evaluation??null,jobId:jobId??null,receipts:citedRows }),
     revision_digest: obligation?.revision_digest ?? '',
     limitations: obligation?.limitations ?? '',
     remediation: verdict === 'contradicted'
@@ -500,8 +505,10 @@ export async function getInvestigationDetail(db: WorkspaceDb, actor: Authenticat
   const investigation = await db.selectFrom('investigations_ext').where('id', '=', investigationId).where('project_id', '=', projectId).selectAll().executeTakeFirst();
   if (!investigation) throw new WorkspaceError('not-found', 'Investigation not found', 404);
   const steps = (await db.selectFrom('investigation_steps').where('investigation_id', '=', investigationId).orderBy('seq', 'asc').select(['id', 'seq', 'kind', 'detail', 'job_id', 'evidence_ids', 'state', 'created_at']).execute()) as unknown as Record<string, unknown>[];
-  const findings = (await db.selectFrom('findings').where('investigation_id', '=', investigationId).select(['id', 'title', 'severity', 'verdict', 'expected_behavior', 'observed_behavior', 'limitations', 'remediation', 'remediation_verified', 'created_at','superseded_at','superseded_reason','evidence_refs']).execute()) as unknown as Record<string, unknown>[];
-  const jobs=[...new Set(steps.map(step=>step.job_id).filter((id):id is string=>typeof id==='string'))];
+  const findings = (await db.selectFrom('findings').where('investigation_id', '=', investigationId).where('project_id','=',projectId).select(['id', 'title', 'severity', 'verdict', 'expected_behavior', 'observed_behavior', 'limitations', 'remediation', 'remediation_verified', 'created_at','superseded_at','superseded_reason','evidence_refs','revision_digest']).execute()) as unknown as Record<string, unknown>[];
+  const requestedJobs=[...new Set(steps.map(step=>step.job_id).filter((id):id is string=>typeof id==='string'))];
+  const projectJobs=requestedJobs.length?await db.selectFrom('execution_jobs').where('project_id','=',projectId).where('id','in',requestedJobs).select(['id','manifest','manifest_digest','status']).execute():[];
+  const jobs=projectJobs.map(job=>job.id);
   const rawReceipts=jobs.length?await db.selectFrom('evidence_records').where('job_id','in',jobs)
     .select(['id','job_id','collector','collector_version','scope','authority','completeness','source_identity','run_id','recorded_at','payload_digest','withdrawn_at','withdrawal_reason','effect_id','payload']).execute():[];
   const receipts=rawReceipts.map(({payload,...receipt})=>{
@@ -509,8 +516,33 @@ export async function getInvestigationDetail(db: WorkspaceDb, actor: Authenticat
     return {...receipt,collectorId:observation?.collectorId??receipt.collector,observedAtBefore:observation?.observedAtBefore,observedAtAfter:observation?.observedAtAfter,operation:observation?.operation,correlationKey:observation?.correlationKey,scenario:observation?.scenario,failureMechanism:observation?.failureMechanism,boundary:observation?.boundary,event:observation?.event};
   });
   const superseded=findings.some(f=>f.superseded_at!==null);
-  return {...investigation,steps,findings,receipts,currentVerdict:superseded?'unresolved':investigation.verdict,
-    verdictStatus:superseded?'historical-superseded':'current-recorded'};
+  const integrityProblems:string[]=[];
+  // Only a current supported/contradicted finding with a complete, intact
+  // cited receipt set is current. Never rewrite the historical outcome.
+  if(investigation.verdict==='supported'||investigation.verdict==='contradicted'){
+    if(!findings.length)integrityProblems.push('Recorded finding missing.');
+    for(const finding of findings){
+      const ref=safeJson(String(finding.evidence_refs)) as {version?:number;jobId?:string;evaluation?:{usedEvidence?:string[]};receipts?:Record<string,unknown>[]};
+      const cited=ref?.evaluation?.usedEvidence;
+      const job=projectJobs.find(j=>j.id===ref?.jobId);
+      let jobRevision:unknown;
+      try{if(job?.status==='complete'&&hashOf(job.manifest)===job.manifest_digest)jobRevision=JSON.parse(job.manifest).revisionDigest;}catch{}
+      if(ref?.version!==2||!Array.isArray(cited)||!cited.length||!Array.isArray(ref.receipts)||jobRevision!==finding.revision_digest){
+        integrityProblems.push('Finding '+finding.id+' lacks a complete revision-bound receipt anchor.');continue;
+      }
+      for(const id of new Set(cited)){
+        const anchor=ref.receipts.find(r=>r.id===id);
+        const row=rawReceipts.find(r=>r.id===id&&r.job_id===ref.jobId);
+        if(!anchor||!row||row.withdrawn_at!==null||hashOf(row.payload)!==row.payload_digest||
+            row.source_identity!==finding.revision_digest||row.run_id!==ref.jobId||
+            ['payload_digest','source_identity','run_id','effect_id','collector','authority','completeness'].some(k=>(row as unknown as Record<string,unknown>)[k]!==anchor[k])){
+          integrityProblems.push('Cited evidence '+id+' is missing, withdrawn, changed or outside scope.');
+        }
+      }
+    }
+  }
+  return {...investigation,steps,findings,receipts,currentVerdict:superseded||integrityProblems.length?'unresolved':investigation.verdict,
+    verdictStatus:superseded?'historical-superseded':integrityProblems.length?'historical-evidence-unverifiable':'current-recorded',integrityProblems};
 }
 
 export async function listInvestigationsExt(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string): Promise<Record<string, unknown>[]> {
@@ -531,7 +563,7 @@ export async function exportInvestigationReport(db: WorkspaceDb, actor: Authenti
     reportVersion: 'atc-report-1',
     investigation: {
       id: detail.id, status: detail.status, verdict: detail.verdict, conclusion: detail.conclusion,
-      currentVerdict:detail.currentVerdict,verdictStatus:detail.verdictStatus,plan: detail.plan ? JSON.parse(detail.plan as string) : null, budgetCents: detail.budget_cents, spentSteps: detail.spent_steps
+      currentVerdict:detail.currentVerdict,verdictStatus:detail.verdictStatus,integrityProblems:detail.integrityProblems,plan: detail.plan ? JSON.parse(detail.plan as string) : null, budgetCents: detail.budget_cents, spentSteps: detail.spent_steps
     },
     timeline: steps.map(step => ({ seq: step.seq, kind: step.kind, state: step.state, detail: safeJson(step.detail) })),
     findings,receipts:detail.receipts
@@ -542,6 +574,7 @@ export async function exportInvestigationReport(db: WorkspaceDb, actor: Authenti
   lines.push('- Investigation: `' + String(detail.id) + '`');
   lines.push('- Status: ' + String(detail.status) + (detail.verdict ? ' · Recorded verdict: **' + String(detail.verdict) + '**' : ''));
   lines.push('- Current verdict: **'+String(detail.currentVerdict??'not established')+'** ('+String(detail.verdictStatus)+')');
+  for(const issue of detail.integrityProblems as string[])lines.push('- Integrity: '+issue);
   lines.push('');
   lines.push('## Plan');
   const plan = detail.plan ? JSON.parse(detail.plan as string) as InvestigationPlan : null;
