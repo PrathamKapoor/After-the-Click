@@ -1,0 +1,15 @@
+# Copy into a repository that already has the reviewed gate, its evaluator
+# and adapter on the baseline branch. The commerce source is checkout.py.
+# Do not use pull_request_target or expose credentials.
+name: Independent commerce verification
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    uses: ./.github/workflows/release-gate.yml
+    with:
+      baseline: ${{ github.event.pull_request.base.sha }}
+      candidate: ${{ github.event.pull_request.head.sha }}
+      policy_path: examples/ci/commerce-policy.json

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "project": "independent-commerce",
+  "action": "checkout",
+  "policy": "retry",
+  "adapter": "python-http-sqlite-commerce-1",
+  "targetPath": "checkout.py",
+  "collectorPath": "examples/ci/commerce-collector.mjs",
+  "gate": {"contradicted":"fail","unresolved":"fail"},
+  "reviewed": {
+    "requiredCases": [{"scenario":"retry","repetition":1}],
+    "retryWindowMs": 10000,
+    "obligations": [{"id":"one-purchase","semanticVersion":"1.0.0","effect":"purchase","unit":"record","text":"At most one purchase for the same checkout intent","predicate":{"kind":"lte","value":1}}]
+  },
+  "sourceMapping": [{"obligationId":"one-purchase","path":"checkout.py","line":54,"promise":"Checkout completed"}]
+}

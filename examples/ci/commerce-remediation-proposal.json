@@ -1,0 +1,4 @@
+{
+  "hypothesis": "The retry branch no longer selects the previous purchase identity for the reviewed same-key request. Inspect the conditional at checkout.py:48 before concluding cause.",
+  "regressionTest": "Submit the same owner, request key and item twice through POST /checkout; independently count purchases with that owner and key. Ensure unrelated owner and distinct-key purchases remain separate, and repeat with readback withheld to confirm abstention."
+}

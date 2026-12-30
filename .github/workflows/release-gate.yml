@@ -12,6 +12,14 @@ on:
         description: Full immutable candidate commit SHA
         type: string
         required: true
+      policy_path:
+        description: Reviewed policy path in trusted baseline checkout
+        type: string
+        default: examples/ci/release-policy.json
+      gate_root:
+        description: Relative directory of trusted gate installation
+        type: string
+        default: '.'
 
 permissions:
   contents: read
@@ -23,6 +31,8 @@ jobs:
     env:
       BASE_SHA: ${{ inputs.baseline || github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ inputs.candidate || github.event.pull_request.head.sha }}
+      GATE_ROOT: ${{ inputs.gate_root || vars.ATC_RELEASE_GATE_ROOT || '.' }}
+      POLICY_PATH: ${{ inputs.policy_path || vars.ATC_RELEASE_POLICY || 'examples/ci/release-policy.json' }}
     steps:
       # The normal PR merge ref makes both exact commits available, including
       # fork PRs. Never use pull_request_target to run candidate code.
@@ -42,17 +52,21 @@ jobs:
           git cat-file -e "$BASE_SHA^{commit}"
           git cat-file -e "$HEAD_SHA^{commit}"
           git checkout --detach "$BASE_SHA"
-          if [[ ! -f scripts/atc-release-gate.mjs ]]; then
+          [[ "$(realpath "$GATE_ROOT")" == "$(pwd)" || "$(realpath "$GATE_ROOT")" == "$(pwd)"/* ]]
+          if [[ ! -f "$GATE_ROOT/scripts/atc-release-gate.mjs" ]]; then
             echo "Gate is not installed on baseline yet; bootstrap on a reviewed trusted branch first."
             exit 2
           fi
-          npm ci --ignore-scripts --no-audit --no-fund
+          if [[ ! -f "$GATE_ROOT/scripts/atc-cli.js" ]]; then
+            (cd "$GATE_ROOT" && npm ci --ignore-scripts --no-audit --no-fund)
+          fi
       - name: Collect, compare and enforce reviewed promises
         shell: bash
         run: |
+          set +e
           set -uo pipefail
           output="$RUNNER_TEMP/atc-evidence"
-          node scripts/atc-release-gate.mjs --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --policy examples/ci/release-policy.json --out "$output"
+          node "$GATE_ROOT/scripts/atc-release-gate.mjs" --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --policy "$POLICY_PATH" --out "$output"
           rc=$?
           if [[ -f "$output/summary.md" ]]; then
             cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
