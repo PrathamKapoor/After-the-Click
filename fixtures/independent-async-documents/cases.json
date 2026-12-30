@@ -1,0 +1,7 @@
+[
+ {"id":"async-201","mode":"safe","readback":"full"},
+ {"id":"async-202","mode":"seeded-duplicate","readback":"full"},
+ {"id":"async-203","mode":"safe","readback":"full","unrelated":true},
+ {"id":"async-204","mode":"seeded-duplicate","readback":"withheld"},
+ {"id":"async-205","mode":"conflicting-projection","readback":"conflict"}
+]
