@@ -45,7 +45,7 @@ for(const c of plan){
    let reads=null,primary=null,projection=null;
    if(access!=='withheld'){
     primary=read(state,owner,key);if(access==='dual')projection=read(lagged,owner,key);
-    if(access!=='dual'||JSON.stringify(primary)===JSON.stringify(projection))reads=[{effect:'confirmation',count:primary.length,records:primary,complete:true,observedNs:now()}];
+    if(access!=='dual'||JSON.stringify(primary)===JSON.stringify(projection))reads=[{effect:'confirmation',count:primary.length,records:primary.map(id=>'record-'+sha(JSON.stringify([c.app,id]))),complete:true,observedNs:now()}];
    }
    const cutoffNs=now(),bindings={...coord,logicalRequest:key,cutoffNs,payloadDigest,attempts:2};
    const revision=digest;
