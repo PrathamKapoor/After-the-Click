@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync,readFileSync,writeFileSync,existsSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {fileURLToPath} from 'node:url';
+const root=fileURLToPath(new URL('../',import.meta.url)),go=(script,args,cwd=root)=>spawnSync(process.execPath,[join(root,'scripts',script),...args],{cwd,encoding:'utf8',timeout:60000});
+test('quickstart runs an external synthetic repo, refuses implicit execution or overwrite, and exports only bounded historical facts',()=>{
+ const home=mkdtempSync(join(tmpdir(),'atc63 with spaces ')),dir=join(home,'case'),report=join(dir,'redacted report');
+ try{
+  assert.equal(go('atc.mjs',['quickstart',dir]).status,2);assert.equal(existsSync(dir),false);
+  const r=go('atc.mjs',['quickstart',dir,'--approve-local-synthetic'],home);assert.equal(r.status,0,r.stderr);
+  const j=JSON.parse(r.stdout);assert.equal(j.gateExit,10);assert.ok(j.quickstartVerified);assert.equal(go('atc.mjs',['quickstart',dir,'--approve-local-synthetic']).status,2);
+  const saved=JSON.parse(readFileSync(join(report,'report.json')));assert.equal(saved.verifiedLive,false);assert.equal(saved.clauses[1].candidate,'Refuted');
+  const html=readFileSync(join(report,'index.html'),'utf8');assert.match(html,/Recorded local finding/);assert.doesNotMatch(html,/synthetic consumer|SELECT|<script/i);
+  const evidence=join(dir,'evidence'),dest=join(home,'not created'),verified=go('check-release-artifact.mjs',[evidence,j.baseline,j.candidate]);assert.equal(verified.status,0,verified.stderr);
+  assert.equal(go('check-release-artifact.mjs',[evidence,j.candidate,j.baseline]).status,3);
+  assert.equal(go('atc.mjs',['report',evidence,'--html',dest]).status,2);assert.equal(go('atc.mjs',['report',evidence,'--expected-sha256','0'.repeat(64),'--html',dest]).status,3);assert.equal(existsSync(dest),false);
+  const p=join(evidence,'input.json'),i=JSON.parse(readFileSync(p));i.comparison.action='changed';writeFileSync(p,JSON.stringify(i));assert.equal(go('atc.mjs',['report',evidence]).status,3);
+ }finally{rmSync(home,{force:true,recursive:true});}
+});
+test('device diagnostic does not expose credential values, checks loopback only',()=>{
+ const c=spawnSync(process.execPath,[join(root,'scripts/atc.mjs'),'doctor'],{env:{...process.env,GOOGLE_CLIENT_SECRET:'TEST-VALUE-NOT-FOR-EXPORT'},encoding:'utf8',timeout:15000});
+ assert.equal(c.status,0,c.stderr);const parsed=JSON.parse(c.stdout);assert.equal(parsed.device.nodeArch,process.arch);assert.equal(parsed.device.port.port,4174);assert.doesNotMatch(c.stdout,/TEST-VALUE-NOT-FOR-EXPORT/);
+});
