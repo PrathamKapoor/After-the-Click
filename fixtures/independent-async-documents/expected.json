@@ -1,0 +1,8 @@
+{
+ "obligation":"A repeated accepted submission with identical request identity, owner and payload creates exactly one durable background job, not merely one visible submission receipt.",
+ "async-201":{"verdict":"supported","jobs":1},
+ "async-202":{"verdict":"contradicted","jobs":2},
+ "async-203":{"verdict":"supported","jobs":1},
+ "async-204":{"verdict":"unresolved","jobs":2},
+ "async-205":{"verdict":"unresolved","jobs":1}
+}
