@@ -244,3 +244,9 @@
 .journey-tabs{margin:1rem 0}.journey-tabs button{padding:.64rem .9rem;min-width:0;flex:1 1 8rem;border:1px solid #547568;border-radius:8px;background:#10241b;color:#e4f5ec;text-align:left;font:inherit;line-height:1.4;cursor:pointer}.journey-tabs button[aria-pressed=true]{background:#a0f3cb;color:#092a1c;border-color:#a0f3cb}.journey-tabs small,.journey-metrics small,.journey-metrics span{display:block;font-size:.76rem}.journey-tabs small{letter-spacing:.1em}
 .journey-detail h4{font-size:clamp(1.1rem,2.2vw,1.65rem);margin:.5rem 0}.journey-metrics{margin:1rem 0}.journey-metrics>div{flex:1 1 10rem;min-width:0;border:1px solid #36584c;border-radius:8px;padding:.9rem;background:#10221b}.journey-metrics strong{display:block;margin:.35rem 0;font-size:1.2rem}.journey-metrics small,.journey-metrics span{color:#b8d2c4}
 .journey-surface details{border-top:1px solid #36584c;margin:.65rem 0;padding:.6rem 0}.journey-surface summary{cursor:pointer;padding:.45rem 0;color:#dcf0e6}.journey-surface dt{color:#a4cec0}.journey-surface dd{margin:0 0 .7rem}.journey-surface code{overflow-wrap:anywhere}.journey-surface a{color:#a0f3cb;text-underline-offset:3px}.journey-tabs button:focus-visible,.journey-surface summary:focus-visible,.journey-surface a:focus-visible{outline:3px solid #d2ffe1;outline-offset:3px}
+@media(max-width:460px){
+  .replay-pair{grid-template-columns:minmax(0,1fr)}
+  .trace-card>.text-button{white-space:normal;max-width:100%;min-width:0;text-align:left}
+  .trace-card code,.trace-card details{max-width:100%;overflow-wrap:anywhere}
+  .judge-lanes{padding:.65rem}.judge-lanes-table th,.judge-lanes-table td{padding:.5rem .25rem}
+}
