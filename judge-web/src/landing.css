@@ -257,3 +257,18 @@
  .atc-landing__proof-strip-grid small{grid-column:1/-1;text-align:right}
 }
 @media(max-width:350px){.atc-landing__header-center{font-size:10px;white-space:nowrap;letter-spacing:.035em}.atc-landing__header{gap:5px;padding-inline:10px}.atc-landing__identity,.atc-landing__mark{width:36px;height:36px}}
+/* Keep the illustrative number pair in the very first 320×568 view without
+   removing either action or reduced-motion support. */
+@media(max-width:350px) and (max-height:660px){
+ .atc-landing__content{padding:70px 0 28px}
+ .atc-landing__eyebrow{margin-bottom:10px}
+ .atc-landing h1{font-size:36px;line-height:1.01;margin-top:8px}
+ .atc-landing__subtitle{font-size:14px;line-height:1.32;margin-top:10px}
+ .atc-landing__actions{margin:12px auto 0;gap:5px}
+ .atc-landing__primary,.atc-landing__secondary{min-height:44px}
+ .atc-landing__proof-strip{margin-top:10px}
+ .atc-landing__proof-strip-head{padding:5px 9px;font-size:10px}
+ .atc-landing__proof-strip-grid>div{padding:3px 8px}
+ .atc-landing__proof-strip-grid small{display:none}
+ .atc-landing__scroll{display:none}
+}
