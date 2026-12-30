@@ -1,0 +1,19 @@
+ID,Severity,Original finding,Baseline assessment
+P0-01,P0,Generic independent durable-readback falsely supported by invented child stdout,PARTIAL: fabricated stdout unresolved; malicious target process isolation remains scoped
+P0-02,P0,Nested changed state and missing idempotent response pair support,Prior verified fixed: 11 original probes; repeat on consolidated tree
+P0-03,P0,Repeat completion overwrites terminal result/adds evidence,"Prior verified fixed: terminal CAS, replay"
+P0-04,P0,Fresh heartbeat job can be reclaimed after old lease time,Prior verified fixed: heartbeat/fencing
+P0-05,P0,Raw queue accepts unapproved binding/fake digest (201),Prior verified fixed: raw binding
+P1-01,P1,"Malformed, identityless, conflicting full reads or missing correlation decisive; foreign response influences verdict",PARTIAL: evaluator probes passed; generic multi-collector pending
+P1-02,P1,Viewer role can cancel job (200 vs 403),Prior verified fixed: viewer role
+P1-03,P1,Archive fetched by moving ref while metadata records earlier resolved SHA,Prior verified fixed: immutable SHA
+P1-04,P1,"Markdown report renders object details, wrong evaluator version and evidence claim",Prior verified fixed: report evaluator/version and readable timeline
+P1-05,P1,"Extended public site served main, not newest product/next",UNVERIFIED: no hosted publication authorized
+P1-06,P1,Landing CTA completes but result remains offscreen,Prior verified fixed locally: CTA focus
+P1-07,P1,Extended mobile header clips sign-in/menu at 320 and 390,Prior verified fixed locally: mobile header
+P2-01,P2,320 px proof strip and scope label clipped/overlapping,Prior verified fixed locally: proof layout
+P1-08,P1,Shared process token with user-supplied repository if enabled,Prior fixed source context: ambient token removed; hosted config unverified
+P1-09,P1,Unbounded archive decompression,Prior bounded archive collector; final rerun
+P1-10,P1,Runner cwd/env restrictions no network/filesystem sandbox; timeout direct child,PARTIAL: constrained runtime isolation pending
+P1-11,P1,Experiment plan omits approved constraints; comparison does not enforce fault-schedule identity,"PARTIAL: compatible scope, authorized fault schedules pending"
+P2-02,P2,"No independent external target suite, onboarding benchmark or PMF evidence","PARTIAL: sealed external + StudyPilot; equivalent baseline, human adoption unverified"

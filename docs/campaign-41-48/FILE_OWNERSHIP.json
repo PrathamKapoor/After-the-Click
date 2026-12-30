@@ -1,0 +1,11 @@
+{
+  "Astra integration": "src baseline and campaign state",
+  "Terra runtime": "new isolation/PG modules/config/docs/tests",
+  "Sol/Terra collector": "runner, collector-binding, investigation, planner; coordinated execution protocol",
+  "Sol onboarding + Astra API": "onboarding-proposal and tests; source-intel/db root",
+  "Terra/Sol collector": "planner and runner actual supported scenarios",
+  "Independent Terra validation": "validation adapters/scripts/tests/docs",
+  "Astra/CI": "CI CLI, local demonstration scripts, review schema/test/docs",
+  "Luna": "judge-web and browser tests/docs",
+  "Astra integration + independent QA": "merge, freeze, full gates, package"
+}

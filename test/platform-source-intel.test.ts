@@ -144,3 +144,20 @@ test('viewer and reviewer cannot replace a source snapshot or fetch a repository
     assert.equal((await latest.json() as {snapshot:null}).snapshot,null);
   }
 });
+
+test('runner status summary is scoped and cannot expose credentials or arbitrary capability text', async () => {
+  const user = await createUser('runner-health');
+  const overview = await (await handleWorkspaceRequest(user.setup, authed(user, '/api/workspace/overview'))).json() as {workspaces:{id:string}[]};
+  const project = await (await handleWorkspaceRequest(user.setup, authed(user,`/api/workspace/workspaces/${overview.workspaces[0].id}/projects`, {method:'POST',body:{name:'Runner status'}}))).json() as {id:string};
+  const base=`/api/workspace/projects/${project.id}/runners`;
+  const empty=await handleWorkspaceRequest(user.setup,authed(user,base));
+  assert.deepEqual(await empty.json(),{runners:[]});
+  const registered=await (await handleWorkspaceRequest(user.setup,authed(user,base,{method:'POST',body:{capabilities:['sqlite','http','secret-not-a-capability']}}))).json() as {token:string,runnerId:string};
+  const listing=await handleWorkspaceRequest(user.setup,authed(user,base));assert.equal(listing.status,200);
+  const body=await listing.json() as {runners:{runnerId:string,status:string,lastSeenAt:null,capabilities:string[]}[]};
+  assert.deepEqual(body.runners[0].capabilities,['sqlite','http']);
+  assert.equal(body.runners[0].runnerId,registered.runnerId);assert.equal(body.runners[0].lastSeenAt,null);
+  assert.ok(!JSON.stringify(body).includes(registered.token));assert.ok(!JSON.stringify(body).includes('secret-not-a-capability'));
+  const anonymous=await handleWorkspaceRequest(user.setup,new Request(ORIGIN+base));assert.equal(anonymous.status,401);
+  const denied=await handleWorkspaceRequest(user.setup,authed(user,'/api/workspace/projects/not-the-project/runners'));assert.equal(denied.status,404);
+});

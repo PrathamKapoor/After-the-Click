@@ -1,5 +1,5 @@
 import type { Auth } from 'better-auth';
-import { WorkspaceError, appendAudit, createContract, createInvestigation, createProject, deleteAccount, exportUserData, getInvestigation, listAuditEvents, listContracts, listInvestigations, listProjects, userOverview, type AuthenticatedRequest } from './workspace.ts';
+import { WorkspaceError, appendAudit, createContract, createInvestigation, createProject, deleteAccount, exportUserData, getInvestigation, listAuditEvents, listContracts, listInvestigations, listProjects, userOverview, requireProjectMembership, type AuthenticatedRequest } from './workspace.ts';
 import { importSourceSnapshot, importRepositorySnapshot, latestSourceSnapshot, type ImportedSnapshot } from './source-intel.ts';
 import { createMapping, listMappings, reviewMapping, createJob, cancelJob, getJob, listEvidence, withdrawEvidence, registerRunner, revokeRunner, authenticateRunner, leaseNextJob, heartbeatJob, completeJob, COLLECTOR_REGISTRY, createExecutionBinding, listExecutionBindings } from './execution.ts';
 import { proposeObligations, listObligations, reviewObligation } from './obligations.ts';
@@ -150,6 +150,20 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     }
     if (third === 'investigations' && fourth && method === 'GET') {
       return withSession(setup, request, actor => getInvestigation(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
+    }
+    if (third === 'runners' && !fourth && method === 'GET') {
+      return withSession(setup, request, async actor => {
+        await requireProjectMembership(setup.db, actor.user.id, second);
+        const records = await setup.db.selectFrom('runner_registrations').where('project_id','=',second)
+          .select(['id','status','expires_at','last_seen_at','capabilities']).orderBy('created_at','desc').limit(50).execute();
+        const allowed = new Set(['node','python','sqlite','postgres','http','events','otel','local','docker','container','container-required','sequential-retry','double-click','concurrent-retries','normal-success']);
+        return jsonResponse(200, {runners:records.map(record => {
+          let capabilities:string[]=[];
+          try {const parsed:unknown=JSON.parse(record.capabilities);if(Array.isArray(parsed)) capabilities=[...new Set(parsed.filter((v):v is string=>typeof v==='string'&&allowed.has(v)))];} catch {}
+          return {runnerId:record.id,status:record.status==='active'&&Date.parse(record.expires_at)<=Date.now()?'expired':record.status,
+            expiresAt:record.expires_at,lastSeenAt:record.last_seen_at,capabilities};
+        })});
+      });
     }
     if (third === 'runners' && !fourth && method === 'POST') {
       return withSession(setup, request, async actor => jsonResponse(201, await registerRunner(setup.db, actor, second, (await readJsonBody(request)).capabilities)));

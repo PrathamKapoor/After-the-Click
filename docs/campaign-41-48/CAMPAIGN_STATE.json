@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "baseline": "673c7bba9aebb5719c12be27aace9979ea9d38d0",
+  "priorCampaign": "bfcdc9a465e71b1007e2407178f2c30767ddd6bd",
+  "baselineTree": "4bb49771d9d19391e3f02b5d0c96b7c0c960e038",
+  "deviceBaseline": "8f2206da0ef3ab20f380b5b4b66d09a261a33081",
+  "branch": "feature/integrated-verification",
+  "ownerIdentity": {
+    "name": "PrathamKapoor",
+    "email": "77502608+PrathamKapoor@users.noreply.github.com"
+  },
+  "publication": "not authorized",
+  "tasks": [
+    {
+      "id": "41",
+      "objective": "Baseline / Git identity",
+      "stream": "Astra integration",
+      "ownedFiles": "src baseline and campaign state",
+      "dependencies": [],
+      "acceptance": "verified baseline/tree and unchanged original tests",
+      "status": "in_progress"
+    },
+    {
+      "id": "42a",
+      "objective": "Constrained isolation and portable PostgreSQL",
+      "stream": "Terra runtime",
+      "ownedFiles": "new isolation/PG modules/config/docs/tests",
+      "dependencies": [
+        "41"
+      ],
+      "acceptance": "isolation unavailable must deny; local PG only if supported",
+      "status": "in_progress"
+    },
+    {
+      "id": "42b",
+      "objective": "Multiple scoped collectors",
+      "stream": "Sol/Terra collector",
+      "ownedFiles": "runner, collector-binding, investigation, planner; coordinated execution protocol",
+      "dependencies": [
+        "41"
+      ],
+      "acceptance": "full generic conflict unresolved; preserve valid unaffected evidence",
+      "status": "in_progress"
+    },
+    {
+      "id": "43",
+      "objective": "Safe auto-proposal and persistence",
+      "stream": "Sol onboarding + Astra API",
+      "ownedFiles": "onboarding-proposal and tests; source-intel/db root",
+      "dependencies": [
+        "41"
+      ],
+      "acceptance": "actual unfamiliar source proposal, no execution before approval",
+      "status": "in_progress"
+    },
+    {
+      "id": "44",
+      "objective": "Real authorized failure experiment execution",
+      "stream": "Terra/Sol collector",
+      "ownedFiles": "planner and runner actual supported scenarios",
+      "dependencies": [
+        "42b"
+      ],
+      "acceptance": "no substitution; actual independent timing and scope",
+      "status": "in_progress"
+    },
+    {
+      "id": "45",
+      "objective": "Pinned applications / blind validation",
+      "stream": "Independent Terra validation",
+      "ownedFiles": "validation adapters/scripts/tests/docs",
+      "dependencies": [
+        "42b",
+        "44"
+      ],
+      "acceptance": "Cooked generic fresh, external conflict, second StudyPilot scope if practical",
+      "status": "in_progress"
+    },
+    {
+      "id": "46",
+      "objective": "Continuous verification + verified remediation",
+      "stream": "Astra/CI",
+      "ownedFiles": "CI CLI, local demonstration scripts, review schema/test/docs",
+      "dependencies": [
+        "41"
+      ],
+      "acceptance": "real A/B/C gate, corrected re-execution negative controls",
+      "status": "in_progress"
+    },
+    {
+      "id": "47",
+      "objective": "Product UX acceptance",
+      "stream": "Luna",
+      "ownedFiles": "judge-web and browser tests/docs",
+      "dependencies": [
+        "43",
+        "46"
+      ],
+      "acceptance": "6 viewport tests, keyboard, actual screenshot/video",
+      "status": "in_progress"
+    },
+    {
+      "id": "48",
+      "objective": "Independent final acceptance and delivery",
+      "stream": "Astra integration + independent QA",
+      "ownedFiles": "merge, freeze, full gates, package",
+      "dependencies": [
+        "42a",
+        "42b",
+        "43",
+        "44",
+        "45",
+        "46",
+        "47"
+      ],
+      "acceptance": "exact tested SHA and evidence, no remote claims",
+      "status": "planned"
+    }
+  ]
+}

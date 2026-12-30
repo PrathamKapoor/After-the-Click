@@ -109,6 +109,7 @@ export interface AuditEventTable {
   created_at: string;
 }
 export interface SourceSnapshotTable {
+  proposal_json: string | null;
   id: string;
   project_id: string;
   digest: string;
@@ -482,5 +483,6 @@ export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'po
   await run('006-campaign-integrity', CAMPAIGN_DDL);
   await run('007-guidance-registry', GUIDANCE_DDL);
   await run('008-exact-manifest-approval', ['alter table execution_bindings add column approved_manifest_digest text']);
+  await run('009-onboarding-proposal', ['alter table source_snapshots add column proposal_json text']);
   return result;
 }

@@ -1,0 +1,7 @@
+# Builds 41–48 integration campaign
+
+Verified exact original delivery bfcdc9a465e71b1007e2407178f2c30767ddd6bd, tree 4bb49771d9d19391e3f02b5d0c96b7c0c960e038 and bundle digest cfc324e0c519c9b9a772040788d7f108e6814add9ca24065b2b7e81efba11574. Device archive product/next 8f2206da0ef3ab20f380b5b4b66d09a261a33081 and its tree verified from archived object pack, only README differs from d56a346. Source history preserved; remote-tracking refs/config were not imported. New local branch feature/integrated-verification, tree-identical consolidation 673c7bba9aebb5719c12be27aace9979ea9d38d0 with explicitly authorized commit identity; no hosted attribution claimed.
+
+Baseline Node 310 passed, 0 failed, 7 skipped. Original evaluator 11/11 and 360 legacy cases, original false evidence abstains, authorized security cases pass; unchanged old protocol tests have known setup failures. Reference prior audit and historical research limitations: seeded vs authentic, correlation, pseudo-replication, equal evidence availability, matched I/O and unexecuted human study. Do not overwrite historical results or replace verified evidence with claims.
+
+See TASK_GRAPH.json and FILE_OWNERSHIP.json for the six parallel work packages. Root owns API/migrations/integration; streams own disjoint modules and commit only under approved local identity. No source inference constitutes runtime evidence, no remote push/publish/deploy and no hidden provider use. Preserve stable demo, existing assets and features. Independent acceptance must report unsupported/blocked capabilities honestly.
