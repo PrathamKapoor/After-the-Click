@@ -68,7 +68,7 @@ export async function createJudgeRequest(params:JudgeParameters, context:JudgeCo
   judgeAssert(guide.schemaVersion===1 && guide.guide==='GUIDE-01' && Number.isSafeInteger(guide.revision),'guide identity');
   judgeAssert(provenance.protocol===judgeProtocol && provenance.evaluator===judgeEvaluator,'protocol or evaluator version');
   judgeAssert(provenance.sourceRevision===null ? provenance.sourceRevisionOrigin==='unavailable' :
-    /^[0-9a-f]{40}$/.test(provenance.sourceRevision) && ['local-git','vercel-git'].includes(provenance.sourceRevisionOrigin),'deployment source identity');
+    /^[0-9a-f]{40}$/.test(provenance.sourceRevision) && ['local-git','vercel-git','build-manifest'].includes(provenance.sourceRevisionOrigin),'deployment source identity');
   const clauses = guide.clauses.filter(clause=>effects.some(effect=>effect===clause.effect));
   judgeAssert(clauses.length===effects.length && new Set(clauses.map(item=>item.effect)).size===clauses.length,'reviewed clause scope');
   const request = {
