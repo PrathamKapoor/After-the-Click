@@ -23,6 +23,10 @@ export async function openFixture(testCase) {
   try {
     const [line] = await Promise.race([once(lines,'line',{signal:AbortSignal.timeout(10000)}), exits.then(()=>{throw Error('Independent Python app exited before readiness')})]);
     const {url} = JSON.parse(line);
+    if(testCase.evidence==='conflicting'){
+      const db=new DatabaseSync(dbPath);
+      try{db.exec(await readFile(new URL('../fixtures/external-validation/conflicting-replica.sql',import.meta.url),'utf8'));}finally{db.close();}
+    }
     const post = async input => {
       const res = await fetch(url+'/checkout',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(5000)});
       return {status:res.status,body:await res.json()};
@@ -42,6 +46,7 @@ export async function openFixture(testCase) {
       try {return db.prepare('SELECT * FROM purchases ORDER BY id').all();}
       finally {db.close();}
     };
-    return {url,dbPath,dataDir,post,readRows,readAll,cleanup,setupMs:performance.now()-start};
+    const readReplica=()=>{const db=new DatabaseSync(dbPath,{readOnly:true});try{return db.prepare('SELECT * FROM purchase_replica ORDER BY id').all();}finally{db.close();}};
+    return {url,dbPath,dataDir,post,readRows,readAll,readReplica,cleanup,setupMs:performance.now()-start};
   } catch(err) { await cleanup(); throw err; }
 }
