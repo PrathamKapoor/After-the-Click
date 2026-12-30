@@ -2,11 +2,13 @@
 
 **Question:** If an application says “try again,” is a second click safe?
 
-1. From a clean local candidate, follow START-HERE and start the stateless Workshop preview. No account/provider or private app required.
-2. Open the ₹699 Cooked receipt explorer. It is an actual **recorded local experiment** on a pinned approved source, with deliberately lost response, seeded duplicate and a simulated (not real money) charge ledger. A and B look successful, but independent terminal rows differ. Inspect the evidence, then C: no readback, no conclusion. D: isolated repair; the original failure stays available.
-3. Run the Workshop live. Compare A versus B, click through the customer view, trace and persisted witness lanes. Compare A versus A to see healthy control. Withhold readback to see abstention, and compare B versus A to see a possible fix in the tested scope. This live journey executes actual fresh disposable SQLite ledgers, **not Cooked**. Email delivery remains unknown.
-4. Open the developer workspace or CLI to review an unfamiliar project's discovered obligations. A source-derived proposal is not a verdict. Approve the exact source, reviewed executable binding and independent collector scope before a runner acts.
-5. Inspect the sealed independent evaluation and repeated paired benchmark in the transfer. Authored fixture families, independent application revisions, variants and repetitions have separate denominators. The historical public stable demo is a fallback, not an alias of this candidate.
+> **Standalone Build 65 judge URL:** `TBD — to be filled in after Build 65 freeze & isolated preview verification`. Both original sites (`https://aftertheclick.vercel.app/` and `https://aftertheclick-next.vercel.app/`) remain intact and unchanged.
+
+1. Open the standalone Build 65 judge URL (once published) or follow [START-HERE](../../START-HERE.md) to start the stateless Workshop preview locally. No account, provider key, or private app is required.
+2. Open the ₹699 Cooked receipt explorer. It is an actual **recorded local experiment** on a pinned approved source (`9016008`), with deliberately lost response, seeded duplicate, and a **simulated (not real money)** debit ledger (**₹699** vs **₹1,398**). A and B look successful, but independent terminal rows differ. Inspect the evidence, then C: no readback, no conclusion. D: isolated repair; the original failure stays available.
+3. Run the Workshop live. Compare A versus B, click through the customer view, trace, and persisted witness lanes. Compare A versus A to see the healthy control. Withhold readback to see abstention, and compare B versus A to see a possible fix in the tested scope. This live journey executes actual fresh disposable SQLite ledgers, **not Cooked**. Email delivery remains unknown.
+4. Open the developer workspace or CLI to review an unfamiliar project's discovered obligations. A source-derived proposal is not a verdict. Approve the exact source, reviewed executable binding, and independent collector scope before a runner acts.
+5. Inspect the historical Build 64 sealed independent evaluation (**100/100** expected outcomes across 10 authored synthetic families; **30/50** physical fault recall, **30/30** with sufficient evidence, **0/50** false reassurance, **30** abstentions) and repeated paired benchmark (conventional Playwright + SQL was **faster**: 726.43 ms vs 1,842.18 / 1,899.33 ms median wall; **9** selection pairs saved **0** executions). Build 65 re-verification is tracked separately. See [INDEPENDENT-EVALUATION.md](../build60/INDEPENDENT-EVALUATION.md) and [DEVELOPER-VALUE.md](../build60/DEVELOPER-VALUE.md). Authored fixture families, independent application revisions, variants, and repetitions have separate denominators.
 
 ## Difficult questions
 
@@ -16,7 +18,10 @@
 - **Is two rows necessarily two charges?** No. Two scoped ticket rows and separately recorded simulated charge rows are distinct observations. Neither denotes a real payment. A queued message is not proof of delivery.
 - **Can the hosted demo run my own repository?** No. Only bounded bundled synthetic Workshop and recorded evidence on the public route. Arbitrary source execution stays on the explicitly authorized, isolated runner. Container qualification is not a label and never silently downgrades to a trusted host process.
 - **How do you know a repair works?** Rerun same reviewed action, fault schedule, scope, and collector on exact isolated revisions; preserve the initial failing receipt and unaffected controls. No universal or production guarantee.
-- **What was not established?** Native Windows hardware compatibility, hosted Actions/Neon/OAuth/Vercel acceptance, real container isolation if the runtime is absent, and human productivity improvement. Read the final gate matrix and per-case logs for exact omissions.
+- **What proves a write?** An independently executed, read-only, properly scoped read over durable state (bound to owner, operation, revision, and pre/post baseline). An HTTP `200`/`202` response proves a response arrived, not a durable effect; a queued message does not prove delivery.
+- **What happens without evidence?** The evaluator returns **unresolved** (exit `11` in the reviewed CLI gate). Incomplete collection, missing readback, withdrawn evidence, or scope mismatch never silently turns into a pass or zero rows.
+- **What is live?** Only the stateless Workshop comparison executes live in the anonymous judge UI (using fresh disposable SQLite ledgers). The Cooked browser panel is a recorded casebook. Live Cooked execution or arbitrary repository inspection requires an authorized local runner.
+- **What was not established?** Native Windows hardware compatibility (x64/ARM64 pending full qualification), hosted Actions/Neon/OAuth/Vercel acceptance for Build 65, real container isolation where Docker/Podman is absent (exit `2`, blocked), universal accuracy/speedup/savings, and human productivity improvement. Read [KNOWN_LIMITATIONS.md](../../KNOWN_LIMITATIONS.md) and per-case logs for exact omissions.
 
 ## Competition status
 
