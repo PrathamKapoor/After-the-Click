@@ -1,0 +1,8 @@
+{
+ "schemaVersion":1, "project":"synthetic-consumer-matrix", "action":"register","policy":"retry",
+ "adapter":"two-independent-sqlite-projections-v1","targetPath":"target.mjs","collectorPath":"examples/ci/consumer-matrix/collector.mjs",
+ "gate":{"contradicted":"fail","unresolved":"fail"},
+ "consumerContract":{"version":1,"path":"atc.json","prerequisites":["node24","sqlite"]},
+ "reviewed":{"requiredCases":[{"scenario":"retry","repetition":1}],"retryWindowMs":10000,
+  "obligations":[{"id":"one-confirmation","semanticVersion":"1.0.0","effect":"confirmation","unit":"record","text":"A retry creates at most one confirmation job.","predicate":{"kind":"lte","value":1}}]}
+}
