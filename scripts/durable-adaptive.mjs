@@ -3,7 +3,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFileSync,existsSync,mkdirSync,realpathSync,lstatSync} from 'node:fs';
-import {resolve,dirname,join} from 'node:path';
+import {resolve,dirname,join,relative,isAbsolute,sep} from 'node:path';
 import {evaluateObligation} from '../src/platform/obligations.ts';
 
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -37,12 +37,12 @@ function state(db){
   check(sha(p)===row.approval&&p.version===1&&p.adapter==='disposable-submission/v1'&&modes.has(p.mode)&&p.revision===revision()&&p.operation===operation&&p.effect===effect&&p.maxDispatches===1&&bounded(p.maxReads,1,12)&&bounded(p.leaseMs,50,10000)&&bounded(p.maxMs,200,180000)&&row.deadline===p.created+p.maxMs,'Unavailable or changed reviewed plan/revision; new review required');
   return {...row,p};
 }
-export function initAdaptive(dir,mode,{approve=false,maxReads=4,maxMs=30000,leaseMs=750}={}){
+export function initAdaptive(dir,mode,{approve=false,maxReads=4,maxMs=30000,leaseMs=750,parent=null}={}){
   check(approve===true&&modes.has(mode)&&bounded(maxReads,1,12)&&bounded(maxMs,200,180000)&&bounded(leaseMs,50,10000),'Explicit local synthetic approval and bounded limits required');
   const path=resolve(dir);check(realpathSync(dirname(path))===dirname(path),'Use an ordinary existing parent');
   // No overwrite, including previously cancelled and partly created runs.
   mkdirSync(path,{mode:0o700});
-  const p={version:1,adapter:'disposable-submission/v1',mode,runId:randomUUID(),key:randomUUID(),revision:revision(),operation,effect,maxDispatches:1,maxReads,leaseMs,maxMs,created:Date.now(),sources:mode==='withheld'?[]:mode==='conflict'?['primary','mirror']:['primary']};
+  const p={version:1,parent,adapter:'disposable-submission/v1',mode,runId:randomUUID(),key:randomUUID(),revision:revision(),operation,effect,maxDispatches:1,maxReads,leaseMs,maxMs,created:Date.now(),sources:mode==='withheld'?[]:mode==='conflict'?['primary','mirror']:['primary']};
   const target=new DatabaseSync(join(path,'target.sqlite'));
   try{target.exec(`CREATE TABLE attempts(id INTEGER PRIMARY KEY,run TEXT,key TEXT,revision TEXT);
     CREATE TABLE records(id TEXT PRIMARY KEY,run TEXT,key TEXT,revision TEXT);
@@ -55,9 +55,19 @@ export function initAdaptive(dir,mode,{approve=false,maxReads=4,maxMs=30000,leas
     CREATE TABLE observations(id TEXT PRIMARY KEY,payload TEXT NOT NULL,digest TEXT NOT NULL,withdrawn INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE approvals(seq INTEGER PRIMARY KEY,record TEXT NOT NULL,digest TEXT NOT NULL)`);
     tx(db,()=>{db.prepare("INSERT INTO state(id,plan,approval,phase,deadline) VALUES(1,?,?,'ready',?)").run(JSON.stringify(p),sha(p),p.created+p.maxMs);
+      if(parent)event(db,'fresh-scope','A new separate budget and isolated correlation were explicitly approved. The earlier investigation and its findings are untouched.');
       event(db,'approved','One isolated synthetic retry pair is authorized; stored deadline, read budget and source permissions will not reset.');});
   }finally{db.close();}
   return statusAdaptive(path);
+}
+export function rerunAdaptive(previous,next,approved){
+  check(approved===true,'Explicit approval for a new budget and new isolated scope required');
+  const before=resolve(previous),after=resolve(next),rel=relative(before,after);
+  check(rel&&(rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel)),'Use a separate fresh directory outside the existing run');
+  const source=ledger(before,db=>{const r=state(db);check(finalPhases.has(r.phase)||r.phase==='approval-required','Original run is active; no overlapping retry is authorized');
+    return {p:r.p,parent:{runId:r.p.runId,approval:r.approval,recorded:r.recorded,phase:r.phase,recordedAnchorDigest:r.anchor?hash(r.anchor):null}};
+  },true);
+  return initAdaptive(after,source.p.mode,{approve:true,maxReads:source.p.maxReads,maxMs:source.p.maxMs,leaseMs:source.p.leaseMs,parent:source.parent});
 }
 function reviewSources(db,r){
   if(!r.extra)return r.p.sources;
@@ -97,7 +107,7 @@ function checkedReceipts(db,r){
 }
 export function statusAdaptive(dir){return ledger(dir,db=>{
   const r=state(db);const receipts=checkedReceipts(db,r);const last=db.prepare('SELECT kind,reason FROM decisions ORDER BY seq DESC LIMIT 1').get();
-  return {schemaVersion:1,adapter:r.p.adapter,scope:'live-local-isolated-synthetic',runId:r.p.runId,approvalDigest:r.approval,revision:r.p.revision,phase:r.phase,decision:last.kind,reasons:[last.reason],currentVerdict:receipts?r.recorded:'unresolved',recordedVerdict:r.recorded,
+  return {schemaVersion:1,adapter:r.p.adapter,scope:'live-local-isolated-synthetic',runId:r.p.runId,parent:r.p.parent,approvalDigest:r.approval,revision:r.p.revision,phase:r.phase,decision:last.kind,reasons:[last.reason],currentVerdict:receipts?r.recorded:'unresolved',recordedVerdict:r.recorded,
     evidenceIds:receipts?.map(v=>v.id)??[],recordedEvidenceVerifiable:!!receipts,deadline:new Date(r.deadline).toISOString(),attempts:{used:r.dispatches,max:r.p.maxDispatches},collectionRounds:{used:r.reads,max:r.p.maxReads},lease:{epoch:r.epoch,expiresAtMs:r.until_ms},nextObservationAtMs:r.next_ms,decisions:db.prepare('SELECT seq,at,kind,reason FROM decisions ORDER BY seq').all()};
 },true);}
 function stop(db,phase,kind,reason){db.prepare('UPDATE state SET phase=?,lease=NULL,until_ms=NULL,epoch=epoch+1 WHERE id=1').run(phase);event(db,kind,reason);}
