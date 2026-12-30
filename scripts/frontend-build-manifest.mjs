@@ -40,7 +40,36 @@ export function outputInventory(directory) {
 export function writeFrontendManifest(directory, identity=buildSourceIdentity()) {
   const files=outputInventory(directory);
   if(!files['index.html']||!Object.keys(files).some(path=>path.endsWith('.js'))) throw Error('Built UI is incomplete');
+  verifyEntryClosure(readFileSync(resolve(directory,'index.html'),'utf8'),files);
   const value={schema:'atc-frontend-build/v1',...identity,files};
   writeFileSync(resolve(directory,BUILD_FILE),JSON.stringify(value,null,2)+'\n');
   return value;
+}
+
+/** The generated HTML entrypoint must resolve to actual manifested local assets.
+ * This is a closure check for Vite's emitted entry tags, not a generic HTML
+ * parser or proof of every runtime dynamic fetch. A browser smoke is separate. */
+export function verifyEntryClosure(html, files, base='http://127.0.0.1/') {
+  const origin=new URL(base).origin;
+  if(typeof html!=='string'||!files||typeof files!=='object')throw Error('Invalid frontend entrypoint');
+  const references=new Set();
+  let modules=0;
+  for(const match of html.matchAll(/<(script|link)\b([^>]*?)>/gi)) {
+    const attrs=new Map();
+    for(const value of match[2].matchAll(/([a-z][a-z0-9:_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi))
+      attrs.set(value[1].toLowerCase(),value[2]??value[3]??value[4]);
+    const script=match[1].toLowerCase()==='script';
+    const rel=(attrs.get('rel')??'').toLowerCase().split(/\s+/);
+    if(!script&&!rel.some(v=>['stylesheet','modulepreload','preload','icon'].includes(v))) continue;
+    const reference=attrs.get(script?'src':'href');
+    if(script&&attrs.get('type')==='module') modules++;
+    if(!reference) throw Error('Unmanifested frontend entry tag');
+    const target=new URL(reference,base);
+    if(target.origin!==origin||target.username||target.password) throw Error('Nonlocal frontend entry asset');
+    const key=decodeURIComponent(target.pathname.slice(1));
+    if(!Object.hasOwn(files,key))throw Error('Missing frontend entry asset: '+key);
+    references.add(key);
+  }
+  if(modules<1||!references.size)throw Error('Missing module entrypoint');
+  return [...references].sort();
 }
