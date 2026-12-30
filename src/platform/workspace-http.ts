@@ -8,7 +8,7 @@ import { planInvestigation, advanceInvestigation, cancelInvestigation, getInvest
 import type { AuthSetup } from './auth.ts';
 import {getCancellationReceipt,approveCancellationReconciliation,getApprovedReconciliation,recordCancellationReconciliation} from './cancellation-reconciliation.ts';
 
-const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
+const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control':'no-store', 'x-content-type-options':'nosniff' };
 
 export function jsonResponse(status: number, body: unknown, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, ...extraHeaders } });
@@ -40,14 +40,37 @@ type AuthAvailableSetup = Extract<AuthSetup, { available: true }>;
 const BODY_LIMIT = 65536;
 const SOURCE_BODY_LIMIT = 5 * 1024 * 1024;
 
-async function readJsonBody(request: Request, limit: number = BODY_LIMIT): Promise<Record<string, unknown>> {
-  const text = await request.text();
-  if (text.length > limit) throw new WorkspaceError('invalid-input', 'Body too large', 413);
+export async function readJsonBody(request: Request, limit: number = BODY_LIMIT): Promise<Record<string, unknown>> {
+  const announced=request.headers.get('content-length');
+  if(announced!==null&&(!/^\d+$/.test(announced)||Number(announced)>limit))
+    throw new WorkspaceError('invalid-input','Body too large',413);
+  if(!request.body) throw new WorkspaceError('invalid-input','Expected a JSON object body',400);
+  const reader=request.body.getReader();
+  const decoder=new TextDecoder('utf-8',{fatal:true});
+  const signal=AbortSignal.any([request.signal,AbortSignal.timeout(5000)]);
+  const interrupt=()=>{void reader.cancel().catch(()=>{});};
+  signal.addEventListener('abort',interrupt,{once:true});
   try {
-    const parsed: unknown = JSON.parse(text);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
-  } catch { /* fall through to a validation error */ }
-  throw new WorkspaceError('invalid-input', 'Expected a JSON object body', 400);
+    let size=0,text='';
+    if(signal.aborted) throw new WorkspaceError('invalid-input','Body interrupted',408);
+    for(;;) {
+      const {done,value}=await reader.read();
+      if(signal.aborted) throw new WorkspaceError('invalid-input','Body interrupted',408);
+      if(done) break;
+      size+=value.byteLength;
+      if(size>limit) {interrupt();throw new WorkspaceError('invalid-input','Body too large',413);}
+      text+=decoder.decode(value,{stream:true});
+    }
+    text+=decoder.decode();
+    const parsed:unknown=JSON.parse(text);
+    if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed)) return parsed as Record<string,unknown>;
+  } catch(error) {
+    if(error instanceof WorkspaceError) throw error;
+  } finally {
+    signal.removeEventListener('abort',interrupt);
+    reader.releaseLock();
+  }
+  throw new WorkspaceError('invalid-input','Expected a JSON object body',400);
 }
 
 async function readOptionalJsonBody(request: Request): Promise<Record<string, unknown>> {
@@ -59,14 +82,14 @@ async function readOptionalJsonBody(request: Request): Promise<Record<string, un
 const SEGMENTS = /^\/api\/workspace\/(?<first>[a-z-]+)(?:\/(?<second>[a-z0-9-]+)(?:\/(?<third>[a-z-]+))?(?:\/(?<fourth>[a-z0-9-]+))?(?:\/(?<leaf>[a-z-]+))?)?\/?$/;
 
 // Defence in depth beyond SameSite=Lax cookies: state-changing requests that
-// carry an Origin header must match the serving host. Absent Origin (curl,
+// carry an Origin header must match the exact serving origin. Absent Origin (curl,
 // same-origin fetch on some browsers) is allowed; cookies still gate access.
 export function originMatchesHost(request: Request): boolean {
   const origin = request.headers.get('origin');
+  if (request.headers.get('sec-fetch-site')==='cross-site') return false;
   if (!origin) return true;
   try {
-    const host = new URL(request.url).host;
-    return new URL(origin).host === host;
+    return origin === new URL(origin).origin && origin === new URL(request.url).origin;
   } catch {
     return false;
   }

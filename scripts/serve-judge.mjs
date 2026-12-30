@@ -12,6 +12,7 @@ import health from '../api/health.ts';
 import ready from '../api/ready.ts';
 import auth from '../api/auth/[...path].ts';
 import workspace from '../api/workspace/[...path].ts';
+import runner from '../api/runner/[...path].ts';
 import { createAuthSetup, initializeAuthStorage } from '../src/platform/auth.ts';
 import { handleAuthRequest, handleWorkspaceRequest } from '../src/platform/workspace-http.ts';
 
@@ -21,8 +22,12 @@ import { handleAuthRequest, handleWorkspaceRequest } from '../src/platform/works
 // full developer workflow is drivable locally without hosted credentials.
 // This is not a hosted authentication bypass: the deployed functions in
 // api/*.ts keep the production configuration and Google sign-in deferral.
+const port = Number(process.env.PORT || 4174);
+if (!Number.isInteger(port) || port<0 || port>65535) throw new Error('PORT must be an integer between 0 and 65535');
+const localOrigin='http://127.0.0.1:'+port;
 let localDemo = null;
 if (process.env.ATC_LOCAL_DEMO === '1') {
+  if(port===0) throw Error('ATC_LOCAL_DEMO requires an explicit nonzero PORT for exact callback origin');
   const setup = createAuthSetup({
     environment: {
       databaseUrl: 'sqlite-memory://local-demo',
@@ -31,7 +36,7 @@ if (process.env.ATC_LOCAL_DEMO === '1') {
       authSecret: 'local-demo-secret-do-not-use-in-production',
       allowTestPasswordAuth: true,
       rateLimitEnabled: false,
-      publicOrigin: 'http://127.0.0.1:4174'
+      publicOrigin: localOrigin
     },
     databaseConfig: { sqliteFile: ':memory:' }
   });
@@ -50,8 +55,7 @@ const localDemoApi = (handler, request) => {
 
 const root = fileURLToPath(new URL('../',import.meta.url));
 const dist = resolve(root,'judge-web/dist');
-const port = Number(process.env.PORT || 4174);
-if (!Number.isInteger(port) || port<0 || port>65535) throw new Error('PORT must be an integer between 0 and 65535');
+
 
 // A local checkout gets a revision only when the actual source tree is clean.
 delete process.env.ATC_SOURCE_REVISION;
@@ -68,7 +72,7 @@ const mime={
 };
 
 const routes=new Map([['/api/compare',compare],['/api/version',version],['/api/health',health],['/api/ready',ready]]);
-const prefixRoutes=[['/api/auth/',auth],['/api/workspace/',workspace]];
+const prefixRoutes=[['/api/auth/',auth],['/api/workspace/',workspace],['/api/runner/',runner]];
 const server=createServer(async (req,res)=>{
   try {
     // Bound to loopback. Accept only a local host name to prevent DNS-rebinding
@@ -84,8 +88,8 @@ const server=createServer(async (req,res)=>{
       const forbidden=new Set(['connection','keep-alive','transfer-encoding','content-length','upgrade','expect','host']);
       const headers={};
       for (const [key,value] of Object.entries(req.headers)) { if (!forbidden.has(key.toLowerCase())) headers[key]=value; }
-      headers.host='127.0.0.1:4174';
-      const request=new Request(`http://127.0.0.1:4174${url.pathname}${url.search}`,{method:req.method,headers,body:req.method==='GET'||req.method==='HEAD'?undefined:Readable.toWeb(req),duplex:'half'});
+      headers.host='127.0.0.1:'+port;
+      const request=new Request(`${localOrigin}${url.pathname}${url.search}`,{method:req.method,headers,body:req.method==='GET'||req.method==='HEAD'?undefined:Readable.toWeb(req),duplex:'half'});
       const response=url.pathname.startsWith('/api/auth')
         ? await handleAuthRequest(localDemo,request)
         : await handleWorkspaceRequest(localDemo,request);
