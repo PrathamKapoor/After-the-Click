@@ -17,6 +17,15 @@ interface InvestigationRun { id: string; obligation_id: string; status: string; 
 interface InvestigationStep { seq: number; kind: string; detail: string; state: string; created_at: string }
 interface EvidenceReceipt {id:string;job_id:string;collector:string;collector_version:string;scope:string;authority:string;completeness:string;source_identity:string;run_id:string;recorded_at:string;payload_digest:string;withdrawn_at:string|null;withdrawal_reason:string|null;effect_id:string|null;collectorId?:string;observedAtBefore?:string;observedAtAfter?:string;operation?:string;correlationKey?:string;scenario?:string;failureMechanism?:string;boundary?:unknown;event?:string}
 interface InvestigationDetail extends InvestigationRun { currentVerdict?:string|null;verdictStatus?:'historical-superseded'|'current-recorded';receipts?:EvidenceReceipt[]; steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string; superseded_at: string | null; superseded_reason: string | null }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
+// The detail API retains plan as persisted JSON text. Normalize it explicitly
+// rather than treating a serialized plan or unavailable subfield as an array.
+function normalizeInvestigation(raw:unknown):InvestigationDetail{
+ if(!raw||typeof raw!=='object'||typeof (raw as any).id!=='string'||typeof (raw as any).status!=='string')throw new Error('Investigation detail is unavailable.');
+ const data=raw as Record<string,unknown>;let plan:unknown=data.plan;try{if(typeof plan==='string')plan=JSON.parse(plan)}catch{plan=null}
+ const strings=(x:unknown)=>Array.isArray(x)?x.filter((v):v is string=>typeof v==='string'):[];
+ const parsed=plan&&typeof plan==='object'?{known:strings((plan as any).known),inferred:strings((plan as any).inferred),needsVerification:strings((plan as any).needsVerification)}:null;
+ return {...data,plan:parsed,steps:Array.isArray(data.steps)?data.steps:[],findings:Array.isArray(data.findings)?data.findings:[],receipts:Array.isArray(data.receipts)?data.receipts:[]} as unknown as InvestigationDetail
+}
 interface GuidanceEntry { id: string; wording: string; kind: string; file: string; line: number; classification: string; snapshotId: string; revisionDigest: string; obligations: { id: string; kind: string; title: string; reviewState: string; verdict: string | null; investigationId: string | null }[]; stale: boolean }
 interface ComparisonRow { obligationId: string; kind: string; title: string; referenceState: string | null; candidateState: string | null; transition: string }
 interface ReleaseComparison { referenceDigest: string; candidateDigest: string; rows: ComparisonRow[]; summary: Record<string, number> }
@@ -155,7 +164,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         if(!advance.ok)throw new Error('Progress request was rejected ('+advance.status+'). Refresh or resume after resolving the issue.');
         const detail=await fetch('/api/workspace/projects/'+project+'/investigation-runs/'+run,{cache:'no-store'});
         if(!detail.ok)throw new Error('Current investigation status could not be retrieved.');
-        const current=await detail.json() as InvestigationDetail;
+        const current=normalizeInvestigation(await detail.json());
         if(!valid())return;
         setOpenRun(current);
         if(!['planning','running','awaiting_runner'].includes(current.status)){
@@ -287,7 +296,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       const run = await response.json() as { id: string };
       const detailResponse=await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${run.id}`, {cache:'no-store'});if(!detailResponse.ok){setNotice('Investigation created but status could not be read. Refresh investigations.');return}const detail=await detailResponse.json();
       if(selectedProject!==projectRef.current)return;
-      setOpenRun(detail as InvestigationDetail);
+      setOpenRun(normalizeInvestigation(detail));
       setAutoAdvance(true);
       setNotice('Investigation started. A planned experiment does not establish execution. The timeline shows its current status.');
     } else {const reason=await response.json().catch(()=>null);if(selectedProject===projectRef.current)setNotice(reason?.message??'Investigation could not start ('+response.status+').')}
@@ -302,7 +311,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       if(!response.ok)throw new Error('Withdrawal was not accepted ('+response.status+').');
       const recheck=await fetch('/api/workspace/projects/'+project+'/investigation-runs/'+run,{cache:'no-store'});
       if(!recheck.ok)throw new Error('Withdrawal accepted, but current verdict could not be read. Refresh the timeline.');
-      const detail=await recheck.json();if(project!==projectRef.current)return;setOpenRun(detail);setWithdraw(null);setWithdrawReason('');setNotice('Evidence withdrawal recorded. Historical findings are retained; inspect the current verdict separately.');
+      const detail=await recheck.json();if(project!==projectRef.current)return;setOpenRun(normalizeInvestigation(detail));setWithdraw(null);setWithdrawReason('');setNotice('Evidence withdrawal recorded. Historical findings are retained; inspect the current verdict separately.');
     }catch(e){if(project===projectRef.current)setNotice(e instanceof Error?e.message:'Withdrawal unavailable.')}
     finally{setWithdrawing(false)}
   }
@@ -312,14 +321,14 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     ++advanceEpoch.current;setAutoAdvance(false);
     try{const response=await fetch('/api/workspace/projects/'+project+'/investigation-runs/'+run,{method:'DELETE'});if(!response.ok)throw new Error('Cancellation not accepted ('+response.status+')');
       const detail=await fetch('/api/workspace/projects/'+project+'/investigation-runs/'+run,{cache:'no-store'});if(!detail.ok)throw new Error('Cancellation accepted; refresh to confirm current status.');
-      const current=await detail.json();if(project!==projectRef.current)return;setOpenRun(current as InvestigationDetail);setNotice('Investigation status: '+current.status+'. No new result has been assumed.');
+      const current=await detail.json();if(project!==projectRef.current)return;setOpenRun(normalizeInvestigation(current));setNotice('Investigation status: '+current.status+'. No new result has been assumed.');
       const list=await fetch('/api/workspace/projects/'+project+'/investigation-runs',{cache:'no-store'}).then(r=>r.json());if(project===projectRef.current)setRuns(list.investigations??[]);
     }catch(e){if(project===projectRef.current)setNotice(e instanceof Error?e.message:'Cancellation unavailable.')}
   }
   async function openInvestigation(runId: string) {
     ++advanceEpoch.current;setAutoAdvance(false);const response=await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${runId}`, {cache:'no-store'});if(!response.ok){if(selectedProject===projectRef.current)setNotice('Investigation status unavailable ('+response.status+').');return}const detail=await response.json();
     if(selectedProject!==projectRef.current)return;
-    setOpenRun(detail as InvestigationDetail);setWithdraw(null);setWithdrawReason('');
+    setOpenRun(normalizeInvestigation(detail));setWithdraw(null);setWithdrawReason('');
     setAutoAdvance(false);
   }
 
@@ -639,7 +648,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           <ol className="investigation-timeline">
             {(openRun.steps??[]).map(step => <li key={step.seq} className={'step-kind-' + step.kind}>
               <span className="workspace-state step-badge">{step.kind}</span>
-              <span className="step-detail">{step.detail.length > 240 ? step.detail.slice(0, 240) + '…' : step.detail}</span>
+              <span className="step-detail">{step.detail.length > 240 ? <details><summary>{step.detail.slice(0, 140)}…</summary><pre className="step-full-detail">{step.detail}</pre></details> : step.detail}</span>
             </li>)}
           </ol>
           {openRun.status==='awaiting_runner'&&canWrite&&!autoAdvance&&<button type="button" className="secondary-button" onClick={()=>setAutoAdvance(true)}>Resume checking runner progress</button>}{openRun.status === 'awaiting_runner' && <p className="workspace-empty" role="status">Waiting for an authorized runner. Execution has not been observed. Register a project-scoped runner through the local CLI, configure its isolated test workspace and credentials locally, then start <code>node scripts/atc-runner.mjs</code>. Never paste a runner token here. Cancel if no compatible runner is available.</p>}

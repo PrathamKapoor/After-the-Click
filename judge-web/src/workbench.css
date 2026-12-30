@@ -203,3 +203,4 @@
 @media(max-width:760px){.workspace-grid{grid-template-columns:minmax(0,1fr)}.workspace-candidates th,.workspace-candidates td{padding:5px 3px}.workspace-candidates .workspace-state{display:inline-block;max-width:100%;font-size:9px;padding:3px}.workspace-rows li{flex-wrap:wrap}.workspace-actions-cell{max-width:100%;justify-items:start}}
 .receipt-list pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;color:var(--muted);font-size:11px}
 .binding-review textarea{max-width:100%;width:100%;min-width:0}
+.step-full-detail{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.5 var(--mono);max-width:100%;margin:5px 0}
