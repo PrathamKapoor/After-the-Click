@@ -110,7 +110,7 @@ test('next.js dynamic route segments and middleware are represented', () => {
 test('precision and recall against reference mappings', () => {
   // Reference mapping established by manual inspection of the fixture below.
   const fixture: SourceFile[] = [
-    { path: 'app.ts', content: "const app = require('express')();\napp.post('/bookings', create);\napp.get('/bookings', list);\napp.use('/admin', adminRouter);\n" },
+    { path: 'app.ts', content: "import {adminRouter} from './admin';\nconst app = require('express')();\napp.post('/bookings', create);\napp.get('/bookings', list);\napp.use('/admin', adminRouter);\n" },
     { path: 'admin.ts', content: "export const adminRouter = require('express').Router();\nadminRouter.post('/reset', reset);\nadminRouter.get('/stats', stats);\n" },
     { path: 'service.ts', content: "export async function create() {\n  db.prepare('INSERT INTO bookings (id) VALUES (?)').run('1');\n  prisma.auditLog.create({ data: {} });\n  queue.add('notify', {});\n  fetch('/api/audit');\n}\n" }
   ];

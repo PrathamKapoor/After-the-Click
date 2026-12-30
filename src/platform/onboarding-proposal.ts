@@ -31,8 +31,8 @@ export function proposeOnboarding(raw:SourceFile[]):OnboardingProposal {
   const fields:Record<string,ProposalField>=Object.fromEntries(fieldsList.map(k=>[k,{value:null,status:'UNKNOWN',provenance:[],explanation:'Not established by static inspection. Review and supply this mapping.'}]));
   const set=(key:string,value:unknown,status:ProposalStatus,source:Provenance[],explanation:string)=>{fields[key]={value,status,provenance:source,explanation};};
   const discovery=discoverFromSource(files); const revisionDigest=snapshotIdentity(files).digest;
-  const interactions=discovery.candidates.filter(c=>c.kind==='route'&&c.method&&c.path&&routeSafe(c.path)).map(c=>({method:c.method!,path:c.path!,status:c.classification==='static'?'STATIC' as const:'INFERRED' as const,provenance:[provenance(byPath.get(c.file)!,c.line)],explanation:'Source route candidate; runtime reachability and effects not established.'}));
-  const posts=interactions.filter(c=>c.method==='POST'); const selected=posts.length===1?posts[0]:null;
+  const interactions=discovery.candidates.filter(c=>c.kind==='route'&&c.method&&c.path&&routeSafe(c.path)).map(c=>({method:c.method!,path:c.path!,status:c.classification==='static'&&!c.detail.includes('mount path unknown')?'STATIC' as const:'INFERRED' as const,provenance:[provenance(byPath.get(c.file)!,c.line)],explanation:'Source route candidate; runtime reachability and effects not established.'}));
+  const posts=interactions.filter(c=>c.method==='POST'&&c.status==='STATIC'); const selected=posts.length===1?posts[0]:null;
   if(selected){set('endpoint',selected.path,selected.status,selected.provenance,selected.explanation);set('method',selected.method,selected.status,selected.provenance,selected.explanation);}
   else if(posts.length>1)set('endpoint',null,'UNKNOWN',posts.flatMap(c=>c.provenance),'Multiple POST interactions; select the one to investigate.');
   const trace=traceOnboarding(files,selected);

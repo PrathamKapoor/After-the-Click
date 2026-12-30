@@ -10,19 +10,35 @@
 // Python files keep the token scanner; TypeScript files always prefer this
 // module and fall back to the scanner only if parsing is impossible.
 import ts from 'typescript';
+import {posix} from 'node:path';
 import type { Candidate, SourceFile } from './source-discovery.ts';
 
 export interface RouterMount {
   variableName: string;
   basePath: string;
-  file: string;
+  file: string; // where the router variable is declared, not where it was mounted
+  importer?: string;
 }
 
-export function discoverWithAst(file: SourceFile, candidates: Candidate[], mounts: RouterMount[]): void {
+export function discoverWithAst(file: SourceFile, candidates: Candidate[], mounts: RouterMount[], knownPaths: ReadonlySet<string> = new Set([file.path])): void {
   const source = ts.createSourceFile(file.path, file.content, ts.ScriptTarget.Latest, true, file.path.endsWith('.tsx') ? ts.ScriptKind.TSX : file.path.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS);
   const localRouters = new Set<string>();
   const localWrappers = new Set<string>();
   const mountsSeen = new Set<string>();
+  const bindings=new Map<string,{name:string;path:string}|null>();
+  const exportedLocals=new Set<string>();
+  for(const st of source.statements){
+    if(ts.isVariableStatement(st)&&st.modifiers?.some(x=>x.kind===ts.SyntaxKind.ExportKeyword))for(const d of st.declarationList.declarations)if(ts.isIdentifier(d.name))exportedLocals.add(d.name.text);
+    if(ts.isExportDeclaration(st)&&!st.moduleSpecifier&&st.exportClause&&ts.isNamedExports(st.exportClause))for(const d of st.exportClause.elements)if(!d.propertyName||d.propertyName.text===d.name.text)exportedLocals.add(d.name.text);
+    if(!ts.isImportDeclaration(st)||!ts.isStringLiteral(st.moduleSpecifier))continue;
+    const spec=st.moduleSpecifier.text, names=st.importClause?.namedBindings;
+    if(st.importClause?.name)bindings.set(st.importClause.name.text,null); // default/re-export chains need review
+    if(!names||!ts.isNamedImports(names))continue;
+    const base=posix.normalize(posix.join(posix.dirname(file.path),spec));
+    const paths=spec.startsWith('.')?[...new Set([base,...['.ts','.tsx','.js','.mjs','.cjs','/index.ts','/index.js'].map(s=>base+s)])].filter(p=>knownPaths.has(p)):[];
+    for(const e of names.elements)bindings.set(e.name.text,paths.length===1&&!e.isTypeOnly&&!st.importClause?.isTypeOnly?{name:(e.propertyName??e.name).text,path:paths[0]}:null);
+  }
+
 
   const joinPath = (base: string | undefined, route: string | undefined): string | undefined => {
     if (!base) return route;
@@ -74,7 +90,9 @@ export function discoverWithAst(file: SourceFile, candidates: Candidate[], mount
         const mountKey = node.arguments[1].text + '@' + node.arguments[0].text;
         if (!mountsSeen.has(mountKey)) {
           mountsSeen.add(mountKey);
-          mounts.push({ variableName: node.arguments[1].text, basePath: node.arguments[0].text, file: file.path });
+          const local=node.arguments[1].text, binding=bindings.get(local);
+          if(binding!==null){const target={variableName:binding?.name??local,basePath:node.arguments[0].text,file:binding?.path??file.path,importer:file.path};
+            if(!mounts.some(m=>m.variableName===target.variableName&&m.basePath===target.basePath&&m.file===target.file&&m.importer===target.importer))mounts.push(target);}
         }
       }
     }
@@ -124,13 +142,13 @@ export function discoverWithAst(file: SourceFile, candidates: Candidate[], mount
       const pathArg = stringArg(node, 0);
       // Indirect client wrapper: api.post('/x') where api is a local client
       // binding — inferred, never confused with a server route registration.
-      if (ownerName && localWrappers.has(ownerName) && /^(get|post|put|patch|delete)$/.test(memberName) && pathArg) {
+      if (ownerName && (localWrappers.has(ownerName)||ownerName==='axios') && /^(get|post|put|patch|delete)$/.test(memberName) && pathArg) {
         candidates.push({ kind: 'client_call', method: memberName.toUpperCase(), path: pathArg, file: file.path, line, classification: 'inferred', engine: 'client-wrapper', detail: ownerName + '.' + memberName + ' via local client wrapper (backend target not statically proven)' });
         return;
       }
       if (ownerName && /^(get|post|put|patch|delete|options|head|all)$/.test(memberName) && pathArg) {
         const isRouter = localRouters.has(ownerName);
-        const uniqueBases = [...new Set(mounts.filter(mount => mount.variableName === ownerName).map(mount => mount.basePath))];
+        const uniqueBases = [...new Set(mounts.filter(mount => mount.variableName === ownerName && mount.file===file.path && (mount.importer===file.path||exportedLocals.has(ownerName!))).map(mount => mount.basePath))];
         const base = isRouter ? (uniqueBases.length ? uniqueBases : [undefined]) : [undefined];
         // An identifier in the handler position is a named binding whose body
         // lives elsewhere: the route registration is static, the resolved
