@@ -157,3 +157,49 @@
 .onboarding-card .binding-check input{width:auto;min-width:16px}
 .binding-review{border:1px solid var(--line);border-radius:7px;padding:10px}
 .binding-review pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+
+/* Build 47: display actual comparison numbers before the technical detail. */
+.result-snapshot{margin:12px 0 14px;border:1px solid var(--line);border-radius:8px;background:#14241f;overflow:hidden;min-width:0}
+.snapshot-expected{display:grid;gap:4px;padding:10px 14px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.snapshot-expected small,.snapshot-counts small,.snapshot-counts span{color:var(--muted);font-size:12px}
+.snapshot-expected strong{font-weight:650;font-size:14px}
+.snapshot-counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.snapshot-counts>div{display:grid;gap:4px;padding:12px 14px;min-width:0;overflow-wrap:anywhere}
+.snapshot-counts>div+div{border-left:1px solid var(--line)}
+.snapshot-counts strong{font:650 clamp(25px,5vw,42px)/1 Archivo,Inter,sans-serif;color:var(--text)}
+.snapshot-counts .snapshot-contradicted{background:#372623}
+.snapshot-counts .snapshot-contradicted strong{color:#ff9e88}
+.snapshot-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding:9px 14px;color:var(--muted);font-size:11px}
+.graph-filter{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--muted)}
+.graph-filter select{background:var(--surface-raised);border:1px solid var(--line);color:var(--text);max-width:100%;padding:7px;border-radius:5px}
+.trace-card code,.trace-card li,.witness-side dd{overflow-wrap:anywhere}
+@media(max-width:390px){
+ .outcome-header{gap:6px}.outcome-header h3{font-size:clamp(19px,6vw,26px);line-height:1.1}
+ .result-snapshot{margin:8px 0}.snapshot-expected,.snapshot-counts>div,.snapshot-foot{padding:8px}
+ .snapshot-expected strong{font-size:13px}.snapshot-counts small,.snapshot-counts span{font-size:11px}
+}
+.proposal-block{border:1px solid var(--line);border-radius:7px;padding:12px;overflow-wrap:anywhere;background:#13221e}
+.proposal-block h4{margin-top:0}.proposal-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.proposal-actions small{color:var(--muted)}.proposal-block details{margin-top:12px}
+.proposal-values{display:grid;gap:8px}.proposal-values>div{border-bottom:1px solid var(--line);padding:6px 0}
+.proposal-values dt{font-weight:650}.proposal-values dd{margin:5px 0;color:var(--muted)}
+.proposal-values dd code,.workspace-card code{overflow-wrap:anywhere;word-break:break-word}
+.workspace-list li,.workspace-candidates td,.workspace-notice,.investigation-detail,.workspace-card{min-width:0;overflow-wrap:anywhere}
+.workspace-quick-links{display:flex;flex-wrap:wrap;gap:8px 18px;padding:8px 0 18px;font-size:13px;color:var(--accent)}
+.remediation-card{max-width:100%}.remediation-detail dl{display:grid;gap:5px}
+.remediation-detail dl>div{padding:6px 0;border-bottom:1px solid var(--line);min-width:0}
+.remediation-detail dt{color:var(--muted);font-size:12px}.remediation-detail dd{margin:4px 0}
+.remediation-detail pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:var(--text);margin:0}
+.remediation-detail article{margin:8px 0}
+/* No hidden horizontal drift when an imported source path or project name is long. */
+.workspace-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.workspace-select,.workspace-form input,.workspace-form textarea,.workspace-inline-form input{max-width:100%;min-width:0}
+.workspace-select{width:min(100%,520px)}
+.workspace-list button{min-width:0;white-space:normal;overflow-wrap:anywhere}
+.workspace-candidates{table-layout:fixed}
+.workspace-candidates td:last-child,.workspace-candidates th:last-child,.workspace-state{white-space:normal;overflow-wrap:anywhere}
+.workspace-actions-cell{min-width:0;max-width:55%}
+.workspace-form input[type=file]{font-size:12px}
+@media(max-width:760px){.workspace-grid{grid-template-columns:minmax(0,1fr)}.workspace-candidates th,.workspace-candidates td{padding:5px 3px}.workspace-candidates .workspace-state{display:inline-block;max-width:100%;font-size:9px;padding:3px}.workspace-rows li{flex-wrap:wrap}.workspace-actions-cell{max-width:100%;justify-items:start}}
+.receipt-list pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;color:var(--muted);font-size:11px}
+.binding-review textarea{max-width:100%;width:100%;min-width:0}

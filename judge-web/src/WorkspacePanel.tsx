@@ -2,19 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import ExecutionOnboarding from './ExecutionOnboarding';
 import { type WorkspaceOverview, type AtcSession } from './platform/authClient';
 
+interface RunnerSummary {runnerId:string;status:string;expiresAt:string;lastSeenAt:string|null;capabilities:string[]}
 interface Project { id: string; name: string; created_at: string; onboarding_step?: string }
 interface Contract { id: string; title: string; promise_text: string; state: string; version: number; created_at: string }
 interface Investigation { id: string; objective: string; status: string; created_at: string }
 interface AuditEvent { id: string; action: string; target: string; created_at: string }
 interface Candidate { id: string; kind: string; method: string | null; path: string | null; file: string; line: number; classification: string; engine: string | null; detail: string }
-interface SourceSnapshot { id: string; digest: string; file_count: number; byte_count: number; origin: string; created_at: string; onboarding_step: string | null; candidates: Candidate[] }
+interface SourceSnapshot { proposal?:unknown; id: string; digest: string; file_count: number; byte_count: number; origin: string; created_at: string; onboarding_step: string | null; candidates: Candidate[] }
 interface Mapping { id: string; user_interaction: string; http_request: string | null; server_route: string | null; effect_site: string | null; provenance: string; state: string; revision_digest: string }
 interface Job { id: string; kind: string; status: string; manifest_digest: string; requested_at: string; completed_at: string | null; failure: string | null }
 interface Evidence { id: string; collector: string; authority: string; scope: string; withdrawn_at: string | null }
 interface Obligation { id: string; kind: string; title: string; review_state: string; limitations: string; revision_digest: string }
 interface InvestigationRun { id: string; obligation_id: string; status: string; verdict: string | null; conclusion: string | null; spent_steps: number; created_at: string }
 interface InvestigationStep { seq: number; kind: string; detail: string; state: string; created_at: string }
-interface InvestigationDetail extends InvestigationRun { steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string; superseded_at: string | null; superseded_reason: string | null }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
+interface EvidenceReceipt {id:string;job_id:string;collector:string;collector_version:string;scope:string;authority:string;completeness:string;source_identity:string;run_id:string;recorded_at:string;payload_digest:string;withdrawn_at:string|null;withdrawal_reason:string|null;effect_id:string|null;collectorId?:string;observedAtBefore?:string;observedAtAfter?:string;operation?:string;correlationKey?:string;scenario?:string;failureMechanism?:string;boundary?:unknown;event?:string}
+interface InvestigationDetail extends InvestigationRun { currentVerdict?:string|null;verdictStatus?:'historical-superseded'|'current-recorded';receipts?:EvidenceReceipt[]; steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string; superseded_at: string | null; superseded_reason: string | null }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
 interface GuidanceEntry { id: string; wording: string; kind: string; file: string; line: number; classification: string; snapshotId: string; revisionDigest: string; obligations: { id: string; kind: string; title: string; reviewState: string; verdict: string | null; investigationId: string | null }[]; stale: boolean }
 interface ComparisonRow { obligationId: string; kind: string; title: string; referenceState: string | null; candidateState: string | null; transition: string }
 interface ReleaseComparison { referenceDigest: string; candidateDigest: string; rows: ComparisonRow[]; summary: Record<string, number> }
@@ -28,6 +30,8 @@ interface WorkspacePanelProps {
 export default function WorkspacePanel({ session, overview, onRefresh }: WorkspacePanelProps) {
   const personal = overview?.workspaces.find(space => space.kind === 'personal');
   const workspaceId = personal?.id;
+  const role=personal?.role;const canWrite=role==='owner'||role==='editor';const canReview=canWrite||role==='reviewer';
+  const storageKey=workspaceId?'atc-selected-project:'+session.user.id+':'+workspaceId:null;
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [contracts, setContracts] = useState<Contract[] | null>(null);
   const [investigations, setInvestigations] = useState<Investigation[] | null>(null);
@@ -48,19 +52,24 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   const [runs, setRuns] = useState<InvestigationRun[] | null>(null);
   const [openRun, setOpenRun] = useState<InvestigationDetail | null>(null);
   const [autoAdvance, setAutoAdvance] = useState(false);
+  const advanceEpoch=useRef(0);
   const [guidance, setGuidance] = useState<GuidanceEntry[] | null>(null);
   const [guidanceFilter, setGuidanceFilter] = useState('');
   const [comparison, setComparison] = useState<ReleaseComparison | null>(null);
   const [compareError, setCompareError] = useState<string | null>(null);
+  const [runners,setRunners]=useState<RunnerSummary[]|null>(null);
+  const [withdraw,setWithdraw]=useState<EvidenceReceipt|null>(null);const [withdrawReason,setWithdrawReason]=useState('');
+  const [withdrawing,setWithdrawing]=useState(false);
   function resetProjectViews() {
     setContracts(null); setInvestigations(null); setSnapshot(null); setMappings(null);
     setObligations(null); setRuns(null); setGuidance(null); setGuidanceFilter('');
-    setOpenRun(null); setAutoAdvance(false); setComparison(null); setCompareError(null);
-    setJobs(null); setJobStatus({}); setEvidence({});
+    setOpenRun(null); setAutoAdvance(false); setComparison(null);setWithdraw(null);setWithdrawReason(''); setCompareError(null);
+    setJobs(null); setJobStatus({}); setEvidence({});setRunners(null);
   }
   function chooseProject(project: string | null) {
     if (project === projectRef.current) return;
     projectRef.current = project;
+    if(storageKey){try{if(project)sessionStorage.setItem(storageKey,project);else sessionStorage.removeItem(storageKey)}catch{}}
     setSelectedProject(project); resetProjectViews(); setNotice(null);
   }
   function refreshSourceViews(project: string) {
@@ -85,7 +94,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     let cancelled = false;
     fetch(`/api/workspace/workspaces/${workspaceId}/projects`, { cache: 'no-store' })
       .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
-      .then(data => { if (!cancelled) setProjects(data.projects ?? []); })
+      .then(data => { if (!cancelled){const rows=data.projects??[];setProjects(rows);if(!projectRef.current&&storageKey){try{const saved=sessionStorage.getItem(storageKey);if(saved&&rows.some((r:Project)=>r.id===saved))chooseProject(saved)}catch{}}} })
       .catch(() => { if (!cancelled) setProjects(null); });
     fetch(`/api/workspace/workspaces/${workspaceId}/audit`, { cache: 'no-store' })
       .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
@@ -128,23 +137,39 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     return () => { cancelled = true; };
   }, [selectedProject]);
 
-  // Live investigation timeline: advance the engine while it is active.
+  useEffect(()=>{
+    if(!selectedProject){setRunners(null);return}let active=true;
+    const refresh=()=>fetch('/api/workspace/projects/'+selectedProject+'/runners',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(active)setRunners(Array.isArray(data?.runners)?data.runners:null)}).catch(()=>{if(active)setRunners(null)});
+    void refresh();const timer=setInterval(()=>{if(document.visibilityState==='visible')void refresh()},10000);
+    return()=>{active=false;clearInterval(timer)}
+  },[selectedProject]);
+  // Only one progress request at a time; cancellation/selection invalidates late results.
   useEffect(() => {
-    if (!autoAdvance || !selectedProject || !openRun || !['planning', 'running', 'awaiting_runner'].includes(openRun.status)) return;
-    const timer = setInterval(async () => {
-      await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/advance`, { method: 'POST' }).catch(() => null);
-      const detail = await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}`, { cache: 'no-store' }).then(r => r.json()).catch(() => null);
-      if (detail && selectedProject===projectRef.current) {
-        setOpenRun(detail as InvestigationDetail);
-        if (!['planning', 'running', 'awaiting_runner'].includes((detail as InvestigationDetail).status)) {
+    if (!canWrite||!autoAdvance || !selectedProject || !openRun || !['planning', 'running', 'awaiting_runner'].includes(openRun.status)) return;
+    const epoch=advanceEpoch.current,project=selectedProject,run=openRun.id;
+    let stopped=false,timer:ReturnType<typeof setTimeout>|undefined;
+    const valid=()=>!stopped&&epoch===advanceEpoch.current&&projectRef.current===project;
+    const poll=async()=>{
+      try{
+        const advance=await fetch('/api/workspace/projects/'+project+'/investigation-runs/'+run+'/advance',{method:'POST'});
+        if(!advance.ok)throw new Error('Progress request was rejected ('+advance.status+'). Refresh or resume after resolving the issue.');
+        const detail=await fetch('/api/workspace/projects/'+project+'/investigation-runs/'+run,{cache:'no-store'});
+        if(!detail.ok)throw new Error('Current investigation status could not be retrieved.');
+        const current=await detail.json() as InvestigationDetail;
+        if(!valid())return;
+        setOpenRun(current);
+        if(!['planning','running','awaiting_runner'].includes(current.status)){
           setAutoAdvance(false);
-          fetch(`/api/workspace/projects/${selectedProject}/investigation-runs`, { cache: 'no-store' })
-            .then(r => r.json()).then(d => setRuns(d.investigations ?? []));
+          const next=await fetch('/api/workspace/projects/'+project+'/investigation-runs',{cache:'no-store'});
+          if(next.ok&&valid()){const list=await next.json();if(valid())setRuns(list.investigations??[])}
+          return;
         }
-      }
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [autoAdvance, openRun, selectedProject]);
+      }catch(e){if(valid()){setAutoAdvance(false);setNotice(e instanceof Error?e.message:'Runner progress unavailable.')}return}
+      if(valid())timer=setTimeout(()=>void poll(),2000);
+    };
+    timer=setTimeout(()=>void poll(),2000);
+    return ()=>{stopped=true;if(timer)clearTimeout(timer)};
+  }, [autoAdvance, openRun?.id,openRun?.status, selectedProject,canWrite]);
 
   async function importRepository() {
     if (!selectedProject || !repoOwner.trim() || !repoName.trim()) return;
@@ -253,25 +278,48 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   }
 
   async function startInvestigation(obligationId: string) {
-    if (!selectedProject) return;
+    if (!selectedProject||!canWrite) return;
     const response = await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ obligationId, budgetCents: 200 })
     });
     if (response.ok) {
       const run = await response.json() as { id: string };
-      const detail = await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${run.id}`, { cache: 'no-store' }).then(r => r.json());
+      const detailResponse=await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${run.id}`, {cache:'no-store'});if(!detailResponse.ok){setNotice('Investigation created but status could not be read. Refresh investigations.');return}const detail=await detailResponse.json();
       if(selectedProject!==projectRef.current)return;
       setOpenRun(detail as InvestigationDetail);
       setAutoAdvance(true);
-      setNotice('Investigation started. The timeline below shows each planned and executed step.');
-    }
+      setNotice('Investigation started. A planned experiment does not establish execution. The timeline shows its current status.');
+    } else {const reason=await response.json().catch(()=>null);if(selectedProject===projectRef.current)setNotice(reason?.message??'Investigation could not start ('+response.status+').')}
   }
 
+  async function withdrawReceipt(){
+    if(!selectedProject||!openRun||!withdraw||!canReview||!withdrawReason.trim()||withdrawing)return;
+    const project=selectedProject,run=openRun.id,receipt=withdraw;
+    setWithdrawing(true);
+    try{
+      const response=await fetch('/api/workspace/projects/'+project+'/jobs/'+receipt.job_id+'/evidence',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({evidenceId:receipt.id,reason:withdrawReason.trim()})});
+      if(!response.ok)throw new Error('Withdrawal was not accepted ('+response.status+').');
+      const recheck=await fetch('/api/workspace/projects/'+project+'/investigation-runs/'+run,{cache:'no-store'});
+      if(!recheck.ok)throw new Error('Withdrawal accepted, but current verdict could not be read. Refresh the timeline.');
+      const detail=await recheck.json();if(project!==projectRef.current)return;setOpenRun(detail);setWithdraw(null);setWithdrawReason('');setNotice('Evidence withdrawal recorded. Historical findings are retained; inspect the current verdict separately.');
+    }catch(e){if(project===projectRef.current)setNotice(e instanceof Error?e.message:'Withdrawal unavailable.')}
+    finally{setWithdrawing(false)}
+  }
+  async function cancelOpenInvestigation(){
+    if(!selectedProject||!openRun||!canWrite)return;
+    const project=selectedProject,run=openRun.id;
+    ++advanceEpoch.current;setAutoAdvance(false);
+    try{const response=await fetch('/api/workspace/projects/'+project+'/investigation-runs/'+run,{method:'DELETE'});if(!response.ok)throw new Error('Cancellation not accepted ('+response.status+')');
+      const detail=await fetch('/api/workspace/projects/'+project+'/investigation-runs/'+run,{cache:'no-store'});if(!detail.ok)throw new Error('Cancellation accepted; refresh to confirm current status.');
+      const current=await detail.json();if(project!==projectRef.current)return;setOpenRun(current as InvestigationDetail);setNotice('Investigation status: '+current.status+'. No new result has been assumed.');
+      const list=await fetch('/api/workspace/projects/'+project+'/investigation-runs',{cache:'no-store'}).then(r=>r.json());if(project===projectRef.current)setRuns(list.investigations??[]);
+    }catch(e){if(project===projectRef.current)setNotice(e instanceof Error?e.message:'Cancellation unavailable.')}
+  }
   async function openInvestigation(runId: string) {
-    const detail = await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${runId}`, { cache: 'no-store' }).then(r => r.json());
+    ++advanceEpoch.current;setAutoAdvance(false);const response=await fetch(`/api/workspace/projects/${selectedProject}/investigation-runs/${runId}`, {cache:'no-store'});if(!response.ok){if(selectedProject===projectRef.current)setNotice('Investigation status unavailable ('+response.status+').');return}const detail=await response.json();
     if(selectedProject!==projectRef.current)return;
-    setOpenRun(detail as InvestigationDetail);
+    setOpenRun(detail as InvestigationDetail);setWithdraw(null);setWithdrawReason('');
     setAutoAdvance(false);
   }
 
@@ -384,10 +432,11 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         <button type="button" className="text-button workspace-delete" onClick={() => void deleteAccount()}>Delete account</button>
       </div>
     </header>
-    <p className="workspace-intro">A persistent personal workspace keeps reviewed promises and investigations across visits. The public demo below stays anonymous and disposable either way.</p>
+    <p className="workspace-intro">Current workspace role: <strong>{role??'not established'}</strong>. Source review and execution require distinct permissions. A persistent personal workspace keeps reviewed promises and investigations across visits. The public demo below stays anonymous and disposable either way.</p>
     {notice && <p role="status" className="workspace-notice">{notice}</p>}
+    <nav className="workspace-quick-links" aria-label="Workspace actions"><a href="#onboarding">Verify an application</a><a href="#run-investigation">Investigations</a><a href="#release-comparison">Compare releases</a><a href="#guidance-registry">Guidance</a><a href="#remediation">CI and remediation</a></nav>
     <div className="workspace-grid">
-      <ExecutionOnboarding key={(selectedProject??'none')+':'+(snapshot?.digest??'none')} projectId={selectedProject} revision={snapshot?.digest??null} state={{source:!!snapshot,interaction:!!mappings?.some(m=>m.state==='confirmed'&&m.revision_digest===snapshot?.digest),obligation:!!obligations?.some(o=>o.review_state==='approved'&&o.revision_digest===snapshot?.digest),run:!!runs?.some(r=>r.verdict!==null)}} onApproved={()=>setNotice('Execution binding recorded. Select a current approved obligation to run an investigation.')}/>
+      <ExecutionOnboarding key={(selectedProject??'none')+':'+(snapshot?.digest??'none')} projectId={selectedProject} revision={snapshot?.digest??null} proposal={snapshot?.proposal} role={role} state={{source:!!snapshot,interaction:!!mappings?.some(m=>m.state==='confirmed'&&m.revision_digest===snapshot?.digest),obligation:!!obligations?.some(o=>o.review_state==='approved'&&o.revision_digest===snapshot?.digest),run:!!runs?.some(r=>r.verdict!==null)}} onApproved={()=>setNotice('Execution binding recorded. Select a current approved obligation to run an investigation.')}/>
       <div className="workspace-card">
         <h3>Projects</h3>
         {projects === null ? <p className="workspace-empty">Projects unavailable.</p> : projects.length === 0 ? <p className="workspace-empty">No projects yet.</p> : (
@@ -398,7 +447,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         <form className="workspace-inline-form" onSubmit={e => { e.preventDefault(); void createProject(); }}>
           <label htmlFor="new-project-name">New project</label>
           <input id="new-project-name" value={newProject} onChange={e => setNewProject(e.target.value)} maxLength={120} placeholder="Application name" autoComplete="off"/>
-          <button type="submit" className="secondary-button" disabled={!workspaceId}>Create</button>
+          <button type="submit" className="secondary-button" disabled={!workspaceId||!canWrite}>Create</button>
         </form>
       </div>
       <div className="workspace-card">
@@ -413,7 +462,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           <input id="contract-title" maxLength={120} placeholder="Booking is created at most once" autoComplete="off"/>
           <label htmlFor="contract-promise">Promise text</label>
           <textarea id="contract-promise" rows={3} maxLength={8192} placeholder="The reviewed user-facing promise, in the product's own words."/>
-          <button type="button" className="secondary-button" onClick={() => void saveContract()}>Save draft contract</button>
+          <button type="button" className="secondary-button" disabled={!canWrite} onClick={() => void saveContract()}>Save draft contract</button>
         </div>}
       </div>
       <div className="workspace-card">
@@ -426,7 +475,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         {selectedProject && <div className="workspace-form">
           <label htmlFor="investigation-objective">Objective</label>
           <textarea id="investigation-objective" rows={2} maxLength={8192} placeholder="What should the investigation determine?" autoComplete="off"/>
-          <button type="button" className="secondary-button" onClick={() => void saveInvestigation()}>Record investigation</button>
+          <button type="button" className="secondary-button" disabled={!canWrite} onClick={() => void saveInvestigation()}>Record investigation</button>
         </div>}
       </div>
       <div className="workspace-card workspace-card-wide" id="connect-source">
@@ -437,7 +486,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           <input id="repo-owner" value={repoOwner} onChange={e => setRepoOwner(e.target.value)} placeholder="owner" autoComplete="off" maxLength={100}/>
           <label htmlFor="repo-name">Repository</label>
           <input id="repo-name" value={repoName} onChange={e => setRepoName(e.target.value)} placeholder="repository" autoComplete="off" maxLength={100}/>
-          <button type="submit" className="secondary-button" disabled={importing}>Connect and discover</button>
+          <button type="submit" className="secondary-button" disabled={importing||!canWrite}>Connect and discover</button>
         </form>}
         {importing && <p className="workspace-empty" role="status">Fetching and analysing the repository archive…</p>}
       </div>
@@ -446,7 +495,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         <p className="workspace-empty">Import JavaScript/TypeScript or Python files to discover routes, client calls, durable-effect candidates and interaction handlers. Discoveries are static or inferred structural facts — never verified runtime behaviour.</p>
         {selectedProject && <div className="workspace-form">
           <label htmlFor="source-files">Source files</label>
-          <input id="source-files" type="file" multiple onChange={e => void importSource(e.target.files)} disabled={importing} />
+          <input id="source-files" type="file" multiple onChange={e => void importSource(e.target.files)} disabled={importing||!canWrite} />
           {importing && <p className="workspace-empty" role="status">Importing and analysing…</p>}
         </div>}
         {snapshot && <div>
@@ -464,7 +513,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           {snapshot && snapshot.candidates.length > 0 && (
             <div className="workspace-form">
               <h4 className="workspace-subheading">Draft a mapping from a candidate</h4>
-              <select className="workspace-select" aria-label="Draft mapping candidate" defaultValue="" onChange={e => {
+              <select disabled={!canWrite} className="workspace-select" aria-label="Draft mapping candidate" defaultValue="" onChange={e => {
                 const candidate = snapshot.candidates.find(entry => entry.id === e.target.value);
                 if (candidate) void createMappingFromCandidate(candidate);
                 e.currentTarget.value = '';
@@ -487,15 +536,15 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
               <span className="workspace-actions-cell">
                 <span className={'workspace-state prov-' + mapping.provenance}>{mapping.provenance}</span>
                 <span className={'workspace-state state-' + mapping.state}>{mapping.state}</span>
-                {mapping.revision_digest === snapshot?.digest && ['draft','rejected'].includes(mapping.state) && <button type="button" className="text-button" onClick={()=>void reviewMapping(mapping.id,'confirmed')}>Confirm mapping</button>}
-                {mapping.revision_digest === snapshot?.digest && ['draft','confirmed'].includes(mapping.state) && <button type="button" className="text-button" onClick={()=>void reviewMapping(mapping.id,'rejected')}>Reject mapping</button>}
+                {canReview && mapping.revision_digest === snapshot?.digest && ['draft','rejected'].includes(mapping.state) && <button type="button" className="text-button" onClick={()=>void reviewMapping(mapping.id,'confirmed')}>Confirm mapping</button>}
+                {canReview && mapping.revision_digest === snapshot?.digest && ['draft','confirmed'].includes(mapping.state) && <button type="button" className="text-button" onClick={()=>void reviewMapping(mapping.id,'rejected')}>Reject mapping</button>}
                 {(mapping.state === 'stale'||mapping.revision_digest!==snapshot?.digest) && <small>Historical mapping — draft against the latest source before review.</small>}
               </span>
             </li>
           )}</ul>
         )}
       </div>
-      <div className="workspace-card workspace-card-wide">
+      <div className="workspace-card workspace-card-wide" id="guidance-registry">
         <h3>Guidance registry{selectedProject ? '' : ' · select a project'}</h3>
         <p className="workspace-empty">User-facing promises discovered in source, joined with their reviewed obligations and verification status. Unreviewed candidates are marked as such — they are never presented as established guarantees.</p>
         {guidance !== null && guidance.length > 0 && (
@@ -520,7 +569,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           )}</ul>
         )}
       </div>
-      <div className="workspace-card workspace-card-wide">
+      <div className="workspace-card workspace-card-wide" id="release-comparison">
         <h3>Release comparison{selectedProject ? '' : ' · select a project'}</h3>
         <p className="workspace-empty">Compare reviewed obligation outcomes between two source snapshots. Applicability changes are reported explicitly — existing contradictions never mask new regressions.</p>
         {selectedProject && (
@@ -551,7 +600,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       <div className="workspace-card workspace-card-wide" id="review-promise">
         <h3>Obligations{selectedProject ? '' : ' · select a project'}</h3>
         <p className="workspace-empty">Typed correctness candidates derived from discovery: at-most-once effects, idempotent retries, duplicate resources and jobs. Review them before an investigation runs — unreviewed candidates still carry their provenance and limits.</p>
-        {selectedProject && snapshot && <button type="button" className="secondary-button" onClick={() => void proposeObligationsForSnapshot()}>Propose obligations from the current snapshot</button>}
+        {selectedProject && snapshot && <button type="button" className="secondary-button" disabled={!canWrite} onClick={() => void proposeObligationsForSnapshot()}>Propose obligations from the current snapshot</button>}
         {obligations === null ? <p className="workspace-empty">Obligations unavailable.</p> : obligations.length === 0 ? <p className="workspace-empty">No obligation candidates yet. Import source, then propose them from the snapshot.</p> : (
           <ul className="workspace-list workspace-rows">{obligations.slice(0, 20).map(obligation =>
             <li key={obligation.id}>
@@ -559,8 +608,8 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
               <span className="workspace-actions-cell">
                 <span className={'workspace-state state-' + obligation.review_state}>{obligation.review_state}</span>
                 {obligation.revision_digest!==snapshot?.digest && <small>Historical source revision — review a current candidate first.</small>}
-                {obligation.review_state === 'discovered' && obligation.revision_digest===snapshot?.digest && <button type="button" className="text-button" onClick={() => void reviewObligationState(obligation.id, 'approved')}>Approve</button>}
-                <button type="button" className="secondary-button workspace-start-button" disabled={obligation.review_state !== 'approved'||obligation.revision_digest!==snapshot?.digest} onClick={() => void startInvestigation(obligation.id)}>Investigate</button>
+                {canReview && obligation.review_state === 'discovered' && obligation.revision_digest===snapshot?.digest && <button type="button" className="text-button" onClick={() => void reviewObligationState(obligation.id, 'approved')}>Approve</button>}
+                <button type="button" className="secondary-button workspace-start-button" disabled={!canWrite||obligation.review_state !== 'approved'||obligation.revision_digest!==snapshot?.digest} onClick={() => void startInvestigation(obligation.id)}>Investigate</button>
               </span>
             </li>
           )}</ul>
@@ -571,32 +620,35 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         {runs === null ? <p className="workspace-empty">Runs unavailable.</p> : runs.length === 0 ? <p className="workspace-empty">No investigations yet. Approve an obligation and start one — the engine plans, executes a controlled experiment and reports what the evidence supports.</p> : (
           <ul className="workspace-list workspace-rows">{runs.slice(0, 12).map(run =>
             <li key={run.id}>
-              <span><strong>{runs.length && run.verdict ? run.verdict : 'investigation'} · {run.status}</strong><small>{new Date(run.created_at).toLocaleString()} · {run.spent_steps} steps</small></span>
+              <span><strong>{run.verdict?'Recorded: '+run.verdict:'Investigation'} · {run.status}</strong><small>{new Date(run.created_at).toLocaleString()} · {run.spent_steps} steps</small></span>
               <span className="workspace-actions-cell">
-                {run.verdict && <span className={'workspace-state verdict-' + run.verdict}>{run.verdict}</span>}
+                {run.verdict&&<small>Historical list; open for current evidence status.</small>}
                 <button type="button" className="text-button" onClick={() => void openInvestigation(run.id)}>Open timeline</button>
               </span>
             </li>
           )}</ul>
         )}
         {openRun && <div className="investigation-detail">
-          <h4 className="workspace-subheading">Run {openRun.id.slice(0, 18)}… · {openRun.status}{openRun.verdict ? ' · ' + openRun.verdict : ''}</h4>
-          {openRun.plan && <div className="investigation-plan">
+          <h4 className="workspace-subheading">Run {openRun.id.slice(0, 18)}… · {openRun.status}</h4>
+          <div className="workspace-notice"><strong>Current verdict: {openRun.verdictStatus==='current-recorded'||openRun.verdictStatus==='historical-superseded'?(openRun.currentVerdict??'Not established'):'Not supplied by this API'}</strong>{openRun.verdict&&<p>Recorded verdict: {openRun.verdict}{openRun.verdictStatus==='historical-superseded'?' · historical, supporting evidence superseded':''}</p>}</div>
+          {canWrite&&['planning','running','awaiting_runner'].includes(openRun.status)&&<button type="button" className="secondary-button" onClick={()=>void cancelOpenInvestigation()}>Cancel investigation</button>}{openRun.plan && <div className="investigation-plan">
             <div><strong>Known</strong><ul>{openRun.plan.known.map(item => <li key={item}>{item}</li>)}</ul></div>
             <div><strong>Inferred</strong><ul>{openRun.plan.inferred.map(item => <li key={item}>{item}</li>)}</ul></div>
             <div><strong>Needs verification</strong><ul>{openRun.plan.needsVerification.map(item => <li key={item}>{item}</li>)}</ul></div>
           </div>}
           <ol className="investigation-timeline">
-            {openRun.steps.map(step => <li key={step.seq} className={'step-kind-' + step.kind}>
+            {(openRun.steps??[]).map(step => <li key={step.seq} className={'step-kind-' + step.kind}>
               <span className="workspace-state step-badge">{step.kind}</span>
               <span className="step-detail">{step.detail.length > 240 ? step.detail.slice(0, 240) + '…' : step.detail}</span>
             </li>)}
           </ol>
-          {openRun.status === 'awaiting_runner' && <p className="workspace-empty" role="status">Waiting for an authorized runner to pick up the experiment. Start one locally with <code>node scripts/atc-runner.mjs</code>.</p>}
-          {openRun.conclusion && <p className="workspace-notice">{openRun.conclusion}</p>}
-          {openRun.findings.length > 0 && openRun.findings.map(finding =>
+          {openRun.status==='awaiting_runner'&&canWrite&&!autoAdvance&&<button type="button" className="secondary-button" onClick={()=>setAutoAdvance(true)}>Resume checking runner progress</button>}{openRun.status === 'awaiting_runner' && <p className="workspace-empty" role="status">Waiting for an authorized runner. Execution has not been observed. Register a project-scoped runner through the local CLI, configure its isolated test workspace and credentials locally, then start <code>node scripts/atc-runner.mjs</code>. Never paste a runner token here. Cancel if no compatible runner is available.</p>}
+          {openRun.conclusion && <p className="workspace-notice">{openRun.verdictStatus==='historical-superseded'?'Historical conclusion: ':''}{openRun.conclusion}</p>}
+          <h4>Evidence receipts</h4>{!openRun.receipts?.length?<p className="workspace-empty">No independently inspectable receipt metadata supplied for this run. This is not proof that nothing happened.</p>:<ul className="workspace-list receipt-list">{openRun.receipts.map(receipt=><li key={receipt.id} className="workspace-card"><strong>{receipt.collectorId??receipt.collector} · {receipt.authority} · {receipt.completeness}</strong><p className="workspace-empty">{receipt.scope} · {receipt.operation??'Operation unknown'} · {receipt.scenario??'Scenario unspecified'}</p><p>{receipt.withdrawn_at?'Withdrawn — historical only: '+(receipt.withdrawal_reason??'Reason unavailable'):'Recorded '+receipt.recorded_at}</p><details><summary>Receipt metadata</summary><pre>{JSON.stringify(receipt,null,2)}</pre></details>{canReview&&!receipt.withdrawn_at&&<button type="button" className="text-button" onClick={()=>{setWithdraw(receipt);setWithdrawReason('')}}>Review withdrawal</button>}</li>)}</ul>}
+          {withdraw&&<div className="binding-review"><h4>Withdraw selected evidence</h4><p>Receipt <code>{withdraw.id}</code>. This retains history and may invalidate dependent conclusions. Enter the reason and explicitly confirm.</p><label>Withdrawal reason<textarea value={withdrawReason} maxLength={2048} onChange={e=>setWithdrawReason(e.target.value)}/></label><button type="button" className="secondary-button" disabled={!withdrawReason.trim()||withdrawing} onClick={()=>void withdrawReceipt()}>Confirm withdrawal</button><button type="button" className="text-button" onClick={()=>{setWithdraw(null);setWithdrawReason('')}}>Keep evidence</button></div>}
+          {(openRun.findings?.length??0) > 0 && openRun.findings.map(finding =>
             <div key={finding.title} className={finding.superseded_at ? 'workspace-notice workspace-finding-superseded' : 'workspace-notice'}>
-              <strong>{finding.title}</strong> ({finding.severity}){finding.superseded_at ? <> · <em>superseded — no longer current</em></> : null}<br/>
+              <strong>{finding.title}</strong> ({finding.severity}){finding.superseded_at ? <> · <em>superseded / withdrawn evidence — no longer current</em></> : null}<br/>
               {finding.superseded_reason ? <small>{finding.superseded_reason}<br/></small> : null}
               <small>Suggested remediation (hypothesis, unverified): {finding.remediation}</small><br/>
               <a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report`} download>Download reproducible report</a>
@@ -606,8 +658,10 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       </div>
       <div className="workspace-card workspace-card-wide">
         <h3>Runner jobs{selectedProject ? '' : ' · select a project'}</h3>
+        <p className="workspace-empty">{runners===null?'Runner registration status not available; do not assume a local runner is connected.':runners.length===0?'No registered runner for this project. A queued experiment cannot execute without compatible authorization.':'Registered runner status (last poll is not an online or isolation guarantee).'}</p>
+        {runners&&runners.length>0&&<ul className="workspace-list workspace-rows">{runners.map(r=><li key={r.runnerId}><span><strong>{r.runnerId}</strong><small>{r.capabilities.length?r.capabilities.join(', '):'No capabilities reported'} · {r.lastSeenAt?'Last observed poll '+new Date(r.lastSeenAt).toLocaleString():'Never observed polling'} · expires {new Date(r.expiresAt).toLocaleString()}</small></span><span className="workspace-state">{r.status}</span></li>)}</ul>}
         <p className="workspace-empty">Jobs wait in the project queue until a runner with a scoped credential picks them up. Nothing here mutates your application without an explicit manifest.</p>
-        {selectedProject && snapshot && <button type="button" className="secondary-button" onClick={() => void startRunnerJob()}>Queue a collect-only job for the current snapshot</button>}
+        {selectedProject && snapshot && <button type="button" className="secondary-button" disabled={!canWrite} onClick={() => void startRunnerJob()}>Queue a collect-only job for the current snapshot</button>}
         {snapshot && jobStatus && Object.keys(jobStatus).length > 0 && (
           <ul className="workspace-list workspace-rows">{Object.values(jobStatus).filter(Boolean).map(job =>
             <li key={job!.id}><span><strong>{job!.kind}</strong><small>manifest {job!.manifest_digest ? job!.manifest_digest.slice(0, 12) + '…' : 'queued'}</small></span><span className={'workspace-state state-' + job!.status}>{job!.status}</span></li>
