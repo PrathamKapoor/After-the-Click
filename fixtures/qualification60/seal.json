@@ -1,0 +1,8 @@
+{
+  "digests": {
+    "plan.json": "64a41e98fab906606c4f72bb5c0eb4845abf1f2cc07a40dbc06bef1c757e0c3a",
+    "private-scoring/key.json": "6db5347dce752f9760cb8da090766f8bb0eaf288f10ee837d6be30d194222725",
+    "private-scoring/rules.json": "03265e7543d849f828660462528760d72bc5760e218041cb207203fab0ff5edd"
+  },
+  "version": 1
+}

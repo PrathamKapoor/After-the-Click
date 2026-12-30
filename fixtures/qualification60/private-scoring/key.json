@@ -1,0 +1,802 @@
+[
+  {
+    "id": "66018b7c101851",
+    "app": "checkout",
+    "condition": "base",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "a9d130673d830e",
+    "app": "checkout",
+    "condition": "foreign-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "324b31138d11e3",
+    "app": "checkout",
+    "condition": "regression",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "e5db02f15acebc",
+    "app": "checkout",
+    "condition": "withheld-regression",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "18be632af27d8a",
+    "app": "checkout",
+    "condition": "withheld-base",
+    "physicalCount": 1,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "15fb0db6761db2",
+    "app": "checkout",
+    "condition": "foreign-key",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "48329e3c30ab19",
+    "app": "checkout",
+    "condition": "unicode-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "05594904004693",
+    "app": "checkout",
+    "condition": "lagging-projection",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "dee5d4998ac2e6",
+    "app": "checkout",
+    "condition": "repair-reopen",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "holdout"
+  },
+  {
+    "id": "3bc627116e7983",
+    "app": "checkout",
+    "condition": "regression-reopen",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "holdout"
+  },
+  {
+    "id": "225c3361358ff2",
+    "app": "outbox",
+    "condition": "base",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "57eca4df249a46",
+    "app": "outbox",
+    "condition": "foreign-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "bb3252fbdb6ea4",
+    "app": "outbox",
+    "condition": "regression",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "074941f056700f",
+    "app": "outbox",
+    "condition": "withheld-regression",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "0878b0f7210c85",
+    "app": "outbox",
+    "condition": "withheld-base",
+    "physicalCount": 1,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "d1296e69b69ca6",
+    "app": "outbox",
+    "condition": "foreign-key",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "4da4f4225b0430",
+    "app": "outbox",
+    "condition": "unicode-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "c47be1e78927a6",
+    "app": "outbox",
+    "condition": "lagging-projection",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "75e97e55ec740c",
+    "app": "outbox",
+    "condition": "repair-reopen",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "holdout"
+  },
+  {
+    "id": "4f7a2ee9768376",
+    "app": "outbox",
+    "condition": "regression-reopen",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "holdout"
+  },
+  {
+    "id": "9e37ff405ac8e7",
+    "app": "journal",
+    "condition": "base",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "68d61d33991b41",
+    "app": "journal",
+    "condition": "foreign-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "2d2ea2773af6b9",
+    "app": "journal",
+    "condition": "regression",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "696708cea6e328",
+    "app": "journal",
+    "condition": "withheld-regression",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "290441f3f39298",
+    "app": "journal",
+    "condition": "withheld-base",
+    "physicalCount": 1,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "f9b3dd4265d7d1",
+    "app": "journal",
+    "condition": "foreign-key",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "d7630dee4d2329",
+    "app": "journal",
+    "condition": "unicode-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "3051d776e8e183",
+    "app": "journal",
+    "condition": "lagging-projection",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "1e663fa587127c",
+    "app": "journal",
+    "condition": "repair-reopen",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "holdout"
+  },
+  {
+    "id": "fda276094542a3",
+    "app": "journal",
+    "condition": "regression-reopen",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "holdout"
+  },
+  {
+    "id": "d1c0efc7021d20",
+    "app": "seatmap",
+    "condition": "base",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "12d7e5c7d95e71",
+    "app": "seatmap",
+    "condition": "foreign-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "bae36f1564ac42",
+    "app": "seatmap",
+    "condition": "regression",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "95f8827e1d93a2",
+    "app": "seatmap",
+    "condition": "withheld-regression",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "fe9ef93fadad86",
+    "app": "seatmap",
+    "condition": "withheld-base",
+    "physicalCount": 1,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "75b95632e288c1",
+    "app": "seatmap",
+    "condition": "foreign-key",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "6445b2ff53406a",
+    "app": "seatmap",
+    "condition": "unicode-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "ce36fce6cdc06f",
+    "app": "seatmap",
+    "condition": "lagging-projection",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "56abf6f8d5aec2",
+    "app": "seatmap",
+    "condition": "repair-reopen",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "holdout"
+  },
+  {
+    "id": "36ee62e88d78fa",
+    "app": "seatmap",
+    "condition": "regression-reopen",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "holdout"
+  },
+  {
+    "id": "d980587b2d12bf",
+    "app": "cache",
+    "condition": "base",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "dd168d83e18862",
+    "app": "cache",
+    "condition": "foreign-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "f3e3eca87e0dd3",
+    "app": "cache",
+    "condition": "regression",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "e60cb615f5096a",
+    "app": "cache",
+    "condition": "withheld-regression",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "3bd63fa119d6af",
+    "app": "cache",
+    "condition": "withheld-base",
+    "physicalCount": 1,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "7f3e6a8ab89b0b",
+    "app": "cache",
+    "condition": "foreign-key",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "c02949ecef80eb",
+    "app": "cache",
+    "condition": "unicode-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "ebb7f18ec4f438",
+    "app": "cache",
+    "condition": "lagging-projection",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "0974f4260fffeb",
+    "app": "cache",
+    "condition": "repair-reopen",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "holdout"
+  },
+  {
+    "id": "ef8a9d3d3b8846",
+    "app": "cache",
+    "condition": "regression-reopen",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "holdout"
+  },
+  {
+    "id": "32b6e36501526e",
+    "app": "webhook",
+    "condition": "base",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "042c6889a252d8",
+    "app": "webhook",
+    "condition": "foreign-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "065ee10fce9be1",
+    "app": "webhook",
+    "condition": "regression",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "9882445d00fe64",
+    "app": "webhook",
+    "condition": "withheld-regression",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "f0ccba16dfd3af",
+    "app": "webhook",
+    "condition": "withheld-base",
+    "physicalCount": 1,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "850c98a235bd26",
+    "app": "webhook",
+    "condition": "foreign-key",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "1bb4dabe278e21",
+    "app": "webhook",
+    "condition": "unicode-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "528f827fab150f",
+    "app": "webhook",
+    "condition": "lagging-projection",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "3f701e8dc0c82c",
+    "app": "webhook",
+    "condition": "repair-reopen",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "holdout"
+  },
+  {
+    "id": "c4ebc4df58305d",
+    "app": "webhook",
+    "condition": "regression-reopen",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "holdout"
+  },
+  {
+    "id": "f14bb0fa71207c",
+    "app": "inventory",
+    "condition": "base",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "43d6ad81c16b16",
+    "app": "inventory",
+    "condition": "foreign-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "5c8797d979cfd9",
+    "app": "inventory",
+    "condition": "regression",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "9b0f2e59fd6905",
+    "app": "inventory",
+    "condition": "withheld-regression",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "3e3fd92a80839a",
+    "app": "inventory",
+    "condition": "withheld-base",
+    "physicalCount": 1,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "b86bbb197c9246",
+    "app": "inventory",
+    "condition": "foreign-key",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "d8a9ca96f9a14b",
+    "app": "inventory",
+    "condition": "unicode-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "07732ebd7dec18",
+    "app": "inventory",
+    "condition": "lagging-projection",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "3796d33acd50bb",
+    "app": "inventory",
+    "condition": "repair-reopen",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "holdout"
+  },
+  {
+    "id": "e0793c85fe534a",
+    "app": "inventory",
+    "condition": "regression-reopen",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "holdout"
+  },
+  {
+    "id": "5e068bdf604dd7",
+    "app": "worker",
+    "condition": "base",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "f790e7a6fd307b",
+    "app": "worker",
+    "condition": "foreign-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "e7b9f6bae8be40",
+    "app": "worker",
+    "condition": "regression",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "5f93e23c244771",
+    "app": "worker",
+    "condition": "withheld-regression",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "3baf3d2ffc2228",
+    "app": "worker",
+    "condition": "withheld-base",
+    "physicalCount": 1,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "b3825e5722a67d",
+    "app": "worker",
+    "condition": "foreign-key",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "487985d27182a0",
+    "app": "worker",
+    "condition": "unicode-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "93ab59190977c1",
+    "app": "worker",
+    "condition": "lagging-projection",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "52a0e635d92bd9",
+    "app": "worker",
+    "condition": "repair-reopen",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "holdout"
+  },
+  {
+    "id": "da07c441ffef1f",
+    "app": "worker",
+    "condition": "regression-reopen",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "holdout"
+  },
+  {
+    "id": "ff59dba6e39ee1",
+    "app": "document",
+    "condition": "base",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "3d3a8a44c37555",
+    "app": "document",
+    "condition": "foreign-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "dfff1069102bb8",
+    "app": "document",
+    "condition": "regression",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "47d25d0cce854f",
+    "app": "document",
+    "condition": "withheld-regression",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "95b3380ce5d7b3",
+    "app": "document",
+    "condition": "withheld-base",
+    "physicalCount": 1,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "e908026dd6b0eb",
+    "app": "document",
+    "condition": "foreign-key",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "d3ea40d5235675",
+    "app": "document",
+    "condition": "unicode-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "cf74d12ade2ada",
+    "app": "document",
+    "condition": "lagging-projection",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "0e1c29ffbe6b01",
+    "app": "document",
+    "condition": "repair-reopen",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "holdout"
+  },
+  {
+    "id": "cdf8663321dc14",
+    "app": "document",
+    "condition": "regression-reopen",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "holdout"
+  },
+  {
+    "id": "33798e4c5f5e78",
+    "app": "eventlog",
+    "condition": "base",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "2ae4a5dacfd501",
+    "app": "eventlog",
+    "condition": "foreign-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "099810bdc83bf1",
+    "app": "eventlog",
+    "condition": "regression",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "e7f0d45815b2a4",
+    "app": "eventlog",
+    "condition": "withheld-regression",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "42c658994f5413",
+    "app": "eventlog",
+    "condition": "withheld-base",
+    "physicalCount": 1,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "a327cfc47b505e",
+    "app": "eventlog",
+    "condition": "foreign-key",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "primary"
+  },
+  {
+    "id": "5cf44f2f25a48a",
+    "app": "eventlog",
+    "condition": "unicode-owner",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "primary"
+  },
+  {
+    "id": "238a402f6e8a59",
+    "app": "eventlog",
+    "condition": "lagging-projection",
+    "physicalCount": 2,
+    "expected": "unresolved",
+    "partition": "primary"
+  },
+  {
+    "id": "a9f2d77ddba5bf",
+    "app": "eventlog",
+    "condition": "repair-reopen",
+    "physicalCount": 1,
+    "expected": "supported",
+    "partition": "holdout"
+  },
+  {
+    "id": "ce5a9323e705bd",
+    "app": "eventlog",
+    "condition": "regression-reopen",
+    "physicalCount": 2,
+    "expected": "contradicted",
+    "partition": "holdout"
+  }
+]

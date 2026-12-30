@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "unit": "one target implementation \u00d7 one distinct condition; never count repeats",
+  "partition": "8 primary and 2 reserved holdout conditions per fixture; holdout executed separately after primary; not a human-subject blind trial",
+  "clinical": false,
+  "physicalFault": "scorer-only post-run full physical state count exceeds 1",
+  "signal": "contradicted",
+  "falseReassurance": "supported when physical count exceeds 1",
+  "falseAlarm": "contradicted when physical count is at most 1",
+  "coverage": "supported or contradicted / all expected scenarios, separately count harness errors",
+  "ratio": "undefined denominators null; Wilson 95% descriptive only (constructed, correlated sample)",
+  "pending": "all 100 synthetic target-condition pairs; no external real-world sample"
+}
