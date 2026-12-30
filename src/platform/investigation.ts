@@ -134,6 +134,9 @@ export function buildRepetitionExperiment(snapshotDigest: string, target: { argv
 export interface StepOutcome {
   status: 'running' | 'awaiting_runner' | 'complete' | 'failed' | 'cancelled';
   verdict?: Verdict;
+  currentVerdict?: Verdict | null;
+  recordedVerdict?: Verdict | null;
+  verdictStatus?: string;
   message: string;
   jobId?: string;
   spentSteps?: number;
@@ -180,7 +183,11 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
   if (!investigation) throw new WorkspaceError('not-found', 'Investigation not found', 404);
   if (investigation.status === 'cancelled') return { status: 'cancelled', message: 'The investigation was cancelled.', spentSteps: investigation.spent_steps };
   if (investigation.status === 'complete' || investigation.status === 'failed') {
-    return { status: investigation.status, verdict: (investigation.verdict ?? undefined) as Verdict | undefined, message: investigation.conclusion ?? '', spentSteps: investigation.spent_steps };
+    const detail=await getInvestigationDetail(db,actor,projectId,investigationId);
+    const current=(detail.currentVerdict??null) as Verdict|null;
+    const recorded=(investigation.verdict??null) as Verdict|null;
+    return {status:investigation.status,verdict:current??undefined,currentVerdict:current,recordedVerdict:recorded,verdictStatus:String(detail.verdictStatus),
+      message:detail.verdictStatus==='current-recorded'?(investigation.conclusion??''):'Historical outcome retained; current evidence no longer verifies it.',spentSteps:investigation.spent_steps};
   }
   // Wall-clock budget: checked before any claim, charged to nobody.
   if (Date.now() - Date.parse(investigation.created_at) > MAX_WALL_CLOCK_MS) {
@@ -217,7 +224,7 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
     const claimed = await claimStep(db, investigation.id, seq, checkpointRaw, { phase: 'evaluating', jobId, correlationKey:checkpoint.correlationKey });
     if (!claimed) {
       const current = await db.selectFrom('investigations_ext').where('id', '=', investigation.id).select(['status', 'verdict', 'conclusion', 'checkpoint', 'spent_steps']).executeTakeFirst();
-      return { status: (current?.status ?? investigation.status) as StepOutcome['status'], verdict: (current?.verdict ?? undefined) as Verdict | undefined, message: 'Another advance call claimed the evaluation; current state: ' + (current?.conclusion ?? current?.status ?? 'unchanged') + '.', spentSteps: current?.spent_steps };
+      return { status: (current?.status ?? investigation.status) as StepOutcome['status'], recordedVerdict: (current?.verdict ?? null) as Verdict | null, verdictStatus:'historical-check-detail', message: 'Another advance call claimed the evaluation; current state: ' + (current?.conclusion ?? current?.status ?? 'unchanged') + '.', spentSteps: current?.spent_steps };
     }
     effectivePhase = 'evaluating';
   } else {
@@ -227,7 +234,7 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
     const claimed = await claimStep(db, investigation.id, seq, checkpointRaw, { phase: 'executing:' + checkpoint.phase, token: randomUUID() });
     if (!claimed) {
       const current = await db.selectFrom('investigations_ext').where('id', '=', investigation.id).select(['status', 'verdict', 'conclusion', 'checkpoint', 'spent_steps']).executeTakeFirst();
-      return { status: (current?.status ?? investigation.status) as StepOutcome['status'], verdict: (current?.verdict ?? undefined) as Verdict | undefined, message: 'Another advance call claimed this step; current state: ' + (current?.conclusion ?? current?.status ?? 'unchanged') + '.', spentSteps: current?.spent_steps };
+      return { status: (current?.status ?? investigation.status) as StepOutcome['status'], recordedVerdict: (current?.verdict ?? null) as Verdict | null, verdictStatus:'historical-check-detail', message: 'Another advance call claimed this step; current state: ' + (current?.conclusion ?? current?.status ?? 'unchanged') + '.', spentSteps: current?.spent_steps };
     }
   }
 
@@ -547,12 +554,14 @@ export async function getInvestigationDetail(db: WorkspaceDb, actor: Authenticat
 
 export async function listInvestigationsExt(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string): Promise<Record<string, unknown>[]> {
   await requireProjectMembership(db, actor.user.id, projectId);
-  return (await db.selectFrom('investigations_ext')
-    .where('project_id', '=', projectId)
-    .orderBy('created_at', 'desc')
-    .select(['id', 'obligation_id', 'status', 'verdict', 'conclusion', 'budget_cents', 'spent_steps', 'requested_by', 'created_at', 'updated_at'])
-    .limit(100)
-    .execute()) as unknown as Record<string, unknown>[];
+  const rows=await db.selectFrom('investigations_ext')
+    .where('project_id', '=', projectId).orderBy('created_at','desc')
+    .select(['id','obligation_id','status','verdict','conclusion','budget_cents','spent_steps','requested_by','created_at','updated_at']).limit(100).execute();
+  return Promise.all(rows.map(async row=>{
+    if(row.verdict!=='supported'&&row.verdict!=='contradicted')return {...row,currentVerdict:row.verdict,verdictStatus:'current-recorded'};
+    const detail=await getInvestigationDetail(db,actor,projectId,row.id);
+    return {...row,currentVerdict:detail.currentVerdict,verdictStatus:detail.verdictStatus};
+  }));
 }
 
 export async function exportInvestigationReport(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, investigationId: string): Promise<{ machine: Record<string, unknown>; human: string }> {

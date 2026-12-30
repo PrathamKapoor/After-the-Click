@@ -15,6 +15,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import type { WorkspaceDb } from './db.ts';
 import { EVALUATOR_VERSION } from './obligations.ts';
+import {getInvestigationDetail} from './investigation.ts';
 import { WorkspaceError, appendAudit, requireProjectMembership, type AuthenticatedRequest } from './workspace.ts';
 
 export interface GuidanceEntry {
@@ -64,7 +65,7 @@ export function selectVerdict(investigations: { id: string; obligation_id: strin
 
 /** Evidence evaluated under superseded semantics remains available as history,
  * but cannot be shown as current verification without running the current evaluator. */
-async function currentEvaluation(db: WorkspaceDb, investigationId: string, verdict: string | null): Promise<boolean> {
+async function currentEvaluation(db: WorkspaceDb, actor:AuthenticatedRequest, projectId:string, investigationId: string, verdict: string | null): Promise<boolean> {
   if (verdict !== 'supported' && verdict !== 'contradicted') return false;
   const step = await db.selectFrom('investigation_steps')
     .where('investigation_id','=',investigationId).where('kind','=','evaluation')
@@ -72,7 +73,8 @@ async function currentEvaluation(db: WorkspaceDb, investigationId: string, verdi
   if (!step) return false;
   try {
     const evaluation = JSON.parse(step.detail) as {evaluatorVersion?: unknown; verdict?: unknown};
-    return evaluation.evaluatorVersion === EVALUATOR_VERSION && evaluation.verdict === verdict;
+    const detail=await getInvestigationDetail(db,actor,projectId,investigationId);
+    return evaluation.evaluatorVersion===EVALUATOR_VERSION&&evaluation.verdict===verdict&&detail.currentVerdict===verdict;
   } catch { return false; }
 }
 
@@ -117,7 +119,7 @@ export async function guidanceRegistry(db: WorkspaceDb, actor: AuthenticatedRequ
       .execute();
     const decisive = investigation.verdict === 'supported' || investigation.verdict === 'contradicted';
     if (decisive && (findings.length === 0 || findings.some(finding => finding.superseded_at !== null) ||
-        !await currentEvaluation(db, investigation.id, investigation.verdict))) {
+        !await currentEvaluation(db,actor,projectId,investigation.id,investigation.verdict))) {
       supersededInvestigations.add(investigation.id);
     }
   }
@@ -355,7 +357,7 @@ export async function compareProjectSnapshots(db: WorkspaceDb, actor: Authentica
         const findings = await db.selectFrom('findings').where('investigation_id','=',chosen.investigationId)
           .select(['superseded_at']).execute();
         // Any invalidated supporting finding conservatively invalidates active comparison.
-        if (findings.length === 0 || findings.some(finding => finding.superseded_at !== null) || !await currentEvaluation(db, chosen.investigationId, verdict)) verdict = null;
+        if (findings.length === 0 || findings.some(finding => finding.superseded_at !== null) || !await currentEvaluation(db,actor,projectId,chosen.investigationId,verdict)) verdict = null;
         else {
           const jobs = await db.selectFrom('investigation_steps')
             .innerJoin('execution_jobs','execution_jobs.id','investigation_steps.job_id')
