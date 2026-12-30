@@ -204,11 +204,11 @@ These are potential integration domains, not claims of completed deployments in 
 
 Use Node.js **24.x**. The reference verification environment used Node 24.21.0.
 
-### Run the public demo locally
+### Run this candidate locally
+
+Use the verified private transfer checkout (not the older public branch). From its repository directory:
 
 ```bash
-git clone --branch alt https://github.com/PrathamKapoor/After-the-Click.git
-cd After-the-Click
 npm ci --ignore-scripts --no-audit --no-fund
 npm --prefix judge-web ci --ignore-scripts --no-audit --no-fund
 npm run build:judge
@@ -219,11 +219,9 @@ Open the loopback URL printed by the server (normally `http://127.0.0.1:4174`). 
 
 ### Run the extended investigation workflow
 
-Start from the [feature-frozen developer branch](https://github.com/PrathamKapoor/After-the-Click/tree/product/next):
+From the **same verified checkout**:
 
 ```bash
-git clone --branch product/next https://github.com/PrathamKapoor/After-the-Click.git atc-next
-cd atc-next
 npm ci --ignore-scripts --no-audit --no-fund
 node scripts/demo-investigation.mjs
 ```
@@ -263,9 +261,9 @@ See the [verification guide](docs/VERIFICATION.md) for opt-in tests and live Coo
 | --- | --- |
 | Public interactive workshop demo | [Available](https://aftertheclick.vercel.app/) |
 | Stable release | [v1.0.0](https://github.com/PrathamKapoor/After-the-Click/releases/tag/v1.0.0) |
-| Extended developer platform | [Build 33 feature-frozen candidate](https://github.com/PrathamKapoor/After-the-Click/tree/product/next) |
+| Extended developer platform | This local candidate; historical [Build 33 public branch](https://github.com/PrathamKapoor/After-the-Click/tree/product/next) |
 | Hosted developer workspace and sign-in | [Separate extended site](https://aftertheclick-next.vercel.app/); deployment revision, OAuth and live Neon acceptance remain separate gates |
-| External application support | Cooked retry experiment verified in isolation; additional fault schedules and independent integrations remain open |
+| External application support | Locally verified pinned Cooked, StudyPilot, independent express/commerce/document targets and seeded synthetic families; consult final scoped matrix |
 | Runner isolation | Local consent, environment allowlist and process limits; full container isolation remains future work |
 
 After the Click complements existing testing, tracing and contract tools. Its focus is linking a reviewed user-facing rule to scoped execution evidence, showing a precise contradiction when one exists and keeping incomplete evidence unresolved. It does not establish universal software correctness or replace complete backend assertions.
@@ -278,7 +276,8 @@ After the Click complements existing testing, tracing and contract tools. Its fo
 | [Verification guide](docs/VERIFICATION.md) | Reproduction and verification commands |
 | [Cooked setup](docs/COOKED.md) | Historical isolated integration and recording provenance |
 | [Portable CLI](docs/PORTABLE-CLI.md) | Reviewed inputs, comparisons and receipts |
-| [Feature inventory](https://github.com/PrathamKapoor/After-the-Click/blob/product/next/FEATURE_MATRIX.md) | Current candidate capabilities and open work |
+| [Build 55–64 guide](docs/campaign-55-64/JUDGE-GUIDE.md) | Judge steps, current boundaries and evidence |
+| [Device and CLI](docs/campaign-55-64/DEVICE-AND-CLI.md) | Private install, Windows/Linux setup |
 | [Final acceptance](https://github.com/PrathamKapoor/After-the-Click/blob/product/next/FINAL_ACCEPTANCE.md) | Build 33 engineering acceptance and exact tested revision |
 | [Known limitations](https://github.com/PrathamKapoor/After-the-Click/blob/product/next/KNOWN_LIMITATIONS.md) | Security, evidence and deployment boundaries |
 | [Deployment handoff](https://github.com/PrathamKapoor/After-the-Click/blob/product/next/DEPLOYMENT_HANDOFF.md) | Extended workspace deployment prerequisites |

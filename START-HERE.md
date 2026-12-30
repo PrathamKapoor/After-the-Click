@@ -1,57 +1,48 @@
-# START-HERE · After the Click release candidate `11e1773` (product/next)
+# Start here: After the Click · local development candidate
 
-## What this is
+This checkout is not deployed. Use the enclosing transfer's START-HERE and
+SHA256SUMS before proceeding. Do not clone the older public product/next branch
+for these builds. The prior release, existing hosted sites and history are
+preserved.
 
-A developer platform that investigates whether the promises software makes to
-its users survive retries: connect a repository, review behavioural
-obligations, launch an authorized investigation, watch a real runner execute
-the bound application, and receive an evidence-backed verdict with explicit
-uncertainty.
+## Windows PowerShell and Linux
+Install Node 24 matching your OS and CPU architecture (Git, Python 3 optional for
+some independent fixtures and transfer verification). Run from this directory:
 
-## Quick start (local, no hosted auth needed)
+~~~sh
+node --version
+node -p "process.arch"
+git status --short --branch
+node scripts/atc-device.mjs diagnose
+node scripts/atc-device.mjs setup
+node scripts/atc-device.mjs test
+node scripts/atc-device.mjs start
+~~~
 
-```sh
-npm ci --ignore-scripts --no-audit --no-fund
-npm --prefix judge-web ci --no-audit --no-fund
-npm --prefix judge-web run build
-node scripts/serve-judge.mjs        # anonymous demo + local product APIs
-# in a second terminal:
-node scripts/demo-investigation.mjs # full investigation workflow, no sign-in
-```
+Open the printed loopback URL. The synthetic workspace is in-memory, and its
+credentials are not production identity. In another terminal in this checkout:
 
-The demo drives: local session → project → source import → discovery →
-typed obligations → execution binding → investigation → **real runner
-execution** → evidence-backed verdict → findings → reproducible report
-(JSON + markdown written to a temp directory).
+~~~sh
+node scripts/atc-device.mjs reset-synthetic-data --confirm
+node scripts/atc-device.mjs stop
+~~~
 
-## Real application (Cooked)
+For the stateless judge specifically, after locked setup, run npm run build:judge
+and npm run dev:judge. The Workshop executes real fresh synthetic SQLite ledgers.
+The Cooked casebook shows recorded local experiments; no payment or hosted external
+execution. See [judge guide](docs/campaign-55-64/JUDGE-GUIDE.md) and [device/CLI
+guide](docs/campaign-55-64/DEVICE-AND-CLI.md).
 
-```sh
-git clone --depth 1 https://github.com/PrathamKapoor/Cooked ../cooked-clone
-(cd ../cooked-clone && npm ci --no-audit --no-fund && node --run dev -- --port 3146)
-node fixtures/cooked-experiment.mjs --base-url http://127.0.0.1:3146 \
-  --data-dir ../cooked-clone/.campus-parties \
-  --app-lib ../cooked-clone/src/lib/pickup.ts
-```
+Full developer CLI quickstart with a new empty output directory and explicit
+synthetic approval:
 
-Verified result: two distinct Confirmed orders from a repeated booking —
-an independently observed retry-safety violation in the real application
-(`docs/campaign/evidence/cooked-real-execution.json`).
+~~~sh
+node scripts/atc.mjs doctor
+node scripts/atc.mjs quickstart ./new-atc-demo --approve-local-synthetic
+~~~
 
-## Hosted product
-
-Sign-in (Google) is deferred and deliberately not required for local use.
-Hosted deployment of `aftertheclick-next.vercel.app` requires an authorized
-Vercel CLI session; see `DEPLOYMENT_STATUS.md`.
-
-## Verification
-
-```sh
-npm run typecheck && npm run lint
-node --test --test-concurrency=2 test/*.test.ts test/*.test.mjs
-node scripts/verify-browser.mjs --timeout=120000 --workers=2 --reporter=line
-node scripts/smoke-workspace.mjs   # with the preview server running
-```
-
-Current counts: 267 tests · 260 pass / 0 fail / 7 skipped; browser 31 pass /
-6 skipped; smoke 7/7.
+Verify the exact candidate release via the final transfer's evidence ledger. Old
+root SHA256SUMS.txt describes earlier historical captures, not current file
+integrity; use the enclosing SHA256SUMS.txt for transfer verification.
+Do not publish, deploy or migrate a hosted service from setup. See the manual-only
+[publication guide](docs/campaign-55-64/PUBLICATION-MANUAL.md).
