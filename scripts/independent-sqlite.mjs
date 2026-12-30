@@ -24,10 +24,16 @@ export function scopedRead(config, workDir, before=false) {
   if (!statSync(filename).isFile()) throw new Error('collector is not a database file');
   const db = new DatabaseSync(filename, {readOnly:true});
   try {
+    // Only actual main-schema ordinary tables are durable witnesses. Views can
+    // fabricate or suppress records; virtual/shadow tables are not reviewed here.
+    quoted(config.table);
+    const table = db.prepare("SELECT type,wr FROM pragma_table_list WHERE schema='main' AND name = ? COLLATE NOCASE").all(config.table);
+    if (table.length !== 1 || table[0].type !== 'table') throw new Error(/^rowid$/i.test(config.idColumn) ? 'implicit SQLite rowid unavailable or shadowed' : 'collector requires an ordinary durable table');
+    const equalText = column => '(typeof('+quoted(column)+") = 'text' AND "+quoted(column)+' COLLATE BINARY = ?)';
     let rows;
     if (config.jsonState) {
       const j = config.jsonState;
-      const selected = db.prepare('SELECT ' + quoted(j.payloadColumn) + ' AS payload FROM ' + quoted(config.table) + ' WHERE ' + quoted(j.keyColumn) + ' = ? LIMIT 2').all(j.key);
+      const selected = db.prepare('SELECT ' + quoted(j.payloadColumn) + ' AS payload FROM ' + quoted(config.table) + ' WHERE ' + equalText(j.keyColumn) + ' LIMIT 2').all(j.key);
       if (selected.length !== 1) throw new Error('state key absent or ambiguous');
       const payload = JSON.parse(selected[0].payload);
       const values = payload?.[j.array];
@@ -41,20 +47,19 @@ export function scopedRead(config, workDir, before=false) {
         // An implicit SQLite rowid is a genuine stable record identity within
         // this read boundary, but an explicit shadow column or WITHOUT ROWID
         // table cannot establish that meaning. Do not fall back to receipt IDs.
-        const table = db.prepare("SELECT type,wr FROM pragma_table_list WHERE schema='main' AND name = ? COLLATE NOCASE").all(config.table);
         const columns = db.prepare("SELECT name FROM pragma_table_xinfo(?, 'main')").all(config.table);
         if (table.length !== 1 || table[0].type !== 'table' || table[0].wr !== 0 ||
             columns.some(column => String(column.name).toLowerCase() === 'rowid'))
           throw new Error('implicit SQLite rowid unavailable or shadowed');
         identity = 'CAST(rowid AS TEXT)';
       }
-      rows = config.fixedScope ? db.prepare('SELECT ' + identity + ' AS __atc_identity FROM ' + quoted(config.table) + ' WHERE ' + quoted(config.correlationColumn) + ' = ? AND ' + quoted(config.fixedScope.column) + ' = ? LIMIT 10001').all(config.correlationKey,config.fixedScope.value) : db.prepare('SELECT ' + identity + ' AS __atc_identity FROM ' + quoted(config.table) + ' WHERE ' + quoted(config.correlationColumn) + ' = ? LIMIT 10001').all(config.correlationKey);
+      rows = config.fixedScope ? db.prepare('SELECT ' + identity + ' AS __atc_identity FROM ' + quoted(config.table) + ' WHERE ' + equalText(config.correlationColumn) + ' AND ' + equalText(config.fixedScope.column) + ' LIMIT 10001').all(config.correlationKey,config.fixedScope.value) : db.prepare('SELECT ' + identity + ' AS __atc_identity FROM ' + quoted(config.table) + ' WHERE ' + equalText(config.correlationColumn) + ' LIMIT 10001').all(config.correlationKey);
       if (rows.length > 10000) throw new Error('collector row limit exceeded');
     }
     const ids = new Set();
     return rows.map(row => {
       const id = config.jsonState ? row[config.idColumn] : row.__atc_identity;
-      if ((typeof id !== 'string' && typeof id !== 'number') || String(id).length === 0 || ids.has(String(id))) throw new Error('missing or duplicate durable identity');
+      if ((typeof id !== 'string' && !Number.isSafeInteger(id)) || String(id).trim().length === 0 || String(id).trim() !== String(id) || ids.has(String(id))) throw new Error('missing or duplicate durable identity');
       ids.add(String(id));
       // Evidence needs identities, not unrestricted target data.
       return {id:String(id)};

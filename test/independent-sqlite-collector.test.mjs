@@ -23,3 +23,13 @@ test('runner-owned readback binds scoped rows to independent database and fixed 
   assert.throws(()=>scopedRead({...config,table:'records; DROP TABLE records'},root),/identifier/);
   writeFileSync(script,'changed');assert.equal(verifyScript(config,['node',script]),false);
 });
+
+test('durable collector refuses synthesized SQL views and excludes case-insensitive foreign keys', t=>{
+  const dir=mkdtempSync(join(tmpdir(),'collector-table-scope-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const db=new DatabaseSync(join(dir,'probe.db'));
+  db.exec("CREATE TABLE records(id TEXT,request_id TEXT COLLATE NOCASE,customer TEXT COLLATE NOCASE); INSERT INTO records VALUES ('one','intent-A','customer-A'),('foreign-key','INTENT-A','customer-A'),('foreign-owner','intent-A','CUSTOMER-A'); CREATE VIEW phantom AS SELECT 'fake' AS id,'intent-A' AS request_id,'customer-A' AS customer;");
+  db.close();
+  const config={kind:'sqlite-readback-v1',file:'probe.db',table:'records',idColumn:'id',correlationColumn:'request_id',correlationKey:'intent-A',operation:'checkout',fixedScope:{column:'customer',value:'customer-A'}};
+  assert.throws(()=>scopedRead({...config,table:'phantom'},dir),/ordinary durable table/);
+  assert.deepEqual(scopedRead(config,dir),[{id:'one'}]);
+});
