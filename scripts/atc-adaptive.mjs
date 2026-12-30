@@ -25,7 +25,8 @@ try{
     else if(verb==='cancel')result=cancelAdaptive(dir);
     else if(verb==='resume')result=await advanceAdaptive(dir);
     else if(verb==='run'){
-      result=statusAdaptive(dir);
+      // Inspect persisted deadline even while stopped for an optional source.
+      result=await advanceAdaptive(dir);
       // Always bounded even with a busy peer. Queued reads do not consume
       // budget while waiting; absolute persisted deadline is authoritative.
       const stop=Date.now()+5000;
