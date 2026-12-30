@@ -22,7 +22,7 @@ test('cancelled case reconciliation independently observes committed rows and ne
  await db.insertInto('source_snapshots').values({id:'snap',project_id:'project',digest:'a'.repeat(64),file_count:1,byte_count:1,origin:'upload',repository_ref:null,created_by:'owner',created_at:now}).execute();
  await db.insertInto('obligations').values({id:'obl',project_id:'project',snapshot_id:'snap',kind:'at_most_once',predicate:'{}',title:'At most one',description:'reviewed',required_evidence:'[]',limitations:'[]',review_state:'approved',revision_digest:'a'.repeat(64),created_at:now,updated_at:now}).execute();
  await db.insertInto('runner_registrations').values({id:'runner',project_id:'project',credential_hash:'h',capabilities:'[]',status:'active',expires_at:new Date(Date.now()+60000).toISOString(),created_by:'owner',created_at:now}).execute();
- const config={kind:'sqlite-readback-v1',file,table:'orders',idColumn:'id',correlationColumn:'request_id',correlationKey:'key',operation:'order',collectorId:'reader'};
+ const config={kind:'sqlite-readback-v1',file,table:'orders',idColumn:'id',correlationColumn:'request_id',correlationKey:'key',operation:'order',collectorId:'reader',scriptSha256:'b'.repeat(64)};
  const manifest=JSON.stringify({revisionDigest:'a'.repeat(64),steps:[{argv:['node'],producesEvidence:[{collector:'sqlite',effectId:'effect',uri:JSON.stringify(config)}]}]});
  await db.insertInto('execution_jobs').values({id:'job',project_id:'project',runner_id:'runner',kind:'comparison',manifest,manifest_digest:createHash('sha256').update(manifest).digest('hex'),status:'cancelled',requested_by:'owner',requested_at:now,leased_at:now,completed_at:now}).execute();
  await db.insertInto('investigations_ext').values({id:'inv',project_id:'project',obligation_id:'obl',status:'cancelled',checkpoint:JSON.stringify({phase:'awaiting_runner',jobId:'job'}),requested_by:'owner',created_at:now,updated_at:now}).execute();
@@ -42,4 +42,14 @@ test('cancelled case reconciliation independently observes committed rows and ne
  assert.equal((await db.selectFrom('execution_jobs').where('id','=','job').select('status').executeTakeFirst()).status,'cancelled');
  assert.equal((await db.selectFrom('evidence_records').selectAll().execute()).length,0,'separate receipt must not publish normal evidence');
  assert.equal(target.prepare('SELECT count(*) AS n FROM orders').get().n,2);
+ // Corrupt stored receipt must preserve terminal history label but never supply
+ // a positive observed durable effect or turn malformed JSON into HTTP 500.
+ await db.updateTable('cancellation_reconciliations').set({receipt_json:'{broken'}).where('id','=',allowed.id).execute();
+ const corrupted=await getCancellationReceipt(db,actor,'project','inv');
+ assert.equal(corrupted.durableTargetEffect,'unknown');assert.equal(corrupted.reconciliations[0].status,'observed');
+ assert.equal(corrupted.reconciliations[0].receiptIntegrity,'invalid');assert.equal(corrupted.reconciliations[0].receipt,null);
+ const brokenManifest='{invalid';
+ await db.updateTable('execution_jobs').set({manifest:brokenManifest,manifest_digest:createHash('sha256').update(brokenManifest).digest('hex')}).where('id','=','job').execute();
+ const unavailable=await getCancellationReceipt(db,actor,'project','inv');assert.deepEqual(unavailable.availableCollectors,[]);
+ await assert.rejects(approveCancellationReconciliation(db,actor,'project','inv',{consent:true,collectorId:'reader'}));
 });

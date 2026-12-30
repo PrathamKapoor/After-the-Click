@@ -21,7 +21,7 @@ export function executeApprovedReconciliation(request,{env=process.env}={}){
      rows=scopedRead(config,dirname(config.file));
    }else if(scope.kind==='postgres-readback-v1')rows=scopedPostgresRead(config,{env});
    else throw new Error('Unsupported reconciliation collector');
-   return {scopeDigest:hash,status:'observed',observedAt:new Date().toISOString(),recordIds:rows.map(x=>x.id)};
+   return {scopeDigest:hash,status:'observed',collectorProtocol:scope.kind,observedAt:new Date().toISOString(),recordIds:rows.map(x=>x.id)};
  }catch{return {scopeDigest:hash,status:'unavailable',observedAt:new Date().toISOString()};}
 }
 

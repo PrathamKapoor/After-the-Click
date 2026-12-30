@@ -11,19 +11,20 @@ async function cancelledCase(db:WorkspaceDb,projectId:string,invId:string){
  const inv=await db.selectFrom('investigations_ext').where('project_id','=',projectId).where('id','=',invId).selectAll().executeTakeFirst();
  if(!inv)throw new WorkspaceError('not-found','Investigation not found',404);
  if(inv.status!=='cancelled')throw new WorkspaceError('invalid-input','Reconciliation is only for cancelled investigations',400);
- const checkpoint=JSON.parse(inv.checkpoint??'{}');
+ let checkpoint:Record<string,unknown>={};try{checkpoint=JSON.parse(inv.checkpoint??'{}')??{};}catch{/* malformed prior checkpoint cannot establish a job */}
  const job=typeof checkpoint.jobId==='string'?await db.selectFrom('execution_jobs').where('project_id','=',projectId).where('id','=',checkpoint.jobId).selectAll().executeTakeFirst():undefined;
  return {inv,job};
 }
 function scopesFor(job:{manifest:string;manifest_digest:string}|undefined):Scope[]{
  if(!job||digest(job.manifest)!==job.manifest_digest)return [];
- const manifest=JSON.parse(job.manifest);
+ let manifest:any;try{manifest=JSON.parse(job.manifest);}catch{return [];}
+ if(!manifest||typeof manifest.revisionDigest!=='string'||! /^[a-f0-9]{64}$/.test(manifest.revisionDigest)||!Array.isArray(manifest.steps))return [];
  const scopes:Scope[]=[];
- for(const step of manifest.steps??[])for(const d of step.producesEvidence??[]){
-   if(!['sqlite','postgres'].includes(d.collector)||!text(d.effectId))continue;
+ for(const step of manifest.steps)for(const d of Array.isArray(step?.producesEvidence)?step.producesEvidence:[]){
+   if(!d||!['sqlite','postgres'].includes(d.collector)||!text(d.effectId))continue;
    try{
      const config=JSON.parse(d.uri);
-     if(!['sqlite-readback-v1','postgres-readback-v1'].includes(config.kind)||!text(config.operation)||!text(config.correlationKey))continue;
+     if(!config||config.kind!==(d.collector==='sqlite'?'sqlite-readback-v1':'postgres-readback-v1')||!text(config.operation)||!text(config.correlationKey)||! /^[a-f0-9]{64}$/.test(config.scriptSha256??''))continue;
      const collectorId=config.collectorId??d.collector;
      if(!text(collectorId))continue;
      // Relative SQLite scratch may already be gone; never resurrect it or
@@ -35,17 +36,37 @@ function scopesFor(job:{manifest:string;manifest_digest:string}|undefined):Scope
  }
  return scopes;
 }
+function readReceipt(row:{status:string;receipt_json:string|null;receipt_digest:string|null;scope_json:string;scope_digest:string;collector_id:string;observed_at:string|null}) {
+ if(!row.receipt_json&&!row.receipt_digest&&row.status==='approved')return {receipt:null,receiptIntegrity:'not-present' as const};
+ try{
+  if(!row.receipt_json||!row.receipt_digest||digest(row.receipt_json)!==row.receipt_digest||digest(row.scope_json)!==row.scope_digest)throw Error();
+  const receipt=JSON.parse(row.receipt_json),scope=JSON.parse(row.scope_json);
+  if(!receipt||!scope||receipt.status!==row.status||receipt.scopeDigest!==row.scope_digest||receipt.collectorId!==row.collector_id||receipt.collectorId!==scope.collectorId||
+   receipt.effectId!==scope.effectId||receipt.revisionDigest!==scope.revisionDigest||receipt.operation!==scope.operation||receipt.correlationKey!==scope.correlationKey||
+   receipt.observedAt!==row.observed_at||receipt.rollbackGuaranteed!==false||!Array.isArray(receipt.recordIds))throw Error();
+  if(row.status==='observed'&&(receipt.collectorProtocol!==scope.kind||receipt.rowCount!==receipt.recordIds.length||receipt.recordIds.some((v:unknown)=>!text(v))||new Set(receipt.recordIds).size!==receipt.recordIds.length))throw Error();
+  if(row.status==='unavailable'&&(receipt.rowCount!==null||receipt.recordIds.length!==0))throw Error();
+  return {receipt,receiptIntegrity:'verified' as const};
+ }catch{return {receipt:null,receiptIntegrity:'invalid' as const};}
+}
 export async function getCancellationReceipt(db:WorkspaceDb,actor:AuthenticatedRequest,projectId:string,invId:string){
  await requireProjectMembership(db,actor.user.id,projectId);
  const {inv,job}=await cancelledCase(db,projectId,invId);
- const reconciliations=await db.selectFrom('cancellation_reconciliations').where('project_id','=',projectId).where('investigation_id','=',invId).select(['id','collector_id','status','approved_at','observed_at','receipt_json','receipt_digest']).orderBy('approved_at','desc').limit(100).execute();
+ const reconciliations=await db.selectFrom('cancellation_reconciliations').where('project_id','=',projectId).where('investigation_id','=',invId).select(['id','collector_id','status','approved_at','observed_at','receipt_json','receipt_digest','scope_json','scope_digest','job_id','runner_id']).orderBy('approved_at','desc').limit(100).execute();
+ const currentScopes=scopesFor(job);
+ const records=reconciliations.map(r=>{
+   const parsed=readReceipt(r);
+   const scoped=!!job&&r.job_id===job.id&&r.runner_id===job.runner_id&&currentScopes.some(scope=>JSON.stringify(scope)===r.scope_json);
+   return {id:r.id,collectorId:r.collector_id,status:r.status,approvedAt:r.approved_at,observedAt:r.observed_at,receiptDigest:r.receipt_digest,
+     ...(parsed.receiptIntegrity==='verified'&&!scoped?{receipt:null,receiptIntegrity:'scope-unavailable' as const}:parsed)};
+ });
  // A completed/historic cancellation cannot claim rollback, cleanup or
  // process termination merely from control-plane state.
  return {version:1,investigationId:inv.id,status:'cancelled',cancelRequested:true,executionStopped:job&&!job.leased_at?'not-started':'unknown',
-   evidencePublicationStopped:true,durableTargetEffect:reconciliations.some(r=>r.status==='observed'&&JSON.parse(r.receipt_json??'{}').rowCount>0)?'observed':'unknown',
+   evidencePublicationStopped:true,durableTargetEffect:records.some(r=>r.status==='observed'&&r.receiptIntegrity==='verified'&&r.receipt?.rowCount>0)?'observed':'unknown',
    cleanup:'unknown',compensation:'unavailable',rollbackGuaranteed:false,
-   availableCollectors:job?.runner_id?scopesFor(job).map(s=>({collectorId:s.collectorId,kind:s.kind,effectId:s.effectId})):[],
-   reconciliations:reconciliations.map(r=>({id:r.id,collectorId:r.collector_id,status:r.status,approvedAt:r.approved_at,observedAt:r.observed_at,receipt:r.receipt_json?JSON.parse(r.receipt_json):null,receiptDigest:r.receipt_digest}))};
+   availableCollectors:job?.runner_id?currentScopes.map(s=>({collectorId:s.collectorId,kind:s.kind,effectId:s.effectId})):[],
+   reconciliations:records};
 }
 export async function approveCancellationReconciliation(db:WorkspaceDb,actor:AuthenticatedRequest,projectId:string,invId:string,input:unknown){
  const member=await requireProjectMembership(db,actor.user.id,projectId);
@@ -67,6 +88,8 @@ async function readRequest(db:WorkspaceDb,identity:RunnerIdentity,id:string){
  const row=await db.selectFrom('cancellation_reconciliations').where('id','=',id).where('project_id','=',identity.projectId).where('runner_id','=',identity.runnerId).selectAll().executeTakeFirst();
  if(!row)throw new WorkspaceError('not-found','Reconciliation not found',404);
  if(digest(row.scope_json)!==row.scope_digest)throw new WorkspaceError('invalid-input','Reconciliation scope integrity failed',400);
+ const {job}=await cancelledCase(db,row.project_id,row.investigation_id);
+ if(!job||job.id!==row.job_id||job.runner_id!==row.runner_id||!scopesFor(job).some(s=>JSON.stringify(s)===row.scope_json))throw new WorkspaceError('invalid-input','Original approved collector scope unavailable or changed',400);
  return row;
 }
 export async function getApprovedReconciliation(db:WorkspaceDb,identity:RunnerIdentity,id:string){
@@ -84,8 +107,9 @@ export async function recordCancellationReconciliation(db:WorkspaceDb,identity:R
  const time=typeof body.observedAt==='string'?Date.parse(body.observedAt):NaN;
  if(!Number.isFinite(time)||time<Date.parse(row.approved_at)||time>Date.now()+5000)throw new WorkspaceError('invalid-input','Reconciliation timestamp outside approval window',400);
  const scope=JSON.parse(row.scope_json) as Scope;
- const result:{status:string;rowCount:number|null;recordIds:string[];operation:string;correlationKey:string;effectId:string;revisionDigest:string;collectorId:string;scopeDigest:string;observedAt:string;rollbackGuaranteed:false;executionStopped:'unknown';cleanup:'unknown';compensation:'unavailable'}={status:String(body.status),rowCount:null,recordIds:[],operation:scope.operation,correlationKey:scope.correlationKey,effectId:scope.effectId,revisionDigest:scope.revisionDigest,collectorId:scope.collectorId,scopeDigest:row.scope_digest,observedAt:new Date(time).toISOString(),rollbackGuaranteed:false,executionStopped:'unknown',cleanup:'unknown',compensation:'unavailable'};
+ const result:{status:string;rowCount:number|null;recordIds:string[];operation:string;correlationKey:string;effectId:string;revisionDigest:string;collectorId:string;collectorProtocol:string;scopeDigest:string;observedAt:string;rollbackGuaranteed:false;executionStopped:'unknown';cleanup:'unknown';compensation:'unavailable'}={status:String(body.status),rowCount:null,recordIds:[],operation:scope.operation,correlationKey:scope.correlationKey,effectId:scope.effectId,revisionDigest:scope.revisionDigest,collectorId:scope.collectorId,collectorProtocol:scope.kind,scopeDigest:row.scope_digest,observedAt:new Date(time).toISOString(),rollbackGuaranteed:false,executionStopped:'unknown',cleanup:'unknown',compensation:'unavailable'};
  if(body.status==='observed'){
+  if(body.collectorProtocol!==scope.kind)throw new WorkspaceError('invalid-input','Independent collector protocol mismatch',400);
   if(!Array.isArray(body.recordIds)||body.recordIds.length>10000||body.recordIds.some(v=>!text(v))||new Set(body.recordIds).size!==body.recordIds.length)throw new WorkspaceError('invalid-input','Scoped distinct record IDs required',400);
   result.recordIds=[...body.recordIds].sort();result.rowCount=result.recordIds.length;
  }
