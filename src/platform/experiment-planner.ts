@@ -5,12 +5,12 @@
 import type { ObligationKind } from './obligations.ts';
 
 export const EXPERIMENT_SCENARIOS = [
-  'sequential-retry', 'double-click', 'request-timeout', 'response-loss', 'precommit-failure',
+  'normal-success', 'sequential-retry', 'double-click', 'request-timeout', 'response-loss', 'precommit-failure',
   'concurrent-retries', 'delayed-processing', 'partial-failure', 'worker-restart',
   'repeated-webhook', 'database-rollback'
 ] as const;
 export type ExperimentScenario = typeof EXPERIMENT_SCENARIOS[number];
-export const EVIDENCE_KINDS = ['durable-records','response','retry-pair','terminal','job-records','delivery','before-after','fault-observation','restart-checkpoint'] as const;
+export const EVIDENCE_KINDS = ['durable-records','response','retry-pair','terminal','job-records','delivery','before-after','fault-observation','restart-checkpoint','dispatch-overlap'] as const;
 export type PlannerEvidenceKind = typeof EVIDENCE_KINDS[number];
 export type ExperimentBudget = { steps:number; costCents:number; timeoutMs:number };
 export type ExactExperimentScope = { effectId:string; operation:string; revisionDigest:string };
@@ -62,12 +62,13 @@ const BASE_EVIDENCE:Record<ObligationKind,readonly PlannerEvidenceKind[]> = {
   unsafe_retry_guidance:['durable-records','retry-pair','terminal']
 };
 const FAULT_EVIDENCE:Record<ExperimentScenario,readonly PlannerEvidenceKind[]> = {
+  'normal-success':['response'],
   'sequential-retry':['retry-pair'],
-  'double-click':['retry-pair'],
+  'double-click':['retry-pair','dispatch-overlap'],
   'request-timeout':['retry-pair','fault-observation'],
   'response-loss':['retry-pair','fault-observation'],
   'precommit-failure':['fault-observation'],
-  'concurrent-retries':['retry-pair','fault-observation'],
+  'concurrent-retries':['retry-pair','dispatch-overlap'],
   'delayed-processing':['fault-observation'],
   'partial-failure':['fault-observation'],
   'worker-restart':['restart-checkpoint','fault-observation'],
@@ -84,6 +85,7 @@ const PREFERENCE:Record<ObligationKind,readonly ExperimentScenario[]> = {
   unsafe_retry_guidance:['response-loss','request-timeout','precommit-failure','partial-failure','delayed-processing','sequential-retry']
 };
 const HYPOTHESIS:Record<ExperimentScenario,string> = {
+  'normal-success':'A successful operation should establish its reviewed durable effect.',
   'sequential-retry':'Two sequential attempts carrying the same identity may duplicate effects or return inconsistent outcomes.',
   'double-click':'A repeated user action may create an unintended second effect.',
   'request-timeout':'A timeout may hide a committed operation and make retry guidance unsafe.',

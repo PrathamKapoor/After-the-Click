@@ -2,6 +2,7 @@
  * not authority to query a database. Never infer a file or query from stdout. */
 export interface SqliteReadback {
   kind: 'sqlite-readback-v1';
+  collectorId?:string;
   file: string;
   table: string;
   idColumn: string;
@@ -30,6 +31,42 @@ export function approvedReadback(raw: string, correlationKey: string, operation:
   } catch { return undefined; }
 }
 
+export interface PostgresReadback {
+  kind:'postgres-readback-v1';collectorId:string;host:'127.0.0.1';port:number;
+  database:string;user:string;schema:string;table:string;idColumn:string;correlationColumn:string;
+  correlationKey:string;operation:string;scriptSha256:string;stateColumn?:string;
+}
+export type IndependentReadback=SqliteReadback|PostgresReadback;
+/** Independent readback declarations share the exact reviewed effect and
+ * operation but retain distinct collector identities and observation receipts. */
+export function approvedReadbacks(raw:string, correlationKey:string,operation:string):IndependentReadback[] {
+  try {
+    const value=JSON.parse(raw);
+    if(value?.readbacks===undefined){
+      const single=approvedReadback(raw,correlationKey,operation);
+      return single?[single]:[];
+    }
+    if(value.version!==1||value.sqlite!==undefined||!Array.isArray(value.readbacks)||value.readbacks.length>5)return [];
+    const ids=new Set<string>(), configs:IndependentReadback[]=[];
+    for(const entry of value.readbacks) {
+      if(!entry||!['sqlite','postgres'].includes(entry.kind)||!identifier(entry.id)||ids.has(entry.id))return [];
+      ids.add(entry.id);
+      if(entry.kind==='postgres'){
+        if(entry.host!=='127.0.0.1'||!Number.isInteger(entry.port)||entry.port<1024||entry.port>65535||
+          ![entry.database,entry.user,entry.schema,entry.table,entry.idColumn,entry.correlationColumn].every(identifier)||
+          (entry.stateColumn!==undefined&&!identifier(entry.stateColumn))||typeof value.scriptSha256!=='string'||! /^[a-f0-9]{64}$/.test(value.scriptSha256))return [];
+        configs.push({kind:'postgres-readback-v1',collectorId:entry.id,host:'127.0.0.1',port:entry.port,database:entry.database,user:entry.user,schema:entry.schema,table:entry.table,idColumn:entry.idColumn,correlationColumn:entry.correlationColumn,correlationKey,operation,scriptSha256:value.scriptSha256,...(entry.stateColumn?{stateColumn:entry.stateColumn}:{})});
+        continue;
+      }
+      const parsed=approvedReadback(JSON.stringify({version:1,scriptSha256:value.scriptSha256,sqlite:entry}),correlationKey,operation);
+      if(!parsed)return [];
+      configs.push({...parsed,collectorId:entry.id});
+    }
+    return configs;
+  }catch{return [];}
+}
+export const DIRECT_SCENARIOS=['normal-success','sequential-retry','double-click','concurrent-retries','response-loss','precommit-failure'] as const;
+export type DirectScenario=typeof DIRECT_SCENARIOS[number];
 export interface HttpReadback {
   kind:'http-readback-v1';
   baseUrl:string;
@@ -42,6 +79,8 @@ export interface HttpReadback {
   outcomeIdField:string;
   body:Record<string,unknown>;
   timeoutMs:number;
+  scenario?:DirectScenario;
+  faultAdapter?:'runner-withhold-after-commit-v1'|'fixture-precommit-reject-v1';
 }
 export function approvedHttp(raw:string,endpointsRaw:string,correlationKey:string,operation:string):HttpReadback|undefined {
   try {
@@ -57,8 +96,12 @@ export function approvedHttp(raw:string,endpointsRaw:string,correlationKey:strin
     if(!/^\/[A-Za-z0-9_/-]{1,200}$/.test(h.endpoint) || h.endpoint.startsWith('//') || h.endpoint.includes('//'))return undefined;
     const endpoints=JSON.parse(endpointsRaw);
     if(!Array.isArray(endpoints) || !endpoints.includes('POST '+h.endpoint))return undefined;
+    if(h.scenario!==undefined&&!DIRECT_SCENARIOS.includes(h.scenario))return undefined;
+    if(h.scenario==='response-loss'&&h.faultAdapter!=='runner-withhold-after-commit-v1')return undefined;
+    if(h.scenario==='precommit-failure'&&h.faultAdapter!=='fixture-precommit-reject-v1')return undefined;
+    if(h.faultAdapter!==undefined&&!['response-loss','precommit-failure'].includes(h.scenario)) return undefined;
     const bodyBytes=Buffer.byteLength(JSON.stringify(h.body));
     if(bodyBytes>16384 || !Number.isFinite(h.timeoutMs) || h.timeoutMs<100 || h.timeoutMs>10000)return undefined;
-    return {kind:'http-readback-v1',baseUrl:u.origin,endpoint:h.endpoint,operation,correlationKey,...(correlationField?{correlationField}:{correlationHeader}),...(h.responseCorrelationField?{responseCorrelationField:h.responseCorrelationField}:{}),outcomeIdField:h.outcomeIdField,body:h.body,timeoutMs:h.timeoutMs};
+    return {kind:'http-readback-v1',baseUrl:u.origin,endpoint:h.endpoint,operation,correlationKey,...(correlationField?{correlationField}:{correlationHeader}),...(h.responseCorrelationField?{responseCorrelationField:h.responseCorrelationField}:{}),outcomeIdField:h.outcomeIdField,body:h.body,timeoutMs:h.timeoutMs,...(h.scenario?{scenario:h.scenario}:{}),...(h.faultAdapter?{faultAdapter:h.faultAdapter}:{})};
   }catch{return undefined;}
 }

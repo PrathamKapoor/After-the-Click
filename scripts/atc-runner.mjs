@@ -10,12 +10,12 @@
 //   - evidence records collected from declared collectors only
 //   - cleanup of temporary directories created for a job
 // The runner never receives host credentials beyond its own bearer token and
-// never writes outside its declared work directory.
-import { spawn } from 'node:child_process';
+// trusted-local mode cannot guarantee filesystem/network isolation; container-required fails closed.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { verifyScript, scopedRead } from './independent-sqlite.mjs';
 
 const controlPlane = process.env.ATC_CONTROL_PLANE;
@@ -29,6 +29,11 @@ if (!controlPlane || !runnerToken) {
 }
 
 const capabilities = ['node', 'exec-manifest', 'evidence-v1'];
+const {probeIsolationCapabilities,runIsolatedStep}=await import('./runner-isolation.mjs');
+const {scopedPostgresRead,postgresCapability}=await import('./independent-postgres.mjs');
+console.log('Runner capabilities',JSON.stringify({isolation:probeIsolationCapabilities(),postgres:postgresCapability()}));
+const readScoped=(config,workDir,before=false)=>config.kind==='postgres-readback-v1'?scopedPostgresRead(config):scopedRead(config,workDir,before);
+const approvedScript=(config,argv)=>config.kind==='postgres-readback-v1'?typeof argv[1]==='string'&&createHash('sha256').update(readFileSync(argv[1])).digest('hex')===config.scriptSha256:verifyScript(config,argv);
 
 async function api(path, body, method = 'POST') {
   const response = await fetch(controlPlane.replace(/\/$/, '') + path, {
@@ -45,50 +50,6 @@ async function api(path, body, method = 'POST') {
 
 let cancelledJobs = new Set();
 
-async function runStep(step, workDir, budget, jobId) {
-  return await new Promise(resolve => {
-    let settled = false;
-    let cancelTimer;
-    const finish = outcome => { if (!settled) { settled = true; clearInterval(cancelTimer); resolve(outcome); } };
-    const timeoutMs = Math.min(step.timeoutMs ?? 120000, budget.remainingMs);
-    // Build 22 · least-privilege execution environment: the manifest process
-    // receives only an explicit allowlist plus runner-scoped variables — never
-    // the runner's own credentials, platform tokens or host secrets.
-    const allowlist = (process.env.RUNNER_ENVIRONMENT_ALLOWLIST ?? 'PATH,SYSTEMROOT,SYSTEMDRIVE,COMSPEC,TEMP,TMP,APPDATA,LOCALAPPDATA,NODE_OPTIONS')
-      .split(',').map(name => name.trim()).filter(Boolean);
-    const sanitizedEnv = {};
-    for (const name of allowlist) {
-      if (process.env[name] !== undefined && !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL/i.test(name)) sanitizedEnv[name] = process.env[name];
-    }
-    sanitizedEnv.ATC_RUNNER = '1';
-    sanitizedEnv.ATC_WORK_DIR = workDir;
-    const child = spawn(step.argv[0], step.argv.slice(1), {
-      cwd: workDir,
-      env: sanitizedEnv,
-      stdio: ['ignore', 'pipe', 'pipe']
-    });
-    let stdout = '';
-    let stderr = '';
-    const cap = step.maxBufferBytes ?? budget.maxBufferBytes;
-    child.stdout.on('data', chunk => { if (stdout.length < cap) stdout += chunk.toString('utf8'); });
-    child.stderr.on('data', chunk => { if (stderr.length < cap) stderr += chunk.toString('utf8'); });
-    cancelTimer = setInterval(()=>{ if(cancelledJobs.has(jobId)){child.kill('SIGKILL');finish({ok:false,failure:'runner lease lost or cancelled'});} },100);
-    const timer = setTimeout(() => { child.kill('SIGKILL'); finish({ ok: false, failure: 'step timeout after ' + timeoutMs + ' ms' }); }, timeoutMs);
-    child.on('error', error => { clearTimeout(timer); finish({ ok: false, failure: 'spawn failed: ' + error.message }); });
-    child.on('exit', code => {
-      clearTimeout(timer);
-      if (settled) return;
-      const ok = code === 0;
-      finish({
-        ok,
-        failure: ok ? undefined : 'step exited with code ' + code + (stderr ? ': ' + stderr.slice(0, 500) : ''),
-        stdout: stdout.slice(0, 8192),
-        stderr: stderr.slice(0, 8192)
-      });
-    });
-  });
-}
-
 async function executeJob(job) {
   const manifest = job.manifest;
   const workDir = mkdtempSync(join(tmpdir(), 'atc-runner-'));
@@ -100,26 +61,35 @@ async function executeJob(job) {
       if (cancelledJobs.has(job.id)) return { ok: false, failure: 'cancelled before step execution', evidence };
       const readbacks = [];
       for (const declaration of step.producesEvidence ?? []) {
-        if (declaration.collector !== 'sqlite') continue;
+        if (!['sqlite','postgres'].includes(declaration.collector)) continue;
         try {
           const config = JSON.parse(declaration.uri);
-          if (!verifyScript(config, step.argv)) return {ok:false,failure:'approved script digest mismatch',evidence};
-          readbacks.push({declaration, config, before:scopedRead(config, workDir, true)});
+          if (!approvedScript(config, step.argv)) return {ok:false,failure:'approved script digest mismatch',evidence};
+          readbacks.push({declaration, config, before:readScoped(config, workDir, true),observedAtBefore:new Date().toISOString()});
         } catch (error) {
           console.error('Independent collector unavailable:', String(error.message ?? error));
+          evidence.push({collector:'events',scope:declaration.scope,completeness:'unknown',sourceIdentity:manifest.revisionDigest,runId:job.id,effectId:declaration.effectId,payload:{event:'collector-unavailable',reason:'before observation unavailable'}});
         }
       }
       const began = Date.now();
       const direct = (step.producesEvidence ?? []).find(d=> d.collector === 'http');
       let outcome;
       let independentAttempts = false;
+      if(manifest.isolation?.mode==='container-required'&&direct)return {ok:false,failure:'Direct HTTP does not support required container isolation; no requests sent',evidence};
       if (direct) {
         // Direct mode uses only reviewed loopback requests, not the child script.
         try {
           const config=JSON.parse(direct.uri);
-          if (2*config.timeoutMs > Math.min(step.timeoutMs ?? Infinity,budget.remainingMs)) throw new Error('approved HTTP pair exceeds execution budget');
+          if ((config.scenario==='normal-success'?1:2)*config.timeoutMs > Math.min(step.timeoutMs ?? Infinity,budget.remainingMs)) throw new Error('approved HTTP pair exceeds execution budget');
           const {observeHttpAttempts} = await import('./independent-http.mjs');
-          const payload=await observeHttpAttempts(config);
+          const payload=await observeHttpAttempts(config,{
+            isCancelled:()=>cancelledJobs.has(job.id),
+            observeBoundary:async()=>({observedAt:new Date().toISOString(),collectors:await Promise.all(readbacks.map(async ({config:c,before})=>{
+              if(before.length!==0)throw new Error('Foreign preexisting observation');
+              const rows=readScoped(c,workDir);
+              return {id:c.collectorId??'sqlite',rows:rows.length,identityDigest:createHash('sha256').update(JSON.stringify(rows.map(row=>row.id).sort())).digest('hex')};
+            }))})
+          });
           independentAttempts=true;
           evidence.push({collector:'http',scope:direct.scope,completeness:'partial',sourceIdentity:manifest.revisionDigest,runId:job.id,effectId:direct.effectId,payload});
           outcome={ok:true};
@@ -128,7 +98,7 @@ async function executeJob(job) {
           outcome={ok:true};
         }
       } else {
-        outcome = await runStep(step, workDir, budget,job.id);
+        outcome = await runIsolatedStep(step,workDir,budget,{isolation:manifest.isolation,isCancelled:()=>cancelledJobs.has(job.id)});
       }
       budget.remainingMs -= Date.now() - began;
       if (budget.remainingMs <= 0) return { ok: false, failure: 'job budget exhausted', evidence };
@@ -137,19 +107,20 @@ async function executeJob(job) {
       if (!direct) evidence.push({collector:'events',scope:'child output (unverified telemetry)',completeness:'partial',
         sourceIdentity:manifest.revisionDigest,runId:job.id,
         payload:{stdoutDigest:createHash('sha256').update(outcome.stdout ?? '').digest('hex')}});
-      for (const {declaration,config,before} of readbacks) {
+      for (const {declaration,config,before,observedAtBefore} of readbacks) {
         try {
-          if (!verifyScript(config, step.argv)) throw new Error('script changed during execution');
-          const after = scopedRead(config, workDir);
+          if (!approvedScript(config, step.argv)) throw new Error('script changed during execution');
+          const after = readScoped(config, workDir);
           if (before.length !== 0) throw new Error('correlation already has records before experiment');
           if (after.length === 0 && !independentAttempts) throw new Error('no independently observed durable effect; trigger execution not independently established');
           if (direct && !independentAttempts && after.length < 2) throw new Error('incomplete direct HTTP attempt pair');
-          evidence.push({collector:'sqlite',scope:declaration.scope,completeness:'full',
+          evidence.push({collector:declaration.collector,scope:declaration.scope,completeness:'full',
             sourceIdentity:manifest.revisionDigest,runId:job.id,effectId:declaration.effectId,
             payload:{table:config.table,rows:after,correlationKey:config.correlationKey,operation:config.operation,
-              collectorProtocol:config.kind,scriptSha256:config.scriptSha256,beforeCount:before.length,afterCount:after.length}});
+              collectorProtocol:config.kind,scriptSha256:config.scriptSha256,beforeCount:before.length,afterCount:after.length,...(config.collectorId?{collectorId:config.collectorId}:{}),observedAtBefore,observedAtAfter:new Date().toISOString()}});
         } catch(error) {
           console.error('Independent readback unavailable:',String(error.message ?? error));
+          evidence.push({collector:'events',scope:declaration.scope,completeness:'unknown',sourceIdentity:manifest.revisionDigest,runId:job.id,effectId:declaration.effectId,payload:{event:'collector-unavailable',reason:'after observation unavailable'}});
         }
       }
     }

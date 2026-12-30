@@ -12,7 +12,7 @@ import type { WorkspaceDb } from './db.ts';
 import { WorkspaceError, appendAudit, requireProjectMembership, type AuthenticatedRequest } from './workspace.ts';
 import { recommendExperiment } from './experiment-planner.ts';
 import type { ObligationKind } from './obligations.ts';
-import { approvedReadback, approvedHttp, type SqliteReadback, type HttpReadback } from './collector-binding.ts';
+import { approvedReadbacks, approvedHttp, type IndependentReadback, type HttpReadback } from './collector-binding.ts';
 import { EVALUATOR_VERSION, evaluateObligation, type EvidenceRecordView, type Evaluation, type Verdict } from './obligations.ts';
 
 const MAX_STEPS = 24;
@@ -97,6 +97,7 @@ export interface ExperimentSpec {
   manifest: {
     revisionDigest: string;
     scenario: string;
+    isolation?: {mode:'trusted-local'}|{mode:'container-required';image:string;sourceDir:string;network:'none'};
     steps: { argv: string[]; timeoutMs?: number; maxBufferBytes?: number; producesEvidence?: { collector: string; scope: string; authority: string; uri: string; effectId?: string | undefined }[] }[];
     budgets: { totalTimeoutMs: number; maxBufferBytes: number };
   };
@@ -109,18 +110,18 @@ export interface ExperimentSpec {
  *  logic for any specific customer app. `behavior` selects the fixture's
  *  idempotent (default) or duplicate (seeded mutant) mode. `effectId` binds
  *  every collected evidence record to the obligation's explicit effect. */
-export function buildRepetitionExperiment(snapshotDigest: string, target: { argv: string[] }, correlationKey: string, behavior?: 'idempotent' | 'duplicate', effectId?: string, readback?: SqliteReadback, budgetMs = 90000, http?: HttpReadback): ExperimentSpec {
+export function buildRepetitionExperiment(snapshotDigest: string, target: { argv: string[] }, correlationKey: string, behavior?: 'idempotent' | 'duplicate', effectId?: string, readback?: IndependentReadback | IndependentReadback[], budgetMs = 90000, http?: HttpReadback): ExperimentSpec {
   const argv = behavior === 'duplicate' ? [...target.argv, '--behavior', 'duplicate'] : [...target.argv];
   return {
     manifest: {
       revisionDigest: snapshotDigest,
-      scenario: 'repetition-experiment',
+      scenario: http?.scenario ?? 'repetition-experiment',
       steps: [
         {
           argv: [...argv, '--correlation-key', correlationKey],
           timeoutMs: Math.min(60000,budgetMs),
           producesEvidence: [
-            ...(readback ? [{ collector: 'sqlite', scope: 'runner-owned read-only scoped database readback', authority: 'primary-record', uri: JSON.stringify(readback), effectId }] : []),
+            ...(readback ? (Array.isArray(readback)?readback:[readback]).map(config=>({ collector: config.kind==='postgres-readback-v1'?'postgres':'sqlite', scope: 'runner-owned read-only scoped database readback'+(config.collectorId?':'+config.collectorId:''), authority: 'primary-record', uri: JSON.stringify(config), effectId })) : []),
             ...(http ? [{collector:'http',scope:'runner-observed request response attempts',authority:'response',uri:JSON.stringify(http),effectId}] : [])
           ]
         }
@@ -271,30 +272,45 @@ export async function advanceInvestigation(db: WorkspaceDb, actor: Authenticated
     }
     const correlationKey = randomUUID();
     const operation = obligation.operation ?? safeEffect(obligation.predicate);
-    const readback = binding ? approvedReadback(binding.collector_config, correlationKey, operation) : undefined;
+    const readback = binding ? approvedReadbacks(binding.collector_config, correlationKey, operation) : [];
     const http = binding ? approvedHttp(binding.collector_config,binding.authorized_endpoints,correlationKey,operation) : undefined;
     // Invalid explicitly requested direct HTTP configuration is never silently downgraded to arbitrary child execution.
-    let requestedHttp = false;
-    try { requestedHttp = JSON.parse(binding?.collector_config ?? '{}')?.http !== undefined; }catch { /* legacy config */ }
+    let requestedHttp=false,malformedReadbacks=false;
+    try {const config=JSON.parse(binding?.collector_config??'{}');requestedHttp=config?.http!==undefined;malformedReadbacks=config?.readbacks!==undefined&&(!Array.isArray(config.readbacks)||config.readbacks.length!==readback.length);}catch { /* legacy config */ }
+    if(malformedReadbacks){await finish(db,investigation.id,'unresolved','Approved independent collector list is malformed or ambiguous.',project.workspaceId,actor.user.id);return {status:'complete',verdict:'unresolved',message:'Invalid independent collector list.'};}
     if(requestedHttp && !http) {await finish(db,investigation.id,'unresolved','Direct HTTP requires exact reviewed loopback endpoint and valid bounded request configuration.',project.workspaceId,actor.user.id);return {status:'complete',verdict:'unresolved',message:'Invalid approved HTTP collector configuration.'};}
     if (http) {
       const scope={effectId:obligation.effect_id,operation,revisionDigest:obligation.revision_digest};
-      const requiredBudget=2*http.timeoutMs;
+      const scenario=http.scenario??'sequential-retry';
+      const requiredBudget=(scenario==='normal-success'?1:2)*http.timeoutMs;
+      const evidenceKinds: import('./experiment-planner.ts').PlannerEvidenceKind[]=['durable-records','response','terminal'];
+      if(scenario!=='normal-success')evidenceKinds.push('retry-pair');
+      if(scenario==='double-click'||scenario==='concurrent-retries')evidenceKinds.push('dispatch-overlap');
+      if(scenario==='response-loss'||scenario==='precommit-failure')evidenceKinds.push('fault-observation');
       const recommendation=recommendExperiment({scope,obligationKind:obligation.kind as ObligationKind,
-        capabilities:readback ? [{id:binding!.id+':sequential-retry',scenario:'sequential-retry',...scope,
-          collectorIds:['sqlite','http'],evidenceKinds:['durable-records','response','retry-pair','terminal'],
+        capabilities:readback.length ? [{id:binding!.id+':'+scenario,scenario,...scope,
+          collectorIds:[...readback.map(r=>r.collectorId??'sqlite'),'http'],evidenceKinds,
           estimated:{steps:1,costCents:0,timeoutMs:requiredBudget},permission:'approved'}] : [],
         remaining:{steps:MAX_STEPS-seq,costCents:investigation.budget_cents,timeoutMs:binding?.runtime_budget_ms??90000},
-        desiredScenarios:['sequential-retry']});
+        desiredScenarios:[scenario]});
       // An intentionally withheld primary collector may still exercise the
       // approved HTTP pair, but no plan claims it can resolve durability.
       await addStep(db,investigation.id,seq,'plan',JSON.stringify({recommendation,limitedObservation:recommendation.status!=='selected'}));
-      if(recommendation.status!=='selected' && readback) {
+      if(recommendation.status!=='selected' && readback.length) {
         await finish(db,investigation.id,'unresolved',recommendation.reason,project.workspaceId,actor.user.id);
         return {status:'complete',verdict:'unresolved',message:recommendation.reason};
       }
     }
     const experiment = buildRepetitionExperiment(obligation.revision_digest, { argv: target }, correlationKey, undefined, obligation.effect_id, readback, binding?.runtime_budget_ms ?? 90000,http);
+    try {
+      const config=JSON.parse(binding?.collector_config??'{}');
+      if(config.isolation!==undefined){
+        const iso=config.isolation;
+        if(iso?.mode==='trusted-local'&&Object.keys(iso).length===1)experiment.manifest.isolation={mode:'trusted-local'};
+        else if(iso?.mode==='container-required'&&iso.network==='none'&&typeof iso.image==='string'&&/^sha256:[a-f0-9]{64}$/.test(iso.image)&&typeof iso.sourceDir==='string'&&path.isAbsolute(iso.sourceDir))experiment.manifest.isolation={mode:'container-required',network:'none',image:iso.image,sourceDir:iso.sourceDir};
+        else {await finish(db,investigation.id,'unresolved','Invalid approved isolation policy; execution not started.',project.workspaceId,actor.user.id);return {status:'complete',verdict:'unresolved',message:'Invalid isolation approval.'};}
+      }
+    }catch{/* legacy collector list */}
     // The same failure schedule must compare across safe and mutant releases.
     const manifestDigest = JSON.stringify(experiment.manifest);
     const jobId = 'job-' + randomUUID();

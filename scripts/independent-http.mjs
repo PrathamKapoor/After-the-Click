@@ -83,26 +83,52 @@ async function boundedResponse(response, max=MAX_BYTES) {
   return Buffer.concat(chunks,bytes);
 }
 
-export async function observeHttpAttempts(config) {
+export async function observeHttpAttempts(config,{observeBoundary,isCancelled=()=>false}={}) {
   const {target,requestBody,timeoutMs,headers}=validateHttpObservationConfig(config);
-  const attempts=[],attemptsMeta=[];
-  // Exactly two sequential POSTs, with no automatic retries or redirect hops.
-  for(const attempt of [1,2]) {
-    const response=await fetch(target,{method:'POST',headers,body:requestBody,redirect:'manual',signal:AbortSignal.timeout(timeoutMs)});
-    if(response.status<200 || response.status>=300) {
-      await response.body?.cancel().catch(()=>{});
-      throw new Error('HTTP observation requires successful bounded responses');
-    }
+  const scenario=config.scenario??'sequential-retry';
+  if(!['normal-success','sequential-retry','double-click','concurrent-retries','response-loss','precommit-failure'].includes(scenario))throw new Error('Unsupported direct HTTP scenario');
+  const fault=scenario==='response-loss'||scenario==='precommit-failure';
+  if(fault&&typeof observeBoundary!=='function')throw new Error('Fault experiment requires independent boundary observation');
+  if(scenario==='response-loss'&&config.faultAdapter!=='runner-withhold-after-commit-v1')throw new Error('Response-loss adapter not approved');
+  if(scenario==='precommit-failure'&&config.faultAdapter!=='fixture-precommit-reject-v1')throw new Error('Precommit rejection adapter not approved');
+  const observations=[];
+  const one=async (attempt,precommit=false)=>{
+    if(isCancelled())throw new Error('Cancelled before request dispatch');
+    const dispatchedNs=process.hrtime.bigint();
+    const response=await fetch(target,{method:'POST',headers:{...headers,...(precommit?{'x-atc-test-fault':'precommit-reject'}:{})},body:requestBody,redirect:'manual',signal:AbortSignal.timeout(timeoutMs)});
     const bytes=await boundedResponse(response);
-    let parsed;
-    try { parsed=JSON.parse(bytes.toString('utf8')); } catch { throw new Error('Malformed HTTP response JSON'); }
-    if(config.responseCorrelationField!==undefined && readField(parsed,config.responseCorrelationField)!==config.correlationKey) throw new Error('Foreign HTTP response correlation identity');
-    const outcomeId=readField(parsed,config.outcomeIdField);
-    if(typeof outcomeId!=='string' || !outcomeId.trim() || outcomeId.length>256 || /[\u0000-\u001f\u007f]/.test(outcomeId)) throw new Error('Missing or invalid HTTP outcome identity');
-    attempts.push({attempt,status:response.status,outcomeId,correlationKey:config.correlationKey,operation:config.operation});
-    // Keep no raw response or body; the digest is an observation receipt, not
-    // proof of the server's truthfulness or of database durability.
-    attemptsMeta.push({attempt,status:response.status,requestDigest:hash(requestBody),responseDigest:hash(bytes)});
-  }
-  return {collectorProtocol:'http-readback-v1',correlationKey:config.correlationKey,operation:config.operation,attempts,attemptsMeta};
+    let outcomeId=null;
+    if(precommit){
+      if(response.status!==503)throw new Error('Approved fixture precommit rejection not observed');
+    }else{
+      if(response.status<200||response.status>=300)throw new Error('HTTP observation requires successful bounded responses');
+      let parsed;
+      try{parsed=JSON.parse(bytes.toString('utf8'));}catch{throw new Error('Malformed HTTP response JSON');}
+      if(config.responseCorrelationField!==undefined&&readField(parsed,config.responseCorrelationField)!==config.correlationKey)throw new Error('Foreign HTTP response correlation identity');
+      outcomeId=readField(parsed,config.outcomeIdField);
+      if(typeof outcomeId!=='string'||!outcomeId.trim()||outcomeId.length>256||/[\u0000-\u001f\u007f]/.test(outcomeId))throw new Error('Missing or invalid HTTP outcome identity');
+    }
+    const observedNs=process.hrtime.bigint();
+    return {observation:{attempt,status:response.status,outcomeId,correlationKey:config.correlationKey,operation:config.operation},meta:{attempt,status:response.status,requestDigest:hash(requestBody),responseDigest:hash(bytes),dispatchedNs:String(dispatchedNs),observedNs:String(observedNs)}};
+  };
+  let boundary=null;
+  if(scenario==='normal-success')observations.push(await one(1));
+  else if(fault){
+    const first=await one(1,scenario==='precommit-failure');
+    boundary=await observeBoundary();
+    if(!boundary||!Array.isArray(boundary.collectors)||!boundary.collectors.length||!boundary.collectors.every(c=>Number.isInteger(c.rows)&&c.rows===(scenario==='response-loss'?1:0)))throw new Error('Independent fault boundary not established');
+    if(scenario==='response-loss'){
+      first.observation.callerVisibility='withheld-after-confirmed-commit';
+      // response observed by intermediary but intentionally unavailable to caller.
+      // Keep digest; do not establish caller-visible outcome equivalence.
+      first.observation.outcomeId=null;
+    }else first.observation.callerVisibility='injected-503';
+    observations.push(first,await one(2));
+  }else if(scenario==='sequential-retry'){observations.push(await one(1));observations.push(await one(2));}
+  else{const count=scenario==='double-click'?2:3;const settled=await Promise.allSettled(Array.from({length:count},(_,i)=>one(i+1)));if(settled.some(r=>r.status!=='fulfilled'))throw new Error('Incomplete concurrent observations');observations.push(...settled.map(r=>r.value));}
+  const attempts=observations.map(v=>v.observation),attemptsMeta=observations.map(v=>v.meta);
+  const overlap=attemptsMeta.length>1&&BigInt(attemptsMeta[1].dispatchedNs)<BigInt(attemptsMeta[0].observedNs);
+  if((scenario==='double-click'||scenario==='concurrent-retries')&&!overlap)throw new Error('Expected overlapping dispatch not observed');
+  return {collectorProtocol:'http-readback-v1',correlationKey:config.correlationKey,operation:config.operation,attempts,attemptsMeta,scenario,dispatchOverlap:overlap,
+    failureMechanism:fault?'injected '+config.faultAdapter:'none (direct approved requests; no native or injected fault)',...(boundary?{boundary}:{} )};
 }

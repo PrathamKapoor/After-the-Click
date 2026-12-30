@@ -178,6 +178,7 @@ export interface ExecutionManifest {
   revisionDigest: string;
   repositoryRef?: string;
   scenario: string;
+  isolation?: {mode:'trusted-local'}|{mode:'container-required';image:string;sourceDir:string;network:'none'};
   steps: ManifestStep[];
   budgets: { totalTimeoutMs: number; maxBufferBytes: number };
 }
@@ -218,9 +219,17 @@ export function parseManifest(raw: unknown): ExecutionManifest {
     totalTimeoutMs: typeof manifest.budgets === 'object' && manifest.budgets !== null && typeof (manifest.budgets as Record<string, unknown>).totalTimeoutMs === 'number' && Number.isFinite((manifest.budgets as Record<string, unknown>).totalTimeoutMs) && Number((manifest.budgets as Record<string, unknown>).totalTimeoutMs) > 0 ? Math.min((manifest.budgets as Record<string, unknown>).totalTimeoutMs as number, 900000) : 300000,
     maxBufferBytes: 8 * 1024 * 1024
   };
-  const serialized = JSON.stringify({ revisionDigest, scenario, steps, budgets });
+  let isolation:ExecutionManifest['isolation'];
+  if(manifest.isolation!==undefined){
+    const iso=manifest.isolation as Record<string,unknown>;
+    if(!iso||typeof iso!=='object')throw new WorkspaceError('invalid-input','Invalid isolation policy',400);
+    if(iso.mode==='trusted-local'&&Object.keys(iso).length===1)isolation={mode:'trusted-local'};
+    else if(iso.mode==='container-required'&&iso.network==='none'&&typeof iso.image==='string'&&/^sha256:[a-f0-9]{64}$/.test(iso.image)&&typeof iso.sourceDir==='string'&&/^(?:[A-Za-z]:[\\/]|\/)/.test(iso.sourceDir))isolation={mode:'container-required',image:iso.image,sourceDir:iso.sourceDir,network:'none'};
+    else throw new WorkspaceError('invalid-input','Invalid or unsupported isolation policy',400);
+  }
+  const serialized = JSON.stringify({ revisionDigest, scenario, steps, budgets,...(isolation?{isolation}:{}) });
   if (serialized.length > MAX_MANIFEST_BYTES) throw new WorkspaceError('invalid-input', 'Manifest too large', 413);
-  return { revisionDigest, scenario, steps, budgets };
+  return { revisionDigest, scenario, steps, budgets,...(isolation?{isolation}:{}) };
 }
 
 export async function createJob(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, manifest: unknown, kind: 'comparison' | 'scenario' | 'collect_only', bindingId?: string): Promise<{ id: string; manifestDigest: string }> {
@@ -335,7 +344,7 @@ function validateCompletionEvidence(manifest: ExecutionManifest, jobId: string, 
   if(!record || typeof record !== 'object') return null;
   const item = record as Record<string,unknown>;
   if(item.collector !== 'sqlite' && item.collector !== 'postgres' && item.collector !== 'http') return item;
-  if(item.collector === 'postgres' || item.sourceIdentity !== manifest.revisionDigest || item.runId !== jobId ||
+  if(item.sourceIdentity !== manifest.revisionDigest || item.runId !== jobId ||
      typeof item.effectId !== 'string' || !item.payload || typeof item.payload !== 'object') return null;
   const payload = item.payload as Record<string,unknown>;
   for(const step of manifest.steps) for(const declaration of step.producesEvidence ?? []) {
@@ -343,27 +352,44 @@ function validateCompletionEvidence(manifest: ExecutionManifest, jobId: string, 
     try {
       const config=JSON.parse(declaration.uri);
       if(item.collector === 'http') {
+        const scenario=config.scenario??'sequential-retry';
+        const count=scenario==='normal-success'?1:scenario==='concurrent-retries'?3:2;
+        if(!['normal-success','sequential-retry','double-click','concurrent-retries','response-loss','precommit-failure'].includes(scenario))continue;
         if(config.kind !== 'http-readback-v1' || payload.collectorProtocol !== config.kind ||
            payload.operation !== config.operation || payload.correlationKey !== config.correlationKey ||
-           item.completeness !== 'partial' || !Array.isArray(payload.attempts) || payload.attempts.length !== 2 ||
-           !Array.isArray(payload.attemptsMeta) || payload.attemptsMeta.length !== 2) continue;
+           item.completeness !== 'partial' || !Array.isArray(payload.attempts) || payload.attempts.length !== count ||
+           !Array.isArray(payload.attemptsMeta) || payload.attemptsMeta.length !== count) continue;
         const digestValid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
         const valid = payload.attempts.every((attempt,index) => {
           const meta = (payload.attemptsMeta as Record<string,unknown>[])[index];
+          const specialFirst=index===0&&(scenario==='response-loss'||scenario==='precommit-failure');
+          const statusValid=specialFirst?(scenario==='response-loss'?attempt?.status>=200&&attempt?.status<300:attempt?.status===503):attempt?.status>=200&&attempt?.status<300;
+          const outcomeValid=specialFirst?attempt?.outcomeId===null:typeof attempt?.outcomeId==='string'&&attempt.outcomeId.trim().length>0&&attempt.outcomeId.length<=256;
           return attempt && typeof attempt === 'object' && meta && attempt.attempt === index+1 &&
             meta.attempt === index+1 && attempt.status === meta.status && Number.isInteger(attempt.status) &&
-            attempt.status >= 200 && attempt.status < 300 && typeof attempt.outcomeId === 'string' &&
-            attempt.outcomeId.trim().length > 0 && attempt.outcomeId.length <= 256 &&
+            statusValid && outcomeValid &&
             attempt.operation === config.operation && attempt.correlationKey === config.correlationKey &&
             digestValid(meta.requestDigest) && digestValid(meta.responseDigest);
         });
-        if(valid && payload.attemptsMeta[0].requestDigest === payload.attemptsMeta[1].requestDigest) return item;
-        continue;
+        if(!valid||!payload.attemptsMeta.every(meta=>meta.requestDigest===payload.attemptsMeta[0].requestDigest))continue;
+        if(config.scenario!==undefined){
+          if(payload.scenario!==scenario||!payload.attemptsMeta.every(meta=>typeof meta.dispatchedNs==='string'&&/^\d{1,30}$/.test(meta.dispatchedNs)&&typeof meta.observedNs==='string'&&/^\d{1,30}$/.test(meta.observedNs)&&BigInt(meta.observedNs)>BigInt(meta.dispatchedNs)))continue;
+          const meta=payload.attemptsMeta;
+          if(['double-click','concurrent-retries'].includes(scenario)&&(!payload.dispatchOverlap||BigInt(meta[1].dispatchedNs)>=BigInt(meta[0].observedNs)))continue;
+        }
+        if(scenario==='response-loss'||scenario==='precommit-failure'){
+          const boundary=payload.boundary as {observedAt?:unknown;collectors?:unknown[]}|undefined;
+          const expected=scenario==='response-loss'?1:0;
+          if(!boundary||typeof boundary.observedAt!=='string'||!Number.isFinite(Date.parse(boundary.observedAt))||!Array.isArray(boundary.collectors)||!boundary.collectors.length||!boundary.collectors.every(c=>c&&typeof c==='object'&&typeof (c as any).id==='string'&&(c as any).rows===expected&&digestValid((c as any).identityDigest)))continue;
+          if(payload.failureMechanism!=='injected '+config.faultAdapter)continue;
+        }
+        return item;
       }
-      if(config.kind !== 'sqlite-readback-v1' || payload.collectorProtocol !== config.kind ||
+      if(config.kind !== (item.collector==='postgres'?'postgres-readback-v1':'sqlite-readback-v1') || payload.collectorProtocol !== config.kind ||
         payload.table !== config.table || payload.operation !== config.operation ||
         payload.correlationKey !== config.correlationKey || payload.scriptSha256 !== config.scriptSha256 ||
-        !Array.isArray(payload.rows) || payload.beforeCount !== 0 || payload.afterCount !== payload.rows.length) continue;
+        !Array.isArray(payload.rows) || payload.beforeCount !== 0 || payload.afterCount !== payload.rows.length ||
+        (config.collectorId!==undefined&&(payload.collectorId!==config.collectorId||typeof payload.observedAtBefore!=='string'||typeof payload.observedAtAfter!=='string'||!Number.isFinite(Date.parse(payload.observedAtBefore))||!Number.isFinite(Date.parse(payload.observedAtAfter))||Date.parse(payload.observedAtAfter)<Date.parse(payload.observedAtBefore)))) continue;
       return item;
     } catch { /* malformed or old collector declaration is not trusted */ }
   }
@@ -470,9 +496,10 @@ export async function supersedeFindingsForEvidence(db: WorkspaceDb, jobId: strin
     const findings = await db.selectFrom('findings')
       .where('investigation_id', '=', investigationId)
       .where('superseded_at', 'is', null)
-      .select(['id'])
+      .select(['id','evidence_refs'])
       .execute();
     for (const finding of findings) {
+      try {const used=JSON.parse(finding.evidence_refs??'{}')?.evaluation?.usedEvidence;if(Array.isArray(used)&&!used.includes(evidenceId))continue;}catch {/* conservative legacy fallback */}
       await db.updateTable('findings').set({
         superseded_at: new Date().toISOString(),
         superseded_reason: 'Superseded: supporting evidence ' + evidenceId.slice(0, 12) + '… was withdrawn (' + reason.slice(0, 120) + ').'
