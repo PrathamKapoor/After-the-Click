@@ -4,20 +4,23 @@ import { posix } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { SourceFile } from './source-discovery.ts';
 import type { Provenance } from './onboarding-proposal.ts';
-export type Link = {kind:'interaction'|'client'|'handler'|'worker'|'write'|'transaction'|'retry'|'queue'|'response'|'request'|'dynamic';source:Provenance;label:string};
-type Fact={value:string;source:Provenance};
+export type Link = {kind:'interaction'|'form'|'client'|'handler'|'worker'|'write'|'transaction'|'retry'|'queue'|'response'|'request'|'dynamic';source:Provenance;label:string};
+type Fact={value:string;source:Provenance;database?:string};
 type Module={source:ts.SourceFile;digest:string};
 type Fn=ts.FunctionDeclaration|ts.ArrowFunction|ts.FunctionExpression;
 const lit=(n:ts.Node|undefined)=>n&&(ts.isStringLiteral(n)||ts.isNoSubstitutionTemplateLiteral(n))?n.text:undefined;
-const walk=(n:ts.Node,fn:(n:ts.Node)=>void)=>{fn(n);ts.forEachChild(n,c=>walk(c,fn));};
 const idPattern=/^(?:request_?id|idempotency_?key|correlation_?id)$/i;
 const ident=/^[a-z_][a-z0-9_]{0,63}$/i;
 const unique=(xs:Fact[])=>new Set(xs.map(x=>x.value)).size===1?xs[0]:undefined;
 const cleanMessage=(s:string)=>s.length>=4&&s.length<=300&&!/[\x00-\x1f\x7f]/.test(s)&&!/(?:api[_-]?key|password|client[_-]?secret|access[_-]?token|authorization:|bearer\s|(?:gh[pousr]_|github_pat_|sk-proj-)[A-Za-z0-9_-]{12,})/i.test(s);
 export function traceOnboarding(files:SourceFile[],route:{method:string;path:string;provenance:Provenance[]}|null) {
   const graph:Link[]=[],uncertainty=new Set<string>();
+  // Bound the entire query, including repeated lookups, not just emitted links.
+  let visits=0,limited=false;
+  const walk=(n:ts.Node,fn:(n:ts.Node)=>void)=>{const stack=[n];while(stack.length){if(++visits>150000){limited=true;return;}const cur=stack.pop()!;fn(cur);const children:ts.Node[]=[];ts.forEachChild(cur,c=>{children.push(c);});for(let i=children.length-1;i>=0;i--)stack.push(children[i]);}};
+
   const empty=()=>({links:graph,uncertainty:[...uncertainty],promise:undefined as Fact|undefined,correlation:undefined as Fact|undefined,outcome:undefined as Fact|undefined,table:undefined as Fact|undefined});
-  if(!route)return empty();
+  if(!route){uncertainty.add('Select one statically resolved POST action before tracing.');return empty();}
   const sources=new Map(files.map(f=>[f.path,f])),modules=new Map<string,Module>();
   function load(path:string){const f=sources.get(path);if(!f||!/[.](mjs|cjs|js|jsx|ts|tsx)$/.test(path))return;
     if(!modules.has(path))modules.set(path,{source:ts.createSourceFile(path,f.content,ts.ScriptTarget.Latest,true),digest:createHash('sha256').update(f.content).digest('hex')});return modules.get(path);}
@@ -53,6 +56,18 @@ export function traceOnboarding(files:SourceFile[],route:{method:string;path:str
   const param=(n:number)=>{const p=fn?.parameters[n]?.name;return p&&ts.isIdentifier(p)?p.text:undefined;};
   const req=param(0),res=param(1),messages:Fact[]=[],ids:Fact[]=[],bodyIds:Fact[]=[],writes:Fact[]=[],updates:Fact[]=[];
   let ambiguousResponse=false;
+  const databases=new Map<Module,Map<string,string>>();
+  function database(m:Module,owner:ts.Expression){
+    if(!ts.isIdentifier(owner))return;
+    if(!databases.has(m)){const bindings=new Map<string,string>(),ctors=new Set<string>();
+      for(const s of m.source.statements){if(!ts.isImportDeclaration(s)||lit(s.moduleSpecifier)!=='node:sqlite')continue;const names=s.importClause?.namedBindings;
+        if(names&&ts.isNamedImports(names))for(const e of names.elements)if((e.propertyName??e.name).text==='DatabaseSync')ctors.add(e.name.text);}
+      for(const s of m.source.statements)if(ts.isVariableStatement(s)&&(s.declarationList.flags&ts.NodeFlags.Const))for(const d of s.declarationList.declarations){
+        if(!ts.isIdentifier(d.name)||!d.initializer||!ts.isNewExpression(d.initializer)||!ts.isIdentifier(d.initializer.expression)||!ctors.has(d.initializer.expression.text))continue;
+        const path=lit(d.initializer.arguments?.[0]);if(path&&/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(sqlite3?|db)$/.test(path))bindings.set(d.name.text,path);}
+      databases.set(m,bindings);
+    }return databases.get(m)?.get(owner.text);
+  }
   function sql(n:ts.Node,m:Module,out:Fact[],role:'write'|'worker'){
     if(!ts.isCallExpression(n)||!ts.isPropertyAccessExpression(n.expression))return;
     const statement=lit(n.arguments[0]);if(!statement)return;
@@ -61,10 +76,11 @@ export function traceOnboarding(files:SourceFile[],route:{method:string;path:str
     const match=(role==='write'?/^\s*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+([a-z_]\w*)\b/i:/^\s*UPDATE\s+([a-z_]\w*)\s+SET\b/i).exec(statement);
     // A prepared query alone is not a write site: require a chained run().
     const call=n.parent?.parent;if(!match||!ident.test(match[1])||!ts.isPropertyAccessExpression(n.parent)||n.parent.name.text!=='run'||!call||!ts.isCallExpression(call))return;
-    out.push({value:match[1],source:loc(m,n)});link(role==='write'?'write':'queue',m,n,(role==='write'?'Prepared INSERT into ':'Worker UPDATE of ')+match[1]);}
+    out.push({value:match[1],source:loc(m,n),database:database(m,n.expression.expression)});link(role==='write'?'write':'queue',m,n,(role==='write'?'Prepared INSERT into ':'Worker UPDATE of ')+match[1]);}
   const visited=new Set<Fn>();
   function inspectBody(m:Module,f:Fn,depth:number,root:boolean){if(visited.has(f)||depth>4||visited.size>=32||!f.body)return;visited.add(f);
     const visit=(n:ts.Node):void=>{
+      if(++visits>150000){limited=true;return;}
       if(n!==f.body&&ts.isFunctionLike(n))return;
       sql(n,m,writes,'write');
       if(ts.isCallExpression(n)&&ts.isIdentifier(n.expression)){const resolved=imported(m,n.expression.text);if(resolved){link('handler',resolved.dep,resolved.fn,'Referenced imported helper; conditional call possible.');inspectBody(resolved.dep,resolved.fn,depth+1,false);}}
@@ -96,9 +112,22 @@ export function traceOnboarding(files:SourceFile[],route:{method:string;path:str
       if(worker){const target=resolve(m.source.fileName,worker);if(target){spawned.add(target);link('worker',m,n,'Potential child-process entry: '+target);}else uncertainty.add('Spawned worker source was not selected.');}
     });}
   for(const path of spawned){const m=load(path);if(m)walk(m.source,n=>sql(n,m,updates,'worker'));}
-  const shared=writes.filter(w=>updates.some(u=>u.value===w.value)),table=unique(shared);
+  const updateTables=new Set(updates.filter(x=>x.database).map(x=>x.database+'|'+x.value));
+  const shared=writes.filter(w=>w.database&&updateTables.has(w.database+'|'+w.value)),table=unique(shared);
   if(writes.length&&!table)uncertainty.add('Choose an independent observation table; writes alone do not identify the reviewed effect.');
   for(const f of files){if(!/\.(?:js|jsx|ts|tsx|mjs|cjs)$/.test(f.path)||!f.content.includes(route.path))continue;
-    const m=load(f.path);if(m)walk(m.source,n=>{if(ts.isCallExpression(n)&&ts.isIdentifier(n.expression)&&n.expression.text==='fetch'&&lit(n.arguments[0])===route.path){link('client',m,n,'Matching literal fetch path; runtime method, form & retry wiring need review.');}});}
+    const m=load(f.path);if(!m)continue;
+    const nearestFn=(n:ts.Node):ts.FunctionLikeDeclaration|undefined=>{for(let p=n.parent;p;p=p.parent)if(ts.isFunctionDeclaration(p)||ts.isFunctionExpression(p)||ts.isArrowFunction(p))return p;};
+    const fnName=(fn:ts.FunctionLikeDeclaration|undefined)=>fn?.name&&ts.isIdentifier(fn.name)?fn.name.text:fn?.parent&&ts.isVariableDeclaration(fn.parent)&&ts.isIdentifier(fn.parent.name)?fn.parent.name.text:undefined;
+    walk(m.source,n=>{if(!ts.isCallExpression(n)||!ts.isIdentifier(n.expression)||n.expression.text!=='fetch'||lit(n.arguments[0])!==route.path)return;
+      const opts=n.arguments[1];const method=opts&&ts.isObjectLiteralExpression(opts)&&!opts.properties.some(ts.isSpreadAssignment)?opts.properties.find(p=>ts.isPropertyAssignment(p)&&p.name.getText(m.source)==='method'):undefined;
+      if(!method||!ts.isPropertyAssignment(method)||lit(method.initializer)?.toUpperCase()!==route.method)return;
+      link('client',m,n,'Literal fetch method and path match the selected action; runtime delivery unverified.');
+      const caller=nearestFn(n),name=fnName(caller),outer=caller?nearestFn(caller):undefined;
+      const containsCall=(node:ts.Node,identifier:string)=>{let present=false;walk(node,k=>{if(ts.isCallExpression(k)&&ts.isIdentifier(k.expression)&&k.expression.text===identifier)present=true;});return present;};
+      if(name&&outer?.body)walk(outer.body,k=>{if(ts.isTryStatement(k)&&k.catchClause&&containsCall(k.tryBlock,name)&&containsCall(k.catchClause.block,name))link('retry',m,k,'The same local request helper is referenced before and after an exception; repeat timing and identity need runtime validation.');});
+      const owner=fnName(outer)??name;if(!owner)return;walk(m.source,k=>{if(ts.isJsxAttribute(k)&&ts.isIdentifier(k.name)&&k.name.text==='onSubmit'&&k.initializer&&ts.isJsxExpression(k.initializer)&&k.initializer.expression&&ts.isIdentifier(k.initializer.expression)&&k.initializer.expression.text===owner)link('form',m,k,'JSX submit binding references the matching request function; verify that this page is actually served.');});
+    });}
+  if(limited){uncertainty.add('Trace traversal budget exhausted; inspect sources manually.');return empty();}
   const word=unique(messages),out=unique(ids);return{links:graph,uncertainty:[...uncertainty],promise:!ambiguousResponse&&word?.value?word:undefined,outcome:!ambiguousResponse&&out?.value?out:undefined,correlation:unique(bodyIds),table};
 }
