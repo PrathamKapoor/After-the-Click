@@ -29,8 +29,9 @@
 
 ## Build 65.1 candidate status
 
-> **Candidate branch (local, unpushed pending `aftertheclick-next` preview isolation):** `feature/build65-1-final-qualification` (see external `ATC651-Records/RELEASE-MANIFEST.json` for exact SHA/tree)
-> **Standalone Build 65.1 judge URL (LIVE):** [`https://after-the-click-openverse-651.vercel.app`](https://after-the-click-openverse-651.vercel.app) (isolated Vercel project `after-the-click-openverse-651` / `prj_HSESgn469dT0KgCrbOVJO5DAZNhx`, `0` env vars, unlinked from GitHub, honest `build-manifest` provenance)
+> **Published GitHub review branch:** [`review/openverse-build651`](https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build651) (isolated from automatic `aftertheclick-next` previews via `vercel.json` `git.deploymentEnabled`)
+> **Standalone Build 65.1 judge URL (LIVE):** [`https://after-the-click-openverse-651.vercel.app`](https://after-the-click-openverse-651.vercel.app) (deployed from immutable commit [`fd357ea88f7f46e56d97eaa0f13b187f58c2201a`](https://github.com/PrathamKapoor/After-the-Click/commit/fd357ea88f7f46e56d97eaa0f13b187f58c2201a), tree `bf54a22d3c6fcb8ecbbd9b7df0d991bc6170414a`, `build-manifest` provenance, `0` env vars, unlinked from GitHub)
+> **Judge guide (30s / 2m / 5m journeys + 15 Q&As):** [docs/OPENVERSE-JUDGE-GUIDE.md](docs/OPENVERSE-JUDGE-GUIDE.md)
 >
 > All three pre-existing deployments remain intact and unchanged:
 >
@@ -38,7 +39,7 @@
 > - [`https://aftertheclick-next.vercel.app/`](https://aftertheclick-next.vercel.app/) — separate earlier developer site (`d176673`, **intact**).
 > - [`https://after-the-click-openverse-65.vercel.app/`](https://after-the-click-openverse-65.vercel.app/) — preserved Build 65 judge fallback (**intact**).
 >
-> **Note on branch publication:** GitHub push is intentionally held local because `aftertheclick-next` auto-deploys previews for every branch push and shares `[preview,production]` database/auth environment variables. See [the judge guide](docs/campaign-55-64/JUDGE-GUIDE.md) and [release boundaries](docs/campaign-55-64/RELEASE-BOUNDARIES.md).
+> The publication branch tip adds only `vercel.json` branch-deployment suppression, [docs/OPENVERSE-JUDGE-GUIDE.md](docs/OPENVERSE-JUDGE-GUIDE.md), and this status note on top of deployed commit `fd357ea`. No application code changed after deployment. See [release boundaries](docs/campaign-55-64/RELEASE-BOUNDARIES.md).
 
 ## Pitch
 
