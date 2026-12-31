@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateObligation, EVALUATOR_VERSION, type EvidenceRecordView } from '../src/platform/obligations.ts';
+import { evaluateObligation, EVALUATOR_VERSION, type EvidenceRecordView, type ResponseDurableIdentityMapping } from '../src/platform/obligations.ts';
 const context = {effectId:'effect', correlationScope:'job'};
 const r = (payload: Record<string, unknown>, overrides: Partial<EvidenceRecordView> = {}): EvidenceRecordView => ({id:'read',collector:'sqlite',authority:'primary-record',completeness:'full',scope:'job',payloadDigest:'a'.repeat(64),withdrawn:false,payload,recordedAt:'2026-01-01T00:00:00Z',effectId:'effect',...overrides});
 const obs = (rows: unknown[], overrides: Partial<EvidenceRecordView> = {}) => r({rows}, overrides);
@@ -48,4 +48,24 @@ test('Build 34 retry needs explicit matching attempts, no generic response bypas
   assert.equal(ev('no_new_rows_on_repeat',[obs([row]),rsp(pair)]).verdict,'supported');
   assert.equal(ev('no_new_rows_on_repeat',[obs([row]),rsp([{attempt:1,ticketId:'a'},{attempt:2,ticketId:'b'}])]).verdict,'contradicted');
   assert.equal(ev('no_new_rows_on_repeat',[obs([row,{id:'2'}],{completeness:'partial'})]).verdict,'contradicted');
+});
+test('Build 65.2 F01/F02 response-to-durable identity and full attempt schedule', () => {
+  const idMap: ResponseDurableIdentityMapping = { responseField: 'outcomeId', durableField: 'id', responseNamespace: 'public-confirmation-code', durableNamespace: 'private-primary-key', deterministicMapping: 'none' };
+  const withMap = (ctx: object) => ({ ...context, identityMapping: idMap, ...ctx });
+  // F01: healthy sequential — two replies name the one durable record → supported.
+  assert.equal(ev('no_new_rows_on_repeat', [obs([row]), rsp([{ attempt: 1, outcomeId: '1' }, { attempt: 2, outcomeId: '1' }])], withMap({})).verdict, 'supported');
+  // F01: duplicate sequential — two replies name different records, two rows → contradicted.
+  assert.equal(ev('no_new_rows_on_repeat', [obs([row, { id: '2' }]), rsp([{ attempt: 1, outcomeId: '1' }, { attempt: 2, outcomeId: '2' }])], withMap({})).verdict, 'contradicted');
+  // F02: healthy concurrent — three replies name the same single durable record → supported.
+  assert.equal(ev('no_new_rows_on_repeat', [obs([row]), rsp([{ attempt: 1, outcomeId: '1' }, { attempt: 2, outcomeId: '1' }, { attempt: 3, outcomeId: '1' }])], withMap({ expectedAttempts: 3 })).verdict, 'supported');
+  // F02: duplicate concurrent — three replies name three records, three rows → contradicted.
+  assert.equal(ev('no_new_rows_on_repeat', [obs([row, { id: '2' }, { id: '3' }]), rsp([{ attempt: 1, outcomeId: '1' }, { attempt: 2, outcomeId: '2' }, { attempt: 3, outcomeId: '3' }])], withMap({ expectedAttempts: 3 })).verdict, 'contradicted');
+  // F01: incorrect confirmation number — two replies claim a nonexistent booking, physical row differs → contradicted.
+  assert.equal(ev('no_new_rows_on_repeat', [obs([{ id: '02a0a95e-5a40-4c3b-b2fb-57d2ac21f24b' }]), rsp([{ attempt: 1, outcomeId: 'booking-not-present' }, { attempt: 2, outcomeId: 'booking-not-present' }])], withMap({})).verdict, 'contradicted');
+  // F01/F02: changed third confirmation — attempts 1 and 2 match the row, attempt 3 names a different booking → contradicted.
+  assert.equal(ev('no_new_rows_on_repeat', [obs([row]), rsp([{ attempt: 1, outcomeId: '1' }, { attempt: 2, outcomeId: '1' }, { attempt: 3, outcomeId: 'different-booking' }])], withMap({ expectedAttempts: 3 })).verdict, 'contradicted');
+  // Missing a required attempt (only attempt 1 of a 3-attempt schedule) → unresolved, never a pass.
+  assert.equal(ev('no_new_rows_on_repeat', [obs([row]), rsp([{ attempt: 1, outcomeId: '1' }])], withMap({ expectedAttempts: 3 })).verdict, 'unresolved');
+  // Attempt identity by number, not array position: out-of-order attempts 3,1,2 all agree → supported.
+  assert.equal(ev('no_new_rows_on_repeat', [obs([row]), rsp([{ attempt: 3, outcomeId: '1' }, { attempt: 1, outcomeId: '1' }, { attempt: 2, outcomeId: '1' }])], withMap({ expectedAttempts: 3 })).verdict, 'supported');
 });

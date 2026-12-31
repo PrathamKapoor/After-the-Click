@@ -248,7 +248,8 @@ export interface InvestigationExtTable {
 export interface InvestigationStepTable {
   id: string;
   investigation_id: string;
-  seq: number;
+  seq: number;        // budget counter (spent step); may repeat across step kinds
+  ordinal: number | null; // per-investigation append ordinal, unique and monotonic; null for pre-011 rows
   kind: string;
   detail: string;
   job_id: string | null;
@@ -570,6 +571,12 @@ export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'po
   await run('010-cancellation-reconciliation', [
     `create table if not exists cancellation_reconciliations (id text not null primary key, project_id text not null references projects(id) on delete cascade, investigation_id text not null references investigations_ext(id) on delete cascade, job_id text not null references execution_jobs(id) on delete cascade, runner_id text not null references runner_registrations(id) on delete cascade, collector_id text not null, scope_json text not null, scope_digest text not null, status text not null check(status in ('approved','observed','unavailable')), approved_by text not null, approved_at text not null, receipt_json text, receipt_digest text, observed_at text)`,
     `create index if not exists cancellation_reconciliation_case_idx on cancellation_reconciliations(project_id,investigation_id)`
+  ]);
+  // F11: per-investigation append ordinal, unique and monotonic, separate from
+  // the seq budget counter and the immutable step id. Existing rows get NULL;
+  // new steps are ordinalized at append time.
+  await run('011-investigation-step-ordinal', [
+    `alter table investigation_steps add column ordinal integer`
   ]);
   return result;
   });

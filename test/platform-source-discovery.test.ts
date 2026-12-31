@@ -77,6 +77,31 @@ test('express routes, durable effects and queue operations are discovered as sta
   assert.deepEqual(result.engines, ['express', 'javascript-typescript', 'prisma', 'queue', 'sql', 'typescript-ast']);
 });
 
+test('Build 65.2 F12: chained route() and immutable const alias are static, dynamic remains inferred', () => {
+  const content = `import express from 'express';
+const app = express();
+const BOOKINGS = '/bookings';
+app.route(BOOKINGS).post((req,res)=>res.json({ok:true}));
+app.get(BOOKINGS, (req,res)=>res.json({ok:true}));
+app.post('/items', (req,res)=>res.json({}));
+app['delete']('/x',(req,res)=>{});
+`;
+  const result = discoverFromSource([{ path: 'server.ts', content }]);
+  const routes = result.candidates.filter(candidate => candidate.kind === 'route');
+  const paths = routes.map(r => r.path).sort();
+  // Chained route() with const alias path -> static, exact reference.
+  const chained = routes.filter(r => r.path === '/bookings' && r.engine === 'express-route-chain');
+  assert.deepEqual(chained.length, 1, 'chained const-alias route must be discovered as static');
+  assert.equal(chained[0].classification, 'static');
+  // Second static registration of same path (plain const alias) also static.
+  assert.deepEqual(routes.filter(r => r.path === '/bookings' && r.engine === 'express').length, 1);
+  // Literal route static.
+  assert.ok(routes.some(r => r.path === '/items' && r.classification === 'static' && r.engine === 'express'));
+  // Dynamic registration stays inferred, never auto-consented.
+  assert.ok(routes.some(r => r.path === '/x' && r.classification === 'inferred'));
+  assert.deepEqual(paths, ['/bookings', '/bookings', '/items', '/x']);
+});
+
 test('Next.js route handler exports and client fetches are discovered', () => {
   const result = discoverFromSource([{ path: 'app/api/bookings/route.ts', content: nextjsRoute }]);
   const routes = result.candidates.filter(candidate => candidate.kind === 'route');

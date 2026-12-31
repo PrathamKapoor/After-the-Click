@@ -60,7 +60,7 @@ while(args.length){const k=args.shift();if(k==='--withhold-candidate'&&!options.
   const receipt=JSON.parse(readFileSync(receiptPath,'utf8')), evaluation=receipt.payload.evaluation.result;
   const decision=result.status===10?p.gate.contradicted:result.status===11?p.gate.unresolved:'pass';
   writeFileSync(join(out,'gate-result.json'),JSON.stringify({...provenance,evaluatorExit:result.status,gateDecision:decision,gateExit:decision==='fail'?result.status:0,receiptDigest:receipt.digest},null,2)+'\n',{flag:'wx'});
-  const views=receiptViews(receipt,{...provenance,gateDecision:decision,evaluatorExit:result.status},cliPath.endsWith('.js')?'js':'ts');
+  const views=receiptViews(receipt,{...provenance,gateDecision:decision,evaluatorExit:result.status,gateMode:p.gate,gateExit:decision==='fail'?result.status:0},cliPath.endsWith('.js')?'js':'ts');
   writeFileSync(join(out,'findings.json'),JSON.stringify(views.findings,null,2)+'\n',{flag:'wx'});
   writeFileSync(join(out,'summary.md'),views.summary,{flag:'wx'});
   console.log(views.summary.trimEnd());process.exitCode=decision==='fail'?result.status:0;

@@ -1,20 +1,22 @@
 # After the Click — OpenVerse '26 Judge Guide
 
-**Live Build 65.1 Judge URL:** [`https://after-the-click-openverse-651.vercel.app`](https://after-the-click-openverse-651.vercel.app)  
-**Deployed source commit (immutable):** [`fd357ea88f7f46e56d97eaa0f13b187f58c2201a`](https://github.com/PrathamKapoor/After-the-Click/commit/fd357ea88f7f46e56d97eaa0f13b187f58c2201a) (tree `bf54a22d3c6fcb8ecbbd9b7df0d991bc6170414a`, `build-manifest` provenance)  
-**Publication branch:** [`review/openverse-build651`](https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build651) — adds only `vercel.json` branch-deployment suppression (`git.deploymentEnabled`), this guide, and README publication links on top of `fd357ea`. No application code changed after deployment.
+**Review branch:** [`review/openverse-build652`](https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build652)  
+**Standalone Build 65.2 judge URL (target):** [`https://after-the-click-openverse-652.vercel.app`](https://after-the-click-openverse-652.vercel.app) (new standalone project; deployed from the exact review-branch tip; the deployed revision is read from `/api/version` and `/atc-build-manifest.json` at runtime, not hardcoded here)  
+**Deployed source identity:** derived live from build metadata (`sourceRevision` + `sourceRevisionOrigin`) — `review/openverse-build651` at `fd357ea...` remains the preserved Build 65.1 publication and active fallback until 65.2 passes the judge gates.
 
 > **Preserved fallback deployments (unchanged):**
 > - Original Stable (`v1.0.0`): [`https://aftertheclick.vercel.app`](https://aftertheclick.vercel.app) (`edab464`)
 > - Extended: [`https://aftertheclick-next.vercel.app`](https://aftertheclick-next.vercel.app) (`d176673`)
 > - Build 65 Judge Fallback: [`https://after-the-click-openverse-65.vercel.app`](https://after-the-click-openverse-65.vercel.app) (`dpl_9fFZoiDUrsxqNjmRESc9nBUwK99B`)
+> - Build 65.1 Judge (preserved): [`https://after-the-click-openverse-651.vercel.app`](https://after-the-click-openverse-651.vercel.app) (`fd357ea`)
+
 
 ---
 
 ## Evaluation Journeys
 
 ### 30-second evaluation
-1. Open [`https://after-the-click-openverse-651.vercel.app`](https://after-the-click-openverse-651.vercel.app) (no account, install, or API key).
+1. Open [`https://after-the-click-openverse-652.vercel.app`](https://after-the-click-openverse-652.vercel.app) (no account, install, or API key).
 2. Click **Run live investigation**.
 3. Observe both Reference **A** and Candidate **B** returning `Request processed` (HTTP `504 → 200`), while independent readback proves **1 → 2 confirmation jobs** (**Regression**).
 
@@ -26,7 +28,7 @@
 ### 5-minute technical evaluation
 1. Click **Workspace** in the top navigation to open the anonymous **Developer Explorer** (`#developer-explorer`).
 2. Review all five tabs: **Application families** (6 families labeled `LIVE`, `RECORDED`, or `LOCAL CLI`), **Obligations & AST**, **Release impact**, **Exit codes & trust**, and **Reproduce locally**.
-3. Inspect live release identity endpoints: [`/api/version`](https://after-the-click-openverse-651.vercel.app/api/version), [`/api/ready`](https://after-the-click-openverse-651.vercel.app/api/ready), [`/api/health`](https://after-the-click-openverse-651.vercel.app/api/health), and [`/atc-build-manifest.json`](https://after-the-click-openverse-651.vercel.app/atc-build-manifest.json).
+3. Inspect live release identity endpoints: [`/api/version`](https://after-the-click-openverse-652.vercel.app/api/version), [`/api/ready`](https://after-the-click-openverse-652.vercel.app/api/ready), [`/api/health`](https://after-the-click-openverse-652.vercel.app/api/health), and [`/atc-build-manifest.json`](https://after-the-click-openverse-652.vercel.app/atc-build-manifest.json).
 4. Reproduce locally from this branch (see [Quickstart](../README.md#quickstart)).
 
 ---
@@ -54,7 +56,7 @@
 6. **How does it support unfamiliar applications?** Cross-file AST discovery proposes routes, workers, SQL writes, and user-facing retry wording (9 semantic proposal fields on supported targets). Proposals stay drafts until a human approves exact bytes and collector bindings.
 7. **How are release differences analyzed?** Reverse import graphs, route/queue/retry changes, and runtime-loaded wording identify affected obligations; dynamic imports, schema migrations, renames, or file-mode changes conservatively trigger full reviewed execution.
 8. **How does repair verification work?** The exact same reviewed action, fault schedule, scope, and collector run on the repaired revision while retaining the original failing receipt and unaffected owner controls.
-9. **Which features operate live?** The stateless Workshop comparison runs live on `https://after-the-click-openverse-651.vercel.app` using disposable SQLite ledgers.
+9. **Which features operate live?** The stateless Workshop comparison runs live on `https://after-the-click-openverse-652.vercel.app` using disposable SQLite ledgers.
 10. **Which demonstrations are recorded?** The Cooked ₹699/₹1,398 casebook and Library replay are SHA-256-pinned recorded local experiments.
 11. **What does AI assist with?** Static/assisted discovery only proposes obligations and hypotheses; AI never overrides the deterministic evaluator or declares a test passed.
 12. **Which conclusions are deterministic?** All verdict transitions (`Supported` / `Refuted` / `Unresolved`), receipt digests, exit codes (`0` / `10` / `11` / `2` / `3` / `4`), and integrity checks are deterministic.

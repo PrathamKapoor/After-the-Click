@@ -13,7 +13,7 @@ import { WorkspaceError, appendAudit, requireProjectMembership, type Authenticat
 import { recommendExperiment } from './experiment-planner.ts';
 import type { ObligationKind } from './obligations.ts';
 import { approvedReadbacks, approvedHttp, type IndependentReadback, type HttpReadback } from './collector-binding.ts';
-import { currentSourceDigestQuery, EVALUATOR_VERSION, evaluateObligation, type EvidenceRecordView, type Evaluation, type Verdict } from './obligations.ts';
+import { currentSourceDigestQuery, EVALUATOR_VERSION, evaluateObligation, type EvidenceRecordView, type Evaluation, type ResponseDurableIdentityMapping, type Verdict } from './obligations.ts';
 
 const MAX_STEPS = 24;
 
@@ -86,9 +86,14 @@ function safeEffect(predicateRaw: string): string {
 }
 
 async function addStep(db: WorkspaceDb, investigationId: string, seq: number, kind: 'plan' | 'experiment' | 'evaluation' | 'revision' | 'stop', detail: string, jobId?: string, evidenceIds?: string[]): Promise<void> {
+  // Per-investigation append ordinal: unique, monotonic, assigned atomically
+  // alongside the step so replay cannot duplicate or reorder it. Separate from
+  // seq (the budget counter) and from id (the immutable event identity).
+  const existing = await db.selectFrom('investigation_steps').where('investigation_id', '=', investigationId).select('id').execute();
+  const ordinal = existing.length + 1;
   await db.insertInto('investigation_steps').values({
-    id: 'ist-' + randomUUID(), investigation_id: investigationId, seq, kind,
-    detail: detail.slice(0, 8000), job_id: jobId ?? null,
+    id: 'ist-' + randomUUID(), investigation_id: investigationId, seq, ordinal,
+    kind, detail: detail.slice(0, 8000), job_id: jobId ?? null,
     evidence_ids: evidenceIds ? JSON.stringify(evidenceIds) : null,
     state: 'done', created_at: new Date().toISOString()
   }).execute();
@@ -416,10 +421,39 @@ async function advanceInTransaction(db:WorkspaceDb,actor:AuthenticatedRequest,pr
     const expectedRevisionDigest=obligationRow?.revision_digest;
     const triggerEvidenceIds=views.filter(view=>view.authority==='response'&&!view.withdrawn&&view.sourceRevisionDigest===expectedRevisionDigest&&view.runId===jobId&&hashOf(view.rawPayload??'')===view.payloadDigest&&view.payload.collectorProtocol==='http-readback-v1'&&view.payload.correlationKey===checkpoint.correlationKey&&view.payload.operation===obligationRow?.operation&&Array.isArray(view.payload.attempts)&&view.payload.attempts.some(attempt=>attempt&&typeof attempt==='object'&&Number.isInteger(attempt.status)&&attempt.status>=200&&attempt.status<300)).map(view=>view.id);
     const triggerEstablished=triggerEvidenceIds.length?true:undefined;
+    // F02: derive the expected attempt set from the approved immutable schedule
+    // recorded in the binding's collector config, keyed by attempt number.
+    const scenarioAttempts: Record<string, number> = { 'normal-success': 1, 'sequential-retry': 2, 'double-click': 2, 'concurrent-retries': 3, 'response-loss': 2, 'precommit-failure': 2 };
+    let expectedAttempts: number | undefined;
+    let identityMapping: ResponseDurableIdentityMapping | undefined;
+    const bindingForEval = obligationRow?.revision_digest ? await db.selectFrom('execution_bindings')
+      .where('project_id', '=', projectId)
+      .where('revision_digest', '=', obligationRow.revision_digest)
+      .where('status', '=', 'approved')
+      .where('consent', '=', 1)
+      .orderBy('updated_at', 'desc')
+      .selectAll()
+      .executeTakeFirst() : undefined;
+    try {
+      const cfg = JSON.parse(bindingForEval?.collector_config ?? '{}');
+      const scenario = (cfg.http && typeof cfg.http.scenario === 'string') ? cfg.http.scenario : 'sequential-retry';
+      expectedAttempts = scenarioAttempts[scenario] ?? 2;
+      // F01: reviewed response→durable identity mapping from the binding's
+      // declared response outcome field and durable id column.
+      if (typeof cfg.http?.outcomeIdField === 'string' && cfg.http.outcomeIdField.trim() && typeof cfg.sqlite?.idColumn === 'string' && cfg.sqlite.idColumn.trim()) {
+        identityMapping = {
+          responseField: cfg.http.outcomeIdField,
+          durableField: cfg.sqlite.idColumn,
+          responseNamespace: 'public-confirmation-code',
+          durableNamespace: 'private-primary-key',
+          deterministicMapping: 'none'
+        };
+      }
+    } catch { /* legacy binding config: no schedule-derived attempts or identity mapping */ }
     const evaluation = evaluateObligation(obligationRow?.predicate ?? '{}', views, {
       expectedRevisionDigest:expectedRevisionDigest??'missing',actualRevisionDigest,effectId:obligationRow?.effect_id??undefined,
       correlationScope:jobId,correlationKey:checkpoint.correlationKey,triggerEstablished,triggerEvidenceIds,
-      operation:obligationRow?.operation??(obligationRow?safeEffect(obligationRow.predicate):undefined),...({obligationKind:obligationRow?.kind} as object)
+      operation:obligationRow?.operation??(obligationRow?safeEffect(obligationRow.predicate):undefined),...({obligationKind:obligationRow?.kind} as object),expectedAttempts,identityMapping
     });
     await addStep(db, investigation.id, seq, 'evaluation', JSON.stringify({ evaluatorVersion: evaluation.evaluatorVersion, verdict: evaluation.verdict, reason: evaluation.reason, countedRows: evaluation.countedRows, usedEvidence: evaluation.usedEvidence, limitations: evaluation.limitations }), jobId, evaluation.usedEvidence);
     if (evaluation.verdict === 'contradicted') {
@@ -531,7 +565,7 @@ export async function getInvestigationDetail(db: WorkspaceDb, actor: Authenticat
   await requireProjectMembership(db, actor.user.id, projectId);
   const investigation = await db.selectFrom('investigations_ext').where('id', '=', investigationId).where('project_id', '=', projectId).selectAll().executeTakeFirst();
   if (!investigation) throw new WorkspaceError('not-found', 'Investigation not found', 404);
-  const steps = (await db.selectFrom('investigation_steps').where('investigation_id', '=', investigationId).orderBy('seq', 'asc').select(['id', 'seq', 'kind', 'detail', 'job_id', 'evidence_ids', 'state', 'created_at']).execute()) as unknown as Record<string, unknown>[];
+  const steps = (await db.selectFrom('investigation_steps').where('investigation_id', '=', investigationId).orderBy('ordinal').orderBy('created_at', 'asc').select(['id', 'seq', 'ordinal', 'kind', 'detail', 'job_id', 'evidence_ids', 'state', 'created_at']).execute()) as unknown as Record<string, unknown>[];
   const findings = (await db.selectFrom('findings').where('investigation_id', '=', investigationId).where('project_id','=',projectId).select(['id', 'title', 'severity', 'verdict', 'expected_behavior', 'observed_behavior', 'limitations', 'remediation', 'remediation_verified', 'created_at','superseded_at','superseded_reason','evidence_refs','revision_digest']).execute()) as unknown as Record<string, unknown>[];
   const requestedJobs=[...new Set(steps.map(step=>step.job_id).filter((id):id is string=>typeof id==='string'))];
   const projectJobs=requestedJobs.length?await db.selectFrom('execution_jobs').where('project_id','=',projectId).where('id','in',requestedJobs).select(['id','manifest','manifest_digest','status']).execute():[];

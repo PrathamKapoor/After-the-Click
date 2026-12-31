@@ -15,6 +15,17 @@
 - Native Cooked live execution (`scripts/serve-local-cooked.mjs`) requires an authorized prepared checkout of `Cooked@9016008fe72f8beda0ceb06d33056025e92b8fb4` on loopback. Controlled post-commit response loss and seeded duplicate variants require in-application fault hooks on an isolated copy.
 - **StudyPilot** (historical note: blocked in Build 33) was subsequently exercised locally in Build 60/64 (practice + memory: 6/6 expected). It is still not a hosted integration or general production claim.
 
+## Claim status: local / recorded / hosted / unverified / unsupported
+
+Each public claim carries a status (see scripts/claims.json):
+- **local:** executed on this host in this campaign (e.g. certificate/print lab, portable matrix, qualification primary).
+- **recorded:** replayed from pinned local evidence, not re-executed live (Cooked casebook, Library replay).
+- **hosted:** runs on a public deployment (the standalone judge); revision read from /api/version at runtime.
+- **unverified:** prepared but not yet executed on final candidate (qualification holdout, cross-baseline comparison).
+- **unsupported:** explicitly not claimed (real payment/email delivery, hosted OAuth/Neon, ARM64 native hardware, Docker isolation without a Linux host).
+
+No generic green badge is used for claims with materially different scopes; historic Windows 443/457 and audit Linux 449/457 outcomes are baseline-only, not fresh results. Browser 31/37 and the six opt-ins are tracked separately.
+
 ## Benchmark & evidence limitations
 
 - **No universal accuracy, speedup, or savings claim:** Build 64 sealed independent evaluation covered 10 **authored synthetic** target families (100/100 expected outcomes, 30/50 physical fault recall, 30/30 sufficient-evidence recall, 0/50 false reassurance, 30 abstentions, 70/100 coverage). These are not 10 independently sourced commercial applications.

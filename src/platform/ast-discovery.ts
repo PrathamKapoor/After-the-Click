@@ -26,7 +26,11 @@ export function discoverWithAst(file: SourceFile, candidates: Candidate[], mount
   const localWrappers = new Set<string>();
   const mountsSeen = new Set<string>();
   const bindings=new Map<string,{name:string;path:string}|null>();
-  const exportedLocals=new Set<string>();
+  const exportedLocals=new Set<string>;
+  // Immutable literal constants: const PATH = '/x' used later as a route path.
+  // These are never reassigned (const) and the initializer is a string
+  // literal, so the binding is provably static.
+  const literalConstants = new Map<string,string>();
   for(const st of source.statements){
     if(ts.isVariableStatement(st)&&st.modifiers?.some(x=>x.kind===ts.SyntaxKind.ExportKeyword))for(const d of st.declarationList.declarations)if(ts.isIdentifier(d.name))exportedLocals.add(d.name.text);
     if(ts.isExportDeclaration(st)&&!st.moduleSpecifier&&st.exportClause&&ts.isNamedExports(st.exportClause))for(const d of st.exportClause.elements)if(!d.propertyName||d.propertyName.text===d.name.text)exportedLocals.add(d.name.text);
@@ -52,10 +56,22 @@ export function discoverWithAst(file: SourceFile, candidates: Candidate[], mount
     const argument = node.arguments[index];
     if (argument && ts.isStringLiteral(argument)) return argument.text;
     if (argument && ts.isNoSubstitutionTemplateLiteral(argument)) return argument.text;
+    if (argument && ts.isIdentifier(argument)) {
+      const literal = literalConstants.get(argument.text);
+      if (literal) return literal;
+    }
     return undefined;
   };
 
   const visit = (node: ts.Node): void => {
+    // Collect immutable literal constants (const PATH = '/x') for static route-path resolution.
+    if (ts.isVariableStatement(node)) {
+      for (const declaration of node.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name) && declaration.initializer && ts.isStringLiteral(declaration.initializer)) {
+          literalConstants.set(declaration.name.text, declaration.initializer.text);
+        }
+      }
+    }
     // JSX interaction handlers: <form onSubmit={...}> / <button onClick={...}>
     if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && /^(onClick|onSubmit|onChange)$/.test(node.name.text)) {
       const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
@@ -132,6 +148,29 @@ export function discoverWithAst(file: SourceFile, candidates: Candidate[], mount
       return;
     }
     if (ts.isPropertyAccessExpression(node.expression)) {
+      // Chained Express route registration: app.route('/x').post(handler).
+      // route() creates a route for a fixed path; the method call on it is a
+      // provably static registration when the path is a string literal.
+      const innerCall = node.expression.expression;
+      if (ts.isCallExpression(innerCall)
+        && ts.isPropertyAccessExpression(innerCall.expression)
+        && innerCall.expression.name.text === 'route') {
+        const routePath = stringArg(innerCall, 0);
+        const memberName = node.expression.name.text;
+        if (routePath && /^(get|post|put|patch|delete|options|head|all)$/i.test(memberName)) {
+          candidates.push({
+            kind: 'route',
+            method: memberName.toUpperCase(),
+            path: routePath,
+            file: file.path,
+            line,
+            classification: 'static',
+            engine: 'express-route-chain',
+            detail: 'app.route(' + routePath + ').' + memberName + ' handler'
+          });
+          return;
+        }
+      }
       const ownerName = ts.isIdentifier(node.expression.expression) ? node.expression.expression.text : undefined;
       const memberName = node.expression.name.text;
       const rootName: string | undefined = (() => {

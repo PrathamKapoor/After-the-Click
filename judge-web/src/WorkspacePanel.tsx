@@ -16,7 +16,7 @@ interface Job { id: string; kind: string; status: string; manifest_digest: strin
 interface Evidence { id: string; collector: string; authority: string; scope: string; withdrawn_at: string | null }
 interface Obligation { id: string; kind: string; title: string; review_state: string; limitations: string; revision_digest: string }
 interface InvestigationRun { id: string; obligation_id: string; status: string; verdict: string | null; conclusion: string | null; spent_steps: number; created_at: string }
-interface InvestigationStep { seq: number; kind: string; detail: string; state: string; created_at: string }
+interface InvestigationStep { id: string; seq: number; ordinal: number | null; kind: string; detail: string; state: string; created_at: string }
 interface EvidenceReceipt {id:string;job_id:string;collector:string;collector_version:string;scope:string;authority:string;completeness:string;source_identity:string;run_id:string;recorded_at:string;payload_digest:string;withdrawn_at:string|null;withdrawal_reason:string|null;effect_id:string|null;collectorId?:string;observedAtBefore?:string;observedAtAfter?:string;operation?:string;correlationKey?:string;scenario?:string;failureMechanism?:string;boundary?:unknown;event?:string}
 interface InvestigationDetail extends InvestigationRun { adaptiveState?:unknown; currentVerdict?:string|null;verdictStatus?:'historical-superseded'|'historical-evidence-unverifiable'|'current-recorded';integrityProblems?:string[];receipts?:EvidenceReceipt[]; steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string; superseded_at: string | null; superseded_reason: string | null }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
 // The detail API retains plan as persisted JSON text. Normalize it explicitly
@@ -664,8 +664,9 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
             <div><strong>Needs verification</strong><ul>{openRun.plan.needsVerification.map(item => <li key={item}>{item}</li>)}</ul></div>
           </div>}
           <ol className="investigation-timeline">
-            {(openRun.steps??[]).map(step => <li key={step.seq} className={'step-kind-' + step.kind}>
+            {(openRun.steps??[]).map((step, displayIndex) => <li key={step.id} className={'step-kind-' + step.kind}>
               <span className="workspace-state step-badge">{step.kind}</span>
+              <span className="step-meta">append {step.ordinal ?? displayIndex + 1} · budget step {step.seq}</span>
               <span className="step-detail">{step.detail.length > 240 ? <details><summary>{step.detail.slice(0, 140)}…</summary><pre className="step-full-detail">{step.detail}</pre></details> : step.detail}</span>
             </li>)}
           </ol>

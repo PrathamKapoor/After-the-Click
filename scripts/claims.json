@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "campaign": "Build 65.2",
+  "revision": "pending-publication-tip",
+  "generatedAt": "pending",
+  "claims": [
+    {
+      "id": "claim-workshop-live",
+      "applicationFamily": "Workshop registration",
+      "platform": "judge-web (Vercel serverless)",
+      "mode": "live",
+      "measuredDate": "pending-publication",
+      "command": "Open https://after-the-click-openverse-652.vercel.app signed out; Run live investigation A vs B",
+      "denominator": "one booking per release, one confirmation job per logical retry",
+      "exclusions": "email delivery not established; queued job != delivery; synthetic fixture only",
+      "evidenceRef": "evidence/f01-f02/; live browser screenshots",
+      "status": "pending-publication-verification"
+    },
+    {
+      "id": "claim-cooked-recorded",
+      "applicationFamily": "Cooked order processing",
+      "platform": "local (pinned Cooked@9016008)",
+      "mode": "recorded",
+      "measuredDate": "historical",
+      "command": "Replay recorded ₹699/₹1,398/unknown/₹699 casebook (simulated ledger)",
+      "denominator": "four recorded cases A/B/C/D",
+      "exclusions": "₹ values simulated, no real money; not a live hosted call",
+      "evidenceRef": "judge-web/public/evidence/cooked-journey-v1.json",
+      "status": "recorded-historical"
+    },
+    {
+      "id": "claim-library-recorded",
+      "applicationFamily": "Library reservation replay",
+      "platform": "local",
+      "mode": "recorded",
+      "measuredDate": "historical",
+      "command": "node scripts/capture-library-replay.mjs",
+      "denominator": "four schedules (saved/closed/late_save/late_stop)",
+      "exclusions": "recorded trace, not live external execution",
+      "evidenceRef": "scripts/capture-library-replay.mjs output",
+      "status": "recorded-historical"
+    },
+    {
+      "id": "claim-portable-matrix",
+      "applicationFamily": "Async documents (reservation) & documents",
+      "platform": "local Node",
+      "mode": "local CLI",
+      "measuredDate": "pending",
+      "command": "node scripts/verify-portable-failures.mjs",
+      "denominator": "42 portable controls = 7 schedules x 2 targets x 3 variants (reservation + documents)",
+      "exclusions": "StudyPilot is separate evidence, not part of the 42; not a hosted integration",
+      "evidenceRef": "scripts/verify-portable-failures.mjs output",
+      "status": "pending-local-run"
+    },
+    {
+      "id": "claim-benchmark-primary",
+      "applicationFamily": "10 synthetic families (checkout,outbox,journal,seatmap,cache,webhook,inventory,worker,document,eventlog)",
+      "platform": "local Python targets + Node CLI",
+      "mode": "local CLI",
+      "measuredDate": "pending",
+      "command": "node scripts/evaluate-qualification60.mjs <dir> primary",
+      "denominator": "80 primary scenarios (sealed plan, frozen before evaluation)",
+      "exclusions": "holdout partition separate; labels/runtime unavailable (private scoring); count-only and Playwright+SQL baselines separate",
+      "evidenceRef": "scripts/evaluate-qualification60.mjs output run.json",
+      "status": "pending-local-run"
+    },
+    {
+      "id": "claim-certificate-print",
+      "applicationFamily": "Certificate/print lab",
+      "platform": "local SQLite",
+      "mode": "local CLI",
+      "measuredDate": "pending",
+      "command": "python3 evidence/empirical/independent/experiment.py <repo> <out>",
+      "denominator": "9 cases",
+      "exclusions": "independent synthetic target, not a commercial system",
+      "evidenceRef": "evidence/f08/summary.json",
+      "status": "verified-local"
+    }
+  ],
+  "notes": "Historic Windows 443/457 and audit Linux 449/457 outcomes are baseline-only and are not fresh results. Browser 31/37 and six opt-ins are tracked separately. No generic green badge is used for claims with materially different scopes."
+}

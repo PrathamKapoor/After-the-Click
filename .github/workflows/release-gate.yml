@@ -33,16 +33,22 @@ permissions:
   contents: read
 
 jobs:
+  # Direct pull_request reporting is separated from the workflow_call-only
+  # evidence verifier. A direct PR (or any trigger without explicit owner
+  # approval) is refused; the evidence job only runs on an explicitly approved
+  # reusable call. inputs.authorized_disposable_target is a typed explicit
+  # approval from the caller; the step below additionally validates immutable
+  # base/head SHAs and that the trusted gate+policy exist on baseline.
   not-authorized:
-    if: ${{ github.event_name != 'workflow_call' || !inputs.authorized_disposable_target }}
+    if: ${{ !inputs.authorized_disposable_target }}
     runs-on: ubuntu-latest
     steps:
       - name: Do not run unreviewed candidate code
         run: |
-          echo "Not verified. The owner must authorize both exact revisions of a disposable synthetic target." >> "$GITHUB_STEP_SUMMARY"
+          echo "Not verified. The owner must authorize both exact revisions of a disposable synthetic target via inputs.authorized_disposable_target on a workflow_call." >> "$GITHUB_STEP_SUMMARY"
           exit 1
   release-evidence:
-    if: ${{ github.event_name == 'workflow_call' && inputs.authorized_disposable_target == true }}
+    if: ${{ inputs.authorized_disposable_target == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

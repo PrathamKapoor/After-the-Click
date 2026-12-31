@@ -14,6 +14,8 @@ import DeveloperExplorer from './DeveloperExplorer';
 
 const LibraryReplayPanel=lazy(()=>import('./LibraryReplayPanel'));
 const repo='https://github.com/PrathamKapoor/After-the-Click';
+// Review branch destination for Build 65.2 (a branch name, never a self-referential commit SHA).
+const reviewBranch='https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build652';
 const effectText=(effect:string)=>effect==='booking'?'Booking records':effect==='job'?'Confirmation jobs':effect;
 function Chip({text}:{text:string}) {return <span className={'chip '+tone(text)}><span aria-hidden="true" className="chip-dot"/>{text}</span>}
 function Icon({name,className=''}:{name:'arrow'|'left'|'right'|'close'|'download'|'info'|'target';className?:string}){
@@ -281,7 +283,7 @@ export default function App(){
  <DeveloperExplorer onRunWorkshop={()=>{explore();void run(defaults)}}/>
  <RemediationPanel/>
  <ReleaseImpactPanel signedIn={!!session} authUnavailable={authState==='unconfigured'}/>
- </main><footer className="judge-footer"><div><a href="/" className="footer-brand"><img src="/mark.svg" alt="" width={28} height={28}/> After the Click</a><span>Evidence before advice.</span></div><div>{revisionMismatch?<span className="footer-warning" role="status">Source revision mismatch between /api/version and /api/compare — reload before relying on results.</span>:<span>{activeProvenance?.version?'Judge v'+activeProvenance.version:'Release judge demo'} · {footerRev?<>Source {footerLinkable?<a href={repo+'/tree/'+footerRev}><code title={footerRev}>{shortId(footerRev)}</code></a>:<code title={footerRev}>{shortId(footerRev)}</code>}{activeProvenance?.sourceRevisionOrigin==='build-manifest'?' (build manifest)':''}</>:'Deployment source unavailable'}</span>}<a href={repo}>GitHub <Arrow/></a></div></footer>
+ </main><footer className="judge-footer"><div><a href="/" className="footer-brand"><img src="/mark.svg" alt="" width={28} height={28}/> After the Click</a><span>Evidence before advice.</span></div><div>{revisionMismatch?<span className="footer-warning" role="status">Source revision mismatch between /api/version and /api/compare — reload before relying on results.</span>:<span>{activeProvenance?.version?'Judge v'+activeProvenance.version:'Release judge demo'} · {footerRev?<>Source {footerLinkable?<a href={repo+'/tree/'+footerRev}><code title={footerRev}>{shortId(footerRev)}</code></a>:<code title={footerRev}>{shortId(footerRev)}</code>}{activeProvenance?.sourceRevisionOrigin==='build-manifest'?' (build manifest)':''}</>:'Deployment source unavailable'}</span>}<a href={reviewBranch}>GitHub <Arrow/></a></div></footer>
  {effect&&result&&!stale&&<EvidenceDrawer effect={effect} data={result.data} onClose={()=>setEffect(null)}/>}
  </>
 }

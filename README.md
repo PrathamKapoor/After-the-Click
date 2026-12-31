@@ -27,19 +27,20 @@
 
 ---
 
-## Build 65.1 candidate status
+## Build 65.2 candidate status
 
-> **Published GitHub review branch:** [`review/openverse-build651`](https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build651) (isolated from automatic `aftertheclick-next` previews via `vercel.json` `git.deploymentEnabled`)
-> **Standalone Build 65.1 judge URL (LIVE):** [`https://after-the-click-openverse-651.vercel.app`](https://after-the-click-openverse-651.vercel.app) (deployed from immutable commit [`fd357ea88f7f46e56d97eaa0f13b187f58c2201a`](https://github.com/PrathamKapoor/After-the-Click/commit/fd357ea88f7f46e56d97eaa0f13b187f58c2201a), tree `bf54a22d3c6fcb8ecbbd9b7df0d991bc6170414a`, `build-manifest` provenance, `0` env vars, unlinked from GitHub)
+> **Review branch:** [`review/openverse-build652`](https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build652) (isolated from automatic `aftertheclick-next` previews via `vercel.json` `git.deploymentEnabled`)
+> **Standalone Build 65.2 judge URL (target):** [`https://after-the-click-openverse-652.vercel.app`](https://after-the-click-openverse-652.vercel.app) (new standalone project; deployed from the exact review-branch tip; the deployed revision is read from `/api/version` and `/atc-build-manifest.json` at runtime and is **not** hardcoded here)
 > **Judge guide (30s / 2m / 5m journeys + 15 Q&As):** [docs/OPENVERSE-JUDGE-GUIDE.md](docs/OPENVERSE-JUDGE-GUIDE.md)
 >
-> All three pre-existing deployments remain intact and unchanged:
+> All four pre-existing deployments remain intact and unchanged:
 >
 > - [`https://aftertheclick.vercel.app/`](https://aftertheclick.vercel.app/) — original stable public Workshop demo (`edab464`, **intact**).
 > - [`https://aftertheclick-next.vercel.app/`](https://aftertheclick-next.vercel.app/) — separate earlier developer site (`d176673`, **intact**).
 > - [`https://after-the-click-openverse-65.vercel.app/`](https://after-the-click-openverse-65.vercel.app/) — preserved Build 65 judge fallback (**intact**).
+> - [`https://after-the-click-openverse-651.vercel.app/`](https://after-the-click-openverse-651.vercel.app/) — preserved Build 65.1 judge (`fd357ea`, **intact**; active fallback until 65.2 passes the judge gates).
 >
-> The publication branch tip adds only `vercel.json` branch-deployment suppression, [docs/OPENVERSE-JUDGE-GUIDE.md](docs/OPENVERSE-JUDGE-GUIDE.md), and this status note on top of deployed commit `fd357ea`. No application code changed after deployment. See [release boundaries](docs/campaign-55-64/RELEASE-BOUNDARIES.md).
+> Build 65.2 corrects the audit's identity, retry-schedule, CI authorization, exit-semantics, link, copy-command, accessibility and offline-preflight findings. The deployed revision link in the judge footer is derived from live build metadata (`sourceRevision` + `sourceRevisionOrigin`) rather than hardcoded into this source; if that revision is unavailable, the UI says so and still links the review branch. No application deployment changed during this campaign. See [release boundaries](docs/campaign-55-64/RELEASE-BOUNDARIES.md).
 
 ## Pitch
 
@@ -47,7 +48,7 @@ When a request times out and an app says **“try again,”** a visible success 
 
 ## One-minute judge guide
 
-No account, API key, payment, or installation is required for the stateless judge interface (use the standalone Build 65 judge URL once published, or launch locally via [Quickstart](#quickstart)):
+No account, API key, payment, or installation is required for the stateless judge interface (use the standalone Build 65.2 target URL once published, or launch locally via [Quickstart](#quickstart)):
 
 1. **Open the Workshop comparison (live).** Compare Reference **A** versus Candidate **B** after a timeout and retry. Both report `Request processed` and keep 1 booking; confirmation jobs go from `1` to `2` in fresh disposable SQLite ledgers.
 2. **Withhold evidence (honest abstention).** Toggle trusted readback off and rerun. The HTTP responses still look fine, and the verdict becomes **unresolved**—unknown is not zero.

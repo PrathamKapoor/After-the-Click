@@ -198,13 +198,13 @@ export default function Landing({onRun, onExplore, busy, session, authState, sig
           <a href="#atc-landing-chapter-heading" onClick={scrollToChapter}>Evidence</a>
           <a href="#developer-explorer" onClick={() => setMenuOpen(false)}>Workspace</a>
           <a href="#method" onClick={() => setMenuOpen(false)}>Method</a>
-          <a href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source <IconArrow diagonal/></a>
+          <a href="https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build652" target="_blank" rel="noreferrer">Source <IconArrow diagonal/></a>
         </nav>
         {session
           ? <AccountChip session={session} onSignOut={onSignOut} onOpenWorkspace={onOpenWorkspace}/>
           : <AuthAffordance session={session} authState={authState} signingIn={signingIn} onSignIn={onSignIn} signInNote={signInNote}/>}
         <button className="atc-landing__menu-trigger" ref={trigger} type="button" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="atc-landing-menu" onClick={() => setMenuOpen(v => !v)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d={menuOpen ? 'M6 6l12 12M18 6 6 18' : 'M4 9h16M4 15h16'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg></button>
-        { menuOpen && <nav id="atc-landing-menu" className="atc-landing__menu" ref={menu} aria-label="Mobile navigation"><span className="atc-landing__menu-label">01 / NAVIGATION</span><a href="#workbench" onClick={e => { e.preventDefault(); setMenuOpen(false); explore(); }}>Demo<IconArrow/></a><a href="#atc-landing-chapter-heading" onClick={scrollToChapter}>Evidence<IconArrow/></a><a href="#developer-explorer" onClick={() => setMenuOpen(false)}>Workspace<IconArrow/></a><a href="#method" onClick={() => setMenuOpen(false)}>Method<IconArrow/></a><a href="https://github.com/PrathamKapoor/After-the-Click" target="_blank" rel="noreferrer">Source<IconArrow diagonal/></a></nav> }
+        { menuOpen && <nav id="atc-landing-menu" className="atc-landing__menu" ref={menu} aria-label="Mobile navigation"><span className="atc-landing__menu-label">01 / NAVIGATION</span><a href="#workbench" onClick={e => { e.preventDefault(); setMenuOpen(false); explore(); }}>Demo<IconArrow/></a><a href="#atc-landing-chapter-heading" onClick={scrollToChapter}>Evidence<IconArrow/></a><a href="#developer-explorer" onClick={() => setMenuOpen(false)}>Workspace<IconArrow/></a><a href="#method" onClick={() => setMenuOpen(false)}>Method<IconArrow/></a><a href="https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build652" target="_blank" rel="noreferrer">Source<IconArrow diagonal/></a></nav> }
       </div>
     </header>
 

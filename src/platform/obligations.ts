@@ -321,7 +321,21 @@ export interface Evaluation {
 /** Evaluate evidence only in an established effect, execution and requested
  * operation/correlation context. Authority is supplied by the trusted caller;
  * this function checks the semantics of its observations, not their origin. */
-export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecordView[], context: { correlationKey?: string; operation?: string; obligationKind?: ObligationKind; correlationScope?: string; effectId?: string | undefined; triggerEstablished?: boolean | undefined; triggerEvidenceIds?: string[] | undefined; expectedRevisionDigest?: string | undefined; actualRevisionDigest?: string | undefined }): Evaluation {
+/** Reviewed, versioned relationship between a successful response field and
+ * the independently collected durable reference. Distinguishes a public
+ * confirmation code (response namespace) from a private primary key
+ * (durable namespace). A deterministic mapping of 'none' requires exact
+ * value equality across namespaces; no guessed or lossy coercion is allowed. */
+export interface ResponseDurableIdentityMapping {
+  responseField: string;
+  durableField: string;
+  responseNamespace: string;
+  durableNamespace: string;
+  deterministicMapping: 'none';
+  observationWindowMs?: number;
+}
+
+export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecordView[], context: { correlationKey?: string; operation?: string; obligationKind?: ObligationKind; correlationScope?: string; effectId?: string | undefined; triggerEstablished?: boolean | undefined; triggerEvidenceIds?: string[] | undefined; expectedRevisionDigest?: string | undefined; actualRevisionDigest?: string | undefined; identityMapping?: ResponseDurableIdentityMapping; /** Expected attempt count derived from the approved immutable schedule (default 2: one original + one retry). Attempt identity is the attempt number, independent of arrival, completion and array position. */ expectedAttempts?: number }): Evaluation {
   const predicate = parsePredicate(predicateRaw);
   const limitations: string[] = [];
   const usedEvidence: string[] = [];
@@ -451,25 +465,76 @@ export function evaluateObligation(predicateRaw: string, evidence: EvidenceRecor
   const needsResponseOutcome = predicate.expectation === 'no_new_rows_on_repeat';
   if (needsResponseOutcome && distinctRecords < 2) {
     usedEvidence.push(...responseEvidence.map(record=>record.id));
-    const outcomes = new Map<number, Set<string>>([[1, new Set()], [2, new Set()]]);
+    // The expected attempt set is derived from the approved immutable
+    // schedule, not hard-coded to attempts 1 and 2. Default reviewed schedule
+    // is one original plus one retry (two attempts).
+    const configuredAttempts = context.expectedAttempts;
+    const expectedAttempts: number = (typeof configuredAttempts === 'number' && Number.isInteger(configuredAttempts) && configuredAttempts >= 1) ? configuredAttempts : 2;
+    // Attempt identity is the attempt number: independent of arrival order,
+    // completion order and array position. Repeated observations of the same
+    // attempt number are not separate attempts.
+    const attemptsByNumber = new Map<number, Set<string>>();
     let malformed = false;
     for (const record of responseEvidence) {
       const attempts = record.payload.attempts;
       if (!Array.isArray(attempts)) { malformed = true; continue; }
       for (const entry of attempts) {
-        if (!entry || typeof entry !== 'object' || ![1, 2].includes(entry.attempt)) { malformed = true; continue; }
+        if (!entry || typeof entry !== 'object' || !Number.isInteger(entry.attempt) || entry.attempt < 1) { malformed = true; continue; }
         if (context.expectedRevisionDigest && (entry.operation !== context.operation || entry.correlationKey !== context.correlationKey || !Number.isInteger(entry.status) || entry.status < 200 || entry.status >= 300)) { malformed = true; continue; }
         const values = [entry.outcomeId, entry.bookingId, entry.ticketId].filter(value => value !== undefined);
         if (!values.length || values.some(value => typeof value !== 'string' || !value.trim()) || new Set(values).size !== 1) { malformed = true; continue; }
-        outcomes.get(entry.attempt)!.add(values[0]);
+        const attemptOutcomes = attemptsByNumber.get(entry.attempt) ?? new Set<string>();
+        attemptOutcomes.add(values[0]);
+        attemptsByNumber.set(entry.attempt, attemptOutcomes);
       }
     }
-    if (malformed || outcomes.get(1)!.size !== 1 || outcomes.get(2)!.size !== 1) {
-      return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Retry equivalence requires one unambiguous original and retry outcome in the same execution scope.', countedRows: distinctRecords, usedEvidence, limitations };
+    // Every required attempt in the schedule must have an attributable
+    // observation. A planned lost response is distinct from missing evidence:
+    // an absent required attempt is unresolved, never a pass.
+    const missingAttempts: number[] = [];
+    for (let attempt = 1; attempt <= expectedAttempts; attempt++) {
+      if (!attemptsByNumber.has(attempt)) missingAttempts.push(attempt);
     }
-    if ([...outcomes.get(1)!][0] !== [...outcomes.get(2)!][0]) {
-      return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'contradicted', reason: 'The scoped retry returned a different outcome than the original attempt.', countedRows: distinctRecords, usedEvidence, limitations };
+    if (malformed || missingAttempts.length > 0) {
+      return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: (malformed ? 'Malformed attempt observations. ' : '') + 'Retry equivalence requires one outcome for every attempt in the reviewed schedule (' + expectedAttempts + ' expected; ' + [...attemptsByNumber.keys()].sort((a,b)=>a-b).join(',') + ' observed).', countedRows: distinctRecords, usedEvidence, limitations };
     }
+    // Each attempt number must resolve to exactly one outcome value.
+    for (const [attempt, outcomes] of attemptsByNumber) {
+      if (outcomes.size !== 1) {
+        return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'contradicted', reason: 'Attempt ' + attempt + ' returned ' + outcomes.size + ' distinct outcomes; repeated observations of one attempt are not separate attempts.', countedRows: distinctRecords, usedEvidence, limitations };
+      }
+    }
+    // All attempts must agree on a single original outcome.
+    const attemptValues = [...attemptsByNumber.values()].map(set => [...set][0]);
+    const distinctOutcomeValues = new Set(attemptValues);
+    if (distinctOutcomeValues.size > 1) {
+      return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'contradicted', reason: 'Attempts returned conflicting outcomes (' + attemptValues.join(', ') + '); the retry did not reproduce the original outcome.', countedRows: distinctRecords, usedEvidence, limitations };
+    }
+    const originalOutcome = attemptValues[0];
+    // F01: the reviewed response→durable identity mapping. A public
+    // confirmation code must resolve to a durable private primary key under
+    // the reviewed mapping before response agreement can count as durable
+    // acknowledgement. Rejects guessed mappings, lossy coercion and
+    // unrelated coincidental ID matches.
+    if (context.identityMapping) {
+      const { responseField, durableField } = context.identityMapping;
+      const durableIdentities = new Set<string>();
+      for (const record of inScope) {
+        const payload = record.payload;
+        if (payload && typeof payload === 'object' && !Array.isArray(payload) && Array.isArray(payload.rows)) {
+          for (const row of payload.rows) {
+            if (row && typeof row === 'object' && !Array.isArray(row) && typeof row[durableField] === 'string' && String(row[durableField]).trim()) {
+              durableIdentities.add(String(row[durableField]));
+            }
+          }
+        }
+      }
+      if (!durableIdentities.has(originalOutcome)) {
+        return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'contradicted', reason: 'The acknowledged confirmation "' + String(originalOutcome) + '" does not match any durable record under the reviewed response→durable identity mapping (response field ' + responseField + ', durable field ' + durableField + '; response namespace ' + context.identityMapping.responseNamespace + ', durable namespace ' + context.identityMapping.durableNamespace + ').', countedRows: distinctRecords, usedEvidence, limitations };
+      }
+    }
+    // Response equivalence plus durable presence: fall through to the
+    // upper-bound check, which supports only under a complete read.
   }
   if (needsResponseOutcome && context.expectedRevisionDigest && distinctRecords === 0) {
     return { evaluatorVersion: EVALUATOR_VERSION, verdict: 'unresolved', reason: 'Matching responses alone cannot identify an original durable outcome.', countedRows: 0, usedEvidence, limitations };

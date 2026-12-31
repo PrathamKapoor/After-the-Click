@@ -9,8 +9,9 @@ import { libraryClaim, libraryManifests } from '../src/library/workflow.ts';
 import { evaluate } from '../src/evaluate.ts';
 import { judgeDigest } from '../src/judge-contract.ts';
 
-const output=process.argv[2];
-assert.ok(output,'Usage: node scripts/capture-library-replay.mjs <output.json>');
+const defaultOutput=`atc-library-replay-${Date.now()}-${Math.random().toString(36).slice(2,10)}.json`;
+const output=process.argv[2]??defaultOutput;
+assert.ok(output,'Usage: node scripts/capture-library-replay.mjs [output.json] (a fresh dated output is allocated when omitted)');
 const root=mkdtempSync(join(tmpdir(),'atc-library-replay-'));
 const collection=[];
 function readRows(filename){
@@ -60,4 +61,5 @@ try {
   const body={schema:'atc.library.replay/1',capturedAt:new Date().toISOString(),mode:'recorded-internal-synthetic',
     collector:'loopback HTTP plus independent SQLite query',sourceFiles,claim:libraryClaim,cases:collection};
   writeFileSync(output,JSON.stringify({...body,digest:await judgeDigest(body)})+'\n');
+  console.log('Library replay written to', output);
 } finally { rmSync(root,{recursive:true,force:true}); }

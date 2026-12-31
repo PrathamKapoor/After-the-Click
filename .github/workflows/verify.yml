@@ -21,9 +21,14 @@ jobs:
           node-version: '24.21.0'
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      # F07: install the exact integration-fixture lockfiles so the dedicated
+      # integration suites execute instead of silently skipping.
+      - run: npm --prefix fixtures/independent-async-documents ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix fixtures/independent-reservation-express ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
       - run: node --test --test-concurrency=2 test/*.test.ts test/*.test.mjs
+      - run: node scripts/ci-required-integration.mjs
       - run: npx --no-install playwright install chromium
       - run: node scripts/verify-browser.mjs --timeout=120000 --workers=1 --trace=off --reporter=line

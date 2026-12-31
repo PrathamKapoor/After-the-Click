@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useLayoutEffect } from 'react';
 
 type Family = {
   id: string;
@@ -61,25 +61,25 @@ const families: Family[] = [
     name: 'Equipment desk (equipment-desk-55)',
     mode: 'LOCAL CLI',
     tone: 'muted',
-    summary: 'Cross-file AST onboarding discovering routes, workers, SQL writes, and user promises.',
+    summary: 'Cross-file AST onboarding discovering routes, workers, SQL writes, and user promises (source set includes panel.tsx so its trace is present).',
     promise: 'Nine semantic proposal fields (still require human review before execution).',
     outcome: 'Stale source approval returns HTTP 409; historical findings stay intact.',
-    command: 'node scripts/atc.mjs discover fixtures/equipment-desk-55 package.json server.mjs desk.mjs'
+    command: 'node scripts/atc.mjs discover fixtures/equipment-desk-55 package.json server.mjs desk.mjs panel.tsx'
   },
   {
     id: 'async',
     name: 'Async documents & StudyPilot',
     mode: 'LOCAL CLI',
     tone: 'muted',
-    summary: 'Out-of-order worker events and portable failure schedules across healthy, fault, and withheld cases.',
+    summary: 'Out-of-order worker events and portable failure schedules across healthy, fault, and withheld cases. The 42 portable controls are reservation/document fixtures (7 schedules x 2 targets x 3 variants); StudyPilot evidence is kept separate.',
     promise: 'At most one durable effect regardless of retry or delayed delivery order.',
-    outcome: 'Historical Build 64 baseline: 42/42 portable controls (14 supported, 14 contradicted, 14 unresolved).',
+    outcome: 'Reservation/document portable matrix: 42/42 controls exercised (recorded, local). StudyPilot: separate local evidence only, not a hosted integration claim.',
     command: 'node scripts/verify-portable-failures.mjs'
   }
 ];
 
 const exitCodes = [
-  { code: '0', label: 'Supported in tested scope', detail: 'Every required reviewed obligation passed with complete authoritative readback.' },
+  { code: '0', label: 'Supported in tested scope (strict)', detail: 'Every required reviewed obligation passed with complete authoritative readback under strict policy. Under advisory/warn policy the outer exit can still be 0 while the evaluator verdict is contradicted (10) or unresolved (11) — read the evaluator verdict and gate decision together; exit code is the policy decision, not evidence support.' },
   { code: '10', label: 'Contradicted (Regression)', detail: 'At least one reviewed obligation was refuted by independent durable records.' },
   { code: '11', label: 'Unresolved (Abstention)', detail: 'Missing, withheld, partial, or conflicting evidence. Never silently treated as safe.' },
   { code: '2', label: 'Invalid input / refused', detail: 'Malformed scope, missing approval, unconfirmed reset, or unsupported runtime.' },
@@ -92,21 +92,54 @@ const obligationSample = `{
   "project": "independent-commerce",
   "action": "checkout",
   "policy": "retry",
+  "adapter": "python-http-sqlite-commerce-1",
+  "targetPath": "checkout.py",
+  "collectorPath": "examples/ci/commerce-collector.mjs",
   "gate": { "contradicted": "fail", "unresolved": "fail" },
   "reviewed": {
     "requiredCases": [{ "scenario": "retry", "repetition": 1 }],
+    "retryWindowMs": 10000,
     "obligations": [{
       "id": "one-purchase",
       "semanticVersion": "1.0.0",
       "effect": "purchase",
+      "unit": "record",
+      "text": "At most one purchase for the same checkout intent",
       "predicate": { "kind": "lte", "value": 1 }
     }]
-  }
+  },
+  "sourceMapping": [{
+    "obligationId": "one-purchase",
+    "path": "checkout.py",
+    "line": 54,
+    "promise": "Checkout completed"
+  }]
 }`;
 
 export default function DeveloperExplorer({ onRunWorkshop }: { onRunWorkshop: () => void }) {
   const [tab, setTab] = useState<'families' | 'obligations' | 'impact' | 'exits' | 'reproduce'>('families');
   const [copied, setCopied] = useState<string | null>(null);
+
+  const tabList: { id: typeof tab; label: string }[] = [
+    { id: 'families', label: 'Application families' },
+    { id: 'obligations', label: 'Obligations & AST' },
+    { id: 'impact', label: 'Release impact' },
+    { id: 'exits', label: 'Exit codes & trust' },
+    { id: 'reproduce', label: 'Reproduce locally' }
+  ];
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  // Roving tab index: only the active tab is focusable; arrow keys move focus
+  // and activate the destination tab. Focus follows programmatic tab changes.
+  useLayoutEffect(() => {
+    const node = tabRefs.current[tab];
+    if (node) node.focus({ preventScroll: true });
+  }, [tab]);
+  const moveTab = (event: React.KeyboardEvent, id: typeof tab, delta: number) => {
+    event.preventDefault();
+    const index = tabList.map(t => t.id).indexOf(id);
+    const next = tabList[(index + delta + tabList.length) % tabList.length].id;
+    setTab(next);
+  };
 
   const copyText = (key: string, text: string) => {
     if (!navigator.clipboard) return;
@@ -128,58 +161,75 @@ export default function DeveloperExplorer({ onRunWorkshop }: { onRunWorkshop: ()
 
       <div className="explorer-shell">
         <div className="explorer-tabs" role="tablist" aria-label="Developer exploration views">
-          {[
-            ['families', 'Application families'],
-            ['obligations', 'Obligations & AST'],
-            ['impact', 'Release impact'],
-            ['exits', 'Exit codes & trust'],
-            ['reproduce', 'Reproduce locally']
-          ].map(([id, label]) => (
+          {tabList.map(({ id, label }) => (
             <button
               key={id}
+              ref={el => { tabRefs.current[id] = el; }}
+              id={`atc-explorer-tab-${id}`}
               type="button"
               role="tab"
+              aria-controls={`atc-explorer-panel-${id}`}
               aria-selected={tab === id}
+              tabIndex={tab === id ? 0 : -1}
+              onClick={() => setTab(id)}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+                  const index = tabList.map(t => t.id).indexOf(id);
+                  const delta = event.key === 'ArrowRight' ? 1 : -1;
+                  event.preventDefault();
+                  setTab(tabList[(index + delta + tabList.length) % tabList.length].id);
+                }
+                if (event.key === 'Home') { event.preventDefault(); setTab(tabList[0].id); }
+                if (event.key === 'End') { event.preventDefault(); setTab(tabList[tabList.length - 1].id); }
+              }}
               className={tab === id ? 'explorer-tab active' : 'explorer-tab'}
-              onClick={() => setTab(id as typeof tab)}
             >
               {label}
             </button>
           ))}
         </div>
 
-        <div className="explorer-body" role="tabpanel">
-          {tab === 'families' && (
-            <div className="explorer-grid">
-              {families.map(f => (
-                <article key={f.id} className="explorer-card">
-                  <div className="explorer-card-head">
-                    <h3>{f.name}</h3>
-                    <span className={'chip ' + f.tone}><span aria-hidden="true" className="chip-dot" />{f.mode}</span>
-                  </div>
-                  <p>{f.summary}</p>
-                  <dl className="explorer-dl">
-                    <div><dt>Promise</dt><dd>{f.promise}</dd></div>
-                    <div><dt>Observed</dt><dd>{f.outcome}</dd></div>
-                  </dl>
-                  <div className="explorer-card-foot">
-                    {f.id === 'workshop' ? (
-                      <button type="button" className="secondary-button" onClick={onRunWorkshop}>Run live Workshop</button>
-                    ) : f.jumpTo ? (
-                      <a className="secondary-button" href={f.jumpTo}>Inspect recorded case</a>
-                    ) : (
-                      <span className="micro">Requires local authorized runner</span>
-                    )}
-                    <button type="button" className="text-button" onClick={() => copyText(f.id, f.command)}>
-                      {copied === f.id ? 'Copied command' : 'Copy CLI'}
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
+        <div className="explorer-body">
+          {tabList.map(({ id }) => (
+            <div
+              key={id}
+              role="tabpanel"
+              id={`atc-explorer-panel-${id}`}
+              aria-labelledby={`atc-explorer-tab-${id}`}
+              tabIndex={-1}
+              hidden={tab !== id}
+            >
+              {id === 'families' && (
+                <div className="explorer-grid">
+                  {families.map(f => (
+                    <article key={f.id} className="explorer-card">
+                      <div className="explorer-card-head">
+                        <h3>{f.name}</h3>
+                        <span className={'chip ' + f.tone}><span aria-hidden="true" className="chip-dot" />{f.mode}</span>
+                      </div>
+                      <p>{f.summary}</p>
+                      <dl className="explorer-dl">
+                        <div><dt>Promise</dt><dd>{f.promise}</dd></div>
+                        <div><dt>Observed</dt><dd>{f.outcome}</dd></div>
+                      </dl>
+                      <div className="explorer-card-foot">
+                        {f.id === 'workshop' ? (
+                          <button type="button" className="secondary-button" onClick={onRunWorkshop}>Run live Workshop</button>
+                        ) : f.jumpTo ? (
+                          <a className="secondary-button" href={f.jumpTo}>Inspect recorded case</a>
+                        ) : (
+                          <span className="micro">Requires local authorized runner</span>
+                        )}
+                        <button type="button" className="text-button" onClick={() => copyText(f.id, f.command)}>
+                          {copied === f.id ? 'Copied command' : 'Copy CLI'}
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
 
-          {tab === 'obligations' && (
+              {id === 'obligations' && (
             <div className="explorer-panel-split">
               <div>
                 <h3>Static discovery proposes. Humans approve.</h3>
@@ -202,7 +252,7 @@ export default function DeveloperExplorer({ onRunWorkshop }: { onRunWorkshop: ()
             </div>
           )}
 
-          {tab === 'impact' && (
+          {id === 'impact' && (
             <div className="explorer-panel-split">
               <div>
                 <h3>Conservative release-impact analysis</h3>
@@ -229,7 +279,7 @@ Not universal real-world accuracy, speedup, or cost savings.`}</code></pre>
             </div>
           )}
 
-          {tab === 'exits' && (
+          {id === 'exits' && (
             <div className="explorer-exit-grid">
               {exitCodes.map(e => (
                 <article key={e.code} className="explorer-exit-card">
@@ -243,7 +293,7 @@ Not universal real-world accuracy, speedup, or cost savings.`}</code></pre>
             </div>
           )}
 
-          {tab === 'reproduce' && (
+          {id === 'reproduce' && (
             <div className="explorer-panel-split">
               <div className="explorer-code-box">
                 <div className="explorer-code-head">
@@ -278,6 +328,8 @@ node scripts/atc-device.mjs start`}</code></pre>
               </div>
             </div>
           )}
+            </div>
+          ))}
         </div>
         <span className="sr-only" role="status" aria-live="polite">{copied ? 'Copied to clipboard' : ''}</span>
       </div>
