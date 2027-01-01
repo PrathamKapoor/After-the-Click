@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import type { WorkspaceDb } from './db.ts';
 import { provisionPersonalWorkspace } from './provision.ts';
 
@@ -209,15 +209,61 @@ export async function exportUserData(db: WorkspaceDb, actor: AuthenticatedReques
   const audit = workspaceIds.length
     ? (await db.selectFrom('audit_events').where('workspace_id', 'in', workspaceIds).where('actor_user_id', '=', userId).selectAll().execute()) as unknown as Record<string, unknown>[]
     : [];
+  // Source intelligence and review scope, project-scoped to the user's
+  // accessible projects. Credentials, session secrets, forbidden source
+  // material and other tenants' data are excluded (documented in scope).
+  const snapshots = projectIds.length
+    ? (await db.selectFrom('source_snapshots').where('project_id', 'in', projectIds).orderBy('created_at', 'asc').selectAll().execute()) as unknown as Record<string, unknown>[]
+    : [];
+  const snapshotIds = snapshots.map(row => String(row.id));
+  const candidates = snapshotIds.length
+    ? (await db.selectFrom('discovered_candidates').where('snapshot_id', 'in', snapshotIds).selectAll().execute()) as unknown as Record<string, unknown>[]
+    : [];
+  const obligations = projectIds.length
+    ? (await db.selectFrom('obligations').where('project_id', 'in', projectIds).orderBy('created_at', 'asc').selectAll().execute()) as unknown as Record<string, unknown>[]
+    : [];
+  const guidance = projectIds.length
+    ? (await db.selectFrom('guidance_entries').where('project_id', 'in', projectIds).orderBy('created_at', 'asc').selectAll().execute()) as unknown as Record<string, unknown>[]
+    : [];
+  const counts = {
+    workspaces: spaces.length,
+    projects: projects.length,
+    sourceSnapshots: snapshots.length,
+    discoveredCandidates: candidates.length,
+    reviewedContracts: contracts.length,
+    obligations: obligations.length,
+    guidanceEntries: guidance.length,
+    investigations: investigations.length,
+    auditEvents: audit.length
+  };
+  const recordSet = JSON.stringify({
+    memberships, workspaces: spaces, projects, reviewedContracts: contracts,
+    sourceSnapshots: snapshots, discoveredCandidates: candidates, obligations,
+    guidanceEntries: guidance, investigations, auditEvents: audit
+  });
+  const countsDigest = createHash('sha256').update(JSON.stringify(counts)).digest('hex').slice(0, 16);
+  const recordSetDigest = createHash('sha256').update(recordSet).digest('hex').slice(0, 16);
   return {
+    exportVersion: 1,
     exportedAt: new Date().toISOString(),
+    scope: {
+      tenant: userId,
+      includedWorkspaces: workspaceIds,
+      excluded: ['credentials', 'forbiddenSourceMaterial', 'otherTenants']
+    },
     user: { id: actor.user.id, email: actor.user.email ?? null, name: actor.user.name ?? null },
     memberships,
     workspaces: spaces,
     projects,
+    sourceSnapshots: snapshots,
+    discoveredCandidates: candidates,
     reviewedContracts: contracts,
+    obligations,
+    guidanceEntries: guidance,
     investigations,
-    auditEvents: audit
+    auditEvents: audit,
+    counts: { byType: counts, total: Object.values(counts).reduce((sum: number, n: number) => sum + n, 0) },
+    hashes: { recordSetDigest, countsDigest }
   };
 }
 
