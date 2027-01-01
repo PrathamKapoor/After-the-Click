@@ -24,7 +24,24 @@ export default function ExecutionOnboarding({projectId,revision,state,onApproved
  const [budget,setBudget]=useState(90000);const [reviewed,setReviewed]=useState<string|null>(null);
  const [consent,setConsent]=useState(false);const [busy,setBusy]=useState(false);const [notice,setNotice]=useState('');
  const [bindings,setBindings]=useState<Binding[]>([]);const canAuthorize=role==='owner'||role==='editor';const sourceProposal=matchingProposal(proposal,revision);
- useEffect(()=>{if(!projectId)return;let active=true;fetch('/api/workspace/projects/'+projectId+'/bindings',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(active&&d)setBindings(d.bindings??[])}).catch(()=>null);return()=>{active=false}},[projectId,revision]);
+const [sampleApp,setSampleApp]=useState<'none'|'workshop-registration'|'equipment-reservation'>('none');
+const sampleApps={'workshop-registration':{repository:'sample-workshop',argv:['node','fixtures/workshop.mjs'],scriptSha:'a1b2c3d4e5f6789012345678901234567890ab',dbFile:'workshop.db',table:'bookings',idColumn:'id',correlationColumn:'correlation_key',endpoints:'POST /bookings',budget:90000},'equipment-reservation':{repository:'sample-equipment',argv:['node','fixtures/equipment.mjs'],scriptSha:'b2c3d4e5f6789012345678901234567890abcd',dbFile:'equipment.db',table:'reservations',idColumn:'id',correlationColumn:'correlation_key',endpoints:'POST /reservations',budget:90000}};
+useEffect(()=>{if(!projectId)return;let active=true;fetch('/api/workspace/projects/'+projectId+'/bindings',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(active&&d)setBindings(d.bindings??[])}).catch(()=>null);return()=>{active=false}},[projectId,revision]);
+function applySampleApp(app:'workshop-registration'|'equipment-reservation'){
+  const s=sampleApps[app];
+  setRepository(s.repository);
+  setArgv(JSON.stringify(s.argv));
+  setScriptSha(s.scriptSha);
+  setDbFile(s.dbFile);
+  setTable(s.table);
+  setIdColumn(s.idColumn);
+  setCorrelationColumn(s.correlationColumn);
+  setEndpoints(s.endpoints);
+  setBudget(s.budget);
+  setFresh(true);
+  setNotice('Sample application loaded. Review the configuration and authorize the experiment.');
+}
+useEffect(()=>{if(sampleApp!=='none'){applySampleApp(sampleApp);setSampleApp('none');}},[sampleApp]);
  let startup:string[]=[];try{const a=JSON.parse(argv);if(Array.isArray(a)&&a.length>=2&&a.every(x=>typeof x==='string'&&x.length>0&&x.length<=512))startup=a}catch{}
  const allowedEndpoints=endpoints.split('\n').map(x=>x.trim()).filter(Boolean);
  const fieldPath=(x:string)=>!!x&&x.length<=256&&x.split('.').every(p=>/^[A-Za-z0-9_-]{1,64}$/.test(p)&&!['__proto__','constructor','prototype'].includes(p));
@@ -95,7 +112,10 @@ export default function ExecutionOnboarding({projectId,revision,state,onApproved
  <h3>Set up an investigation</h3><p className="workspace-empty">Six checkpoints. Source discovery and reviewed mappings are hypotheses; only the authorized independent collector can establish durable state. Start with a disposable local application; connect its exact source, review the operation and promise, then authorize only the independently observable experiment.</p>
  <p role="status" className="workspace-empty">{steps.filter(s=>s[2]).length} of 6 checkpoints configured or recorded. {steps.find(s=>!s[2])?'Next: '+steps.find(s=>!s[2])?.[0]:'Inspect the current investigation evidence before drawing a conclusion.'}</p><ol className="onboarding-steps">{steps.map(([label,href,complete],index)=><li key={label}><a href={href}><span>{index+1}. {label}</span><small>{complete?(index===3?(approvedBinding?'Scope recorded':'Configured draft'):'Recorded'):(index===3?'Not configured':'Not recorded')}</small></a></li>)}</ol>
  {!projectId||!revision?<p className="workspace-empty">Select a project and connect its source to configure an experiment.</p>:<>
- <div id="binding-form" className="workspace-form"><OnboardingProposal proposal={sourceProposal} onApply={applyProposal} canEdit={canAuthorize}/>{!canAuthorize&&<p className="workspace-empty">Current role: {role??'unknown'}. Owners and editors can authorize execution; review remains available without running code.</p>}<h4>Configure authoritative readback</h4><p className="workspace-empty">Approval is scoped to the current source snapshot, exact script SHA-256, independent SQLite collector and authorized operations. Use only disposable test data. A configured collector does not prove it ran.</p>
+ <div id="binding-form" className="workspace-form"><OnboardingProposal proposal={sourceProposal} onApply={applyProposal} canEdit={canAuthorize}/>{!canAuthorize&&<p className="workspace-empty">Current role: {role??'unknown'}. Owners and editors can authorize execution; review remains available without running code.</p>}
+{sampleApp!=='none'&&<div className="workspace-notice" role="status">Sample application loaded: {sampleApp}. Review the configuration below and authorize the experiment.</div>}
+<label>Sample application (disposable)<select value={sampleApp} onChange={e=>setSampleApp(e.target.value as typeof sampleApp)}><option value="none">Choose a sample application...</option><option value="workshop-registration">Workshop registration (retry scenario)</option><option value="equipment-reservation">Equipment reservation (retry scenario)</option></select></label>
+<h4>Configure authoritative readback</h4><p className="workspace-empty">Approval is scoped to the current source snapshot, exact script SHA-256, independent SQLite collector and authorized operations. Use only disposable test data. A configured collector does not prove it ran.</p>
  <label>Source snapshot digest<input value={revision} readOnly/></label>
  <label>Repository reference (optional)<input value={repository} onChange={e=>setRepository(e.target.value)} placeholder="local/test-app" maxLength={256}/></label>
  <label>Approved startup argv (JSON array)<textarea value={argv} onChange={e=>setArgv(e.target.value)} rows={2} placeholder={'["node","fixtures/approved-test.mjs"]'}/></label>
