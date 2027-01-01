@@ -186,3 +186,18 @@ export async function latestSourceSnapshot(db: WorkspaceDb, actor: Authenticated
   } catch { /* corrupted optional proposal never supplies an approval */ }
   return { ...metadata, onboarding_step: project?.onboarding_step ?? null, candidates, proposal };
 }
+
+/** List all source snapshots for a project (newest first), used to populate
+ *  distinct reference/candidate revision selectors for a release comparison.
+ *  Each entry carries id, digest, file_count, byte_count, origin and created_at
+ *  so the UI can show revision/timestamp/branch/evidence status per selector.
+ *  Branch is not persisted on source_snapshots; digest (short form) serves as
+ *  the revision identity until a migration adds a revision/branch column. */
+export async function listSourceSnapshots(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string): Promise<Array<Record<string, unknown>>> {
+  await requireProjectMembership(db, actor.user.id, projectId);
+  return db.selectFrom('source_snapshots')
+    .where('project_id', '=', projectId)
+    .orderBy('created_at', 'desc')
+    .select(['id', 'digest', 'file_count', 'byte_count', 'origin', 'repository_ref', 'created_at'])
+    .execute();
+}

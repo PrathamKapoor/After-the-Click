@@ -1,6 +1,6 @@
 import type { Auth } from 'better-auth';
 import { WorkspaceError, appendAudit, createContract, createInvestigation, createProject, deleteAccount, exportUserData, getInvestigation, listAuditEvents, listContracts, listInvestigations, listProjects, userOverview, requireProjectMembership, type AuthenticatedRequest } from './workspace.ts';
-import { importSourceSnapshot, importRepositorySnapshot, latestSourceSnapshot, type ImportedSnapshot } from './source-intel.ts';
+import { importSourceSnapshot, importRepositorySnapshot, latestSourceSnapshot, listSourceSnapshots, type ImportedSnapshot } from './source-intel.ts';
 import { createMapping, listMappings, reviewMapping, createJob, cancelJob, getJob, listEvidence, withdrawEvidence, registerRunner, revokeRunner, authenticateRunner, leaseNextJob, heartbeatJob, completeJob, COLLECTOR_REGISTRY, createExecutionBinding, listExecutionBindings } from './execution.ts';
 import { proposeObligations, listObligations, reviewObligation } from './obligations.ts';
 import { guidanceRegistry, compareProjectSnapshots } from './registry.ts';
@@ -194,6 +194,9 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     if (third === 'source' && !fourth) {
       if (method === 'GET') return withSession(setup, request, actor => latestSourceSnapshot(setup.db, actor, second).then(data => jsonResponse(200, data ?? { snapshot: null })));
       if (method === 'POST') return withSession(setup, request, async actor => jsonResponse(201, await importSourceSnapshot(setup.db, actor, second, await readJsonBody(request, SOURCE_BODY_LIMIT))));
+    }
+    if (third === 'snapshots' && !fourth && method === 'GET') {
+      return withSession(setup, request, actor => listSourceSnapshots(setup.db, actor, second).then(data => jsonResponse(200, { snapshots: data })));
     }
     if (third === 'repository' && !fourth && method === 'POST') {
       return withSession(setup, request, async actor => jsonResponse(201, await importRepositorySnapshot(setup.db, actor, second, await readJsonBody(request, BODY_LIMIT), undefined)));

@@ -53,7 +53,7 @@ test('ATC66-04: account export includes source and review records and reconciles
   await migrateWorkspaceDb(db, 'sqlite');
   try {
     await seedWorkspace(db);
-    const exported = await exportUserData(db, actor as any);
+    const exported: any = await exportUserData(db, actor as any);
     assert.equal(exported.exportVersion, 1);
     assert.equal(exported.scope.tenant, 'u-1');
     assert.equal(exported.user.id, 'u-1');
@@ -98,7 +98,7 @@ test('ATC66-04: empty project exports without error and zero counts', async () =
     await db.insertInto('workspaces').values({ id: 'w-2', name: 'Bob workspace', kind: 'personal', owner_user_id: 'u-2', created_at: now }).execute();
     await db.insertInto('workspace_members').values({ workspace_id: 'w-2', user_id: 'u-2', role: 'owner', created_at: now }).execute();
     await db.insertInto('projects').values({ id: 'p-2', workspace_id: 'w-2', name: 'Empty project', created_at: now }).execute();
-    const exported = await exportUserData(db, { user: { id: 'u-2', email: 'bob@example.com', name: 'Bob' }, session: { id: 's-2', expiresAt: now } as any });
+    const exported: any = await exportUserData(db, { user: { id: 'u-2', email: 'bob@example.com', name: 'Bob' }, session: { id: 's-2', expiresAt: now } as any });
     // Empty of snapshots/review data, but the workspace and project exist.
     assert.equal(exported.counts.byType.workspaces, 1);
     assert.equal(exported.counts.byType.projects, 1);

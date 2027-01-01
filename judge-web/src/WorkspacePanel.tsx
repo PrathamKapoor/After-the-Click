@@ -29,8 +29,8 @@ function normalizeInvestigation(raw:unknown):InvestigationDetail{
  return {...data,plan:parsed,steps:Array.isArray(data.steps)?data.steps:[],findings:Array.isArray(data.findings)?data.findings:[],receipts:Array.isArray(data.receipts)?data.receipts:[]} as unknown as InvestigationDetail
 }
 interface GuidanceEntry { id: string; wording: string; kind: string; file: string; line: number; classification: string; snapshotId: string; revisionDigest: string; obligations: { id: string; kind: string; title: string; reviewState: string; verdict: string | null; investigationId: string | null }[]; stale: boolean }
-interface ComparisonRow { obligationId: string; kind: string; title: string; referenceState: string | null; candidateState: string | null; transition: string }
-interface ReleaseComparison { referenceDigest: string; candidateDigest: string; rows: ComparisonRow[]; summary: Record<string, number> }
+interface ComparisonRow { obligationId: string; kind: string; title: string; referenceState: string | null; candidateState: string | null; transition: string; logicalEffectId?: string | null; version?: number }
+interface ReleaseComparison { referenceDigest: string; candidateDigest: string; coverage: { applicable: number; matched: number; coverageRatio: number }; comparability: { comparable: boolean; reason: string | null }; rows: ComparisonRow[]; summary: Record<string, number> }
 
 interface WorkspacePanelProps {
   session: AtcSession;
@@ -70,13 +70,58 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   const [comparison, setComparison] = useState<ReleaseComparison | null>(null);
   const [comparing, setComparing] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
+  const [snapshots, setSnapshots] = useState<Array<{ id: string; digest: string; created_at: string }>>([]);
+  const compareGeneration = useRef(0);
+  const [referenceId, setReferenceId] = useState<string>('');
+  const [candidateId, setCandidateId] = useState<string>('');
+  const pageSize = 10;
+  const [comparePage, setComparePage] = useState(0);
+  const pageRows = comparison ? comparison.rows.slice(comparePage * pageSize, (comparePage + 1) * pageSize) : [];
+  function shortDigest(digest: string) { return digest.slice(0, 12); }
+  async function handleCompareReleases() {
+    if (comparing || !referenceId || !candidateId || referenceId === candidateId) return;
+    const project = selectedProject;
+    if (!project) return;
+    setComparing(true); setCompareError(null); setComparePage(0);
+    const gen = ++compareGeneration.current;
+    try {
+      const response = await fetch(`/api/workspace/projects/${project}/comparison`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ referenceSnapshotId: referenceId, candidateSnapshotId: candidateId })
+      });
+      if (project !== projectRef.current || gen !== compareGeneration.current) return;
+      if (response.ok) { const result = await response.json(); if (project === projectRef.current) setComparison(result); }
+      else setCompareError('Comparison failed: ' + response.status);
+    } finally {
+      if (project === projectRef.current && gen === compareGeneration.current) setComparing(false);
+    }
+  }
+  async function handleSelfCheck() {
+    if (comparing || !snapshot?.id) return;
+    const project = selectedProject;
+    if (!project) return;
+    setComparing(true); setCompareError(null); setComparePage(0);
+    const gen = ++compareGeneration.current;
+    try {
+      const response = await fetch(`/api/workspace/projects/${project}/comparison`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ referenceSnapshotId: snapshot.id, candidateSnapshotId: snapshot.id })
+      });
+      if (project !== projectRef.current || gen !== compareGeneration.current) return;
+      if (response.ok) { const result = await response.json(); if (project === projectRef.current) setComparison(result); }
+      else setCompareError('Comparison failed: ' + response.status);
+    } finally {
+      if (project === projectRef.current && gen === compareGeneration.current) setComparing(false);
+    }
+  }
   const [runners,setRunners]=useState<RunnerSummary[]|null>(null);
   const [withdraw,setWithdraw]=useState<EvidenceReceipt|null>(null);const [withdrawReason,setWithdrawReason]=useState('');
   const [withdrawing,setWithdrawing]=useState(false);
   function resetProjectViews() {
-    setContracts(null); setInvestigations(null); setSnapshot(null); setMappings(null);
+    setContracts(null); setInvestigations(null); setSnapshot(null); setSnapshots([]); setMappings(null);
     setObligations(null); setRuns(null); setGuidance(null); setGuidanceFilter('');
     setOpenRun(null); setAutoAdvance(false); setComparison(null);setWithdraw(null);setWithdrawReason(''); setCompareError(null);
+    setReferenceId(''); setCandidateId(''); setComparePage(0);
     setJobs(null); setJobStatus({}); setEvidence({});setRunners(null);
   }
   function chooseProject(project: string | null) {
@@ -87,10 +132,12 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   }
   function refreshSourceViews(project: string) {
     if (project !== projectRef.current) return;
-    setSnapshot(null); setMappings(null); setObligations(null); setRuns(null); setGuidance(null);
+    setSnapshot(null); setSnapshots([]); setMappings(null); setObligations(null); setRuns(null); setGuidance(null);
     setComparison(null); setOpenRun(null); setAutoAdvance(false); setJobStatus({}); setEvidence({});
     fetch('/api/workspace/projects/'+project+'/source', {cache:'no-store'}).then(r=>r.ok?r.json():null)
       .then(data=>{if(project===projectRef.current&&data?.digest)setSnapshot(data as SourceSnapshot)}).catch(()=>null);
+    fetch('/api/workspace/projects/'+project+'/snapshots', {cache:'no-store'}).then(r=>r.ok?r.json():null)
+      .then(data=>{if(project===projectRef.current&&data)setSnapshots((data.snapshots??[]).map((s:any)=>({id:s.id,digest:s.digest,created_at:s.created_at})))}).catch(()=>null);
     fetch('/api/workspace/projects/'+project+'/mappings', {cache:'no-store'}).then(r=>r.ok?r.json():null)
       .then(data=>{if(project===projectRef.current&&data)setMappings(data.mappings??[])}).catch(()=>null);
     fetch('/api/workspace/projects/'+project+'/obligations', {cache:'no-store'}).then(r=>r.ok?r.json():null)
@@ -591,38 +638,56 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       <div className="workspace-card workspace-card-wide" id="release-comparison">
         <h3>Release comparison{selectedProject ? '' : ' · select a project'}</h3>
         <p className="workspace-empty">Compare reviewed obligation outcomes between two source snapshots. Applicability changes are reported explicitly — existing contradictions never mask new regressions.</p>
-        {selectedProject && (
-          <button type="button" className="secondary-button" disabled={comparing} onClick={async () => {
-            if (comparing) return;
-            const project = selectedProject;
-            setComparing(true);
-            setCompareError(null);
-            try {
-              const source = await fetch(`/api/workspace/projects/${project}/source`, { cache: 'no-store' }).then(r => r.json()).catch(() => null);
-              if (project !== projectRef.current) return;
-              if (!source?.id) { setCompareError('Import source first.'); return; }
-              const response = await fetch(`/api/workspace/projects/${project}/comparison`, {
-                method: 'POST', headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ referenceSnapshotId: source.id, candidateSnapshotId: source.id })
-              });
-              if (project !== projectRef.current) return;
-              if (response.ok) { const result = await response.json(); if (project === projectRef.current) setComparison(result); }
-              else setCompareError('Comparison failed: ' + response.status);
-            } finally {
-              setComparing(false);
-            }
-          }}>{comparing ? 'Comparing…' : 'Compare current snapshot against itself (self-check)'}</button>
+        {!selectedProject ? (
+          <p className="workspace-empty">Select a project to enable release comparison.</p>
+        ) : snapshots.length === 0 ? (
+          <p className="workspace-empty">No source snapshots imported yet. Import source to enable release comparison.</p>
+        ) : (
+          <>
+            <div className="workspace-compare-controls">
+              <label htmlFor="compare-reference">Reference revision</label>
+              <select id="compare-reference" value={referenceId} onChange={e => setReferenceId(e.target.value)} aria-label="Reference revision">
+                <option value="">— select reference —</option>
+                {snapshots.map(s => <option key={s.id} value={s.id}>{shortDigest(s.digest)} · {new Date(s.created_at).toLocaleString()}</option>)}
+              </select>
+              <label htmlFor="compare-candidate">Candidate revision</label>
+              <select id="compare-candidate" value={candidateId} onChange={e => setCandidateId(e.target.value)} aria-label="Candidate revision">
+                <option value="">— select candidate —</option>
+                {snapshots.map(s => <option key={s.id} value={s.id}>{shortDigest(s.digest)} · {new Date(s.created_at).toLocaleString()}</option>)}
+              </select>
+            </div>
+            <div className="workspace-compare-actions">
+              <button type="button" className="secondary-button" disabled={comparing || !referenceId || !candidateId || referenceId === candidateId} onClick={handleCompareReleases}>
+                {comparing ? 'Comparing…' : referenceId === candidateId ? 'Select two distinct revisions' : 'Compare releases'}
+              </button>
+              <button type="button" className="text-button" disabled={comparing || !snapshot?.id} onClick={handleSelfCheck}>
+                Self-check current snapshot
+              </button>
+            </div>
+            {compareError && <p className="workspace-notice" role="alert">{compareError}</p>}
+            {comparison && !comparison.comparability.comparable && (
+              <p className="workspace-notice" role="alert">{comparison.comparability.reason || 'Comparison is not comparable.'}</p>
+            )}
+            {comparison && comparison.comparability.comparable && <div>
+              <p className="workspace-meta">
+                Reference {shortDigest(comparison.referenceDigest)} vs candidate {shortDigest(comparison.candidateDigest)} · coverage {comparison.coverage.matched} of {comparison.coverage.applicable} reviewed obligations matched
+              </p>
+              <ul className="workspace-list workspace-rows">
+                {pageRows.map(row => (
+                  <li key={row.obligationId}>
+                    <span><strong>{row.title}</strong><small>{row.referenceState ?? '—'} → {row.candidateState ?? '—'}</small></span>
+                    <span className={'workspace-state transition-' + row.transition}>{row.transition.replace(/_/g, ' ')}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="workspace-compare-pagination">
+                <button type="button" disabled={comparePage === 0} onClick={() => setComparePage(comparePage - 1)}>Prev</button>
+                <span>{comparePage * pageSize + 1}–{Math.min((comparePage + 1) * pageSize, comparison.rows.length)} of {comparison.rows.length}</span>
+                <button type="button" disabled={(comparePage + 1) * pageSize >= comparison.rows.length} onClick={() => setComparePage(comparePage + 1)}>Next</button>
+              </div>
+            </div>}
+          </>
         )}
-        {compareError && <p className="workspace-notice" role="alert">{compareError}</p>}
-        {comparison && <div>
-          <p className="workspace-meta">Reference {comparison.referenceDigest.slice(0, 10)}… vs candidate {comparison.candidateDigest.slice(0, 10)}…</p>
-          <ul className="workspace-list workspace-rows">{comparison.rows.slice(0, 15).map(row =>
-            <li key={row.obligationId}>
-              <span><strong>{row.title}</strong><small>{row.referenceState ?? '—'} → {row.candidateState ?? '—'}</small></span>
-              <span className={'workspace-state transition-' + row.transition}>{row.transition.replace(/_/g, ' ')}</span>
-            </li>
-          )}</ul>
-        </div>}
       </div>
       <div className="workspace-card workspace-card-wide" id="review-promise">
         <h3>Obligations{selectedProject ? '' : ' · select a project'}</h3>
