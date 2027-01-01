@@ -1,4 +1,4 @@
-import { useState, useRef, useLayoutEffect } from 'react';
+import { useState, useRef } from 'react';
 
 type Family = {
   id: string;
@@ -128,17 +128,16 @@ export default function DeveloperExplorer({ onRunWorkshop }: { onRunWorkshop: ()
     { id: 'reproduce', label: 'Reproduce locally' }
   ];
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  // Roving tab index: only the active tab is focusable; arrow keys move focus
-  // and activate the destination tab. Focus follows programmatic tab changes.
-  useLayoutEffect(() => {
-    const node = tabRefs.current[tab];
-    if (node) node.focus({ preventScroll: true });
-  }, [tab]);
+  // Roving tab list: only the active tab is focusable. Focus enters the list
+  // only after intentional interaction (click, Enter/Space, or arrow key) —
+  // never on mount, so the first Tab reaches the skip link / hero.
   const moveTab = (event: React.KeyboardEvent, id: typeof tab, delta: number) => {
     event.preventDefault();
     const index = tabList.map(t => t.id).indexOf(id);
     const next = tabList[(index + delta + tabList.length) % tabList.length].id;
     setTab(next);
+    const node = tabRefs.current[next];
+    if (node) node.focus({ preventScroll: true });
   };
 
   const copyText = (key: string, text: string) => {
@@ -174,13 +173,21 @@ export default function DeveloperExplorer({ onRunWorkshop }: { onRunWorkshop: ()
               onClick={() => setTab(id)}
               onKeyDown={(event) => {
                 if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-                  const index = tabList.map(t => t.id).indexOf(id);
                   const delta = event.key === 'ArrowRight' ? 1 : -1;
-                  event.preventDefault();
-                  setTab(tabList[(index + delta + tabList.length) % tabList.length].id);
+                  moveTab(event, id, delta);
                 }
-                if (event.key === 'Home') { event.preventDefault(); setTab(tabList[0].id); }
-                if (event.key === 'End') { event.preventDefault(); setTab(tabList[tabList.length - 1].id); }
+                if (event.key === 'Home') {
+                  event.preventDefault();
+                  setTab(tabList[0].id);
+                  const node = tabRefs.current[tabList[0].id];
+                  if (node) node.focus({ preventScroll: true });
+                }
+                if (event.key === 'End') {
+                  event.preventDefault();
+                  setTab(tabList[tabList.length - 1].id);
+                  const node = tabRefs.current[tabList[tabList.length - 1].id];
+                  if (node) node.focus({ preventScroll: true });
+                }
               }}
               className={tab === id ? 'explorer-tab active' : 'explorer-tab'}
             >
