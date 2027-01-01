@@ -96,6 +96,36 @@ function fill(template: string, values: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? '{' + key + '}');
 }
 
+/** Canonical, whitespace-insensitive predicate semantics used for logical
+ *  effect identity. Two obligations that differ only by comments, formatting
+ *  or whitespace in the source produce the same normalized predicate key. */
+function normalizedPredicateKey(predicateRaw: string): string | null {
+  let parsed: ObligationPredicate | null = null;
+  try { parsed = JSON.parse(predicateRaw) as ObligationPredicate; } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.expectation !== 'string' || typeof parsed.effect !== 'string') return null;
+  const norm = {
+    expectation: parsed.expectation,
+    effect: parsed.effect,
+    correlationKey: typeof parsed.correlationKey === 'string' ? parsed.correlationKey : null
+  };
+  return canonical(norm);
+}
+
+/** Stable, versioned, project-scoped logical effect identity.
+ *  Bound to operation + effect kind + resource scope + normalized predicate
+ *  semantics + version. Independent of snapshot identity (effect_id /
+ *  candidate_id) which change on every import and are retained as provenance
+ *  only. Returns null when the inputs cannot be deterministically normalized. */
+export function computeLogicalEffectId(kind: ObligationKind, operation: string | null, predicateRaw: string, version: number): string | null {
+  const op = typeof operation === 'string' && operation.trim() ? operation.trim() : null;
+  if (!op) return null;
+  const predicateKey = normalizedPredicateKey(predicateRaw);
+  if (predicateKey === null) return null;
+  const resourceScope = op.toLowerCase();
+  const input = `${kind}\u0000${op}\u0000${resourceScope}\u0000${predicateKey}\u0000${version}`;
+  return 'lei-' + createHash('sha256').update(input).digest('hex').slice(0, 32);
+}
+
 export async function proposeObligations(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, snapshotId: string): Promise<{ created: number; obligations: { id: string; kind: string; title: string }[] }> {
   const project = await requireProjectMembership(db, actor.user.id, projectId);
   if (project.role === 'viewer') throw new WorkspaceError('forbidden', 'Viewers may not propose obligations', 403);
@@ -129,6 +159,9 @@ export async function proposeObligations(db: WorkspaceDb, actor: AuthenticatedRe
         ...(template.predicate.correlationKey ? { correlationKey: draft.correlationKey ?? 'correlation-key' } : {})
       });
       const id = 'obl-' + randomUUID();
+      const logicalEffectId = computeLogicalEffectId(draft.kind, candidate.path ?? null, predicate, 1);
+      const identityId = logicalEffectId ? 'lei-' + randomUUID() : null;
+      const predicateKey = logicalEffectId ? normalizedPredicateKey(predicate) : null;
       await db.insertInto('obligations').values({
         id, project_id: projectId, snapshot_id: snapshotId, kind: draft.kind,
         predicate, title: fill(template.title, values), description: fill(template.description, values),
@@ -137,8 +170,20 @@ export async function proposeObligations(db: WorkspaceDb, actor: AuthenticatedRe
         review_state: 'discovered', reviewed_by: null, reviewed_at: null,
         revision_digest: snapshot.digest, candidate_id: draft.candidateId ?? null,
         effect_id: draft.candidateId ?? null,
+        logical_effect_id: logicalEffectId ?? null,
         created_at: now, updated_at: now
       }).execute();
+      if (identityId && logicalEffectId && predicateKey !== null) {
+        await db.insertInto('reviewed_effect_identities').values({
+          id: identityId, project_id: projectId, snapshot_id: snapshotId, version: 1,
+          logical_effect_id: logicalEffectId, operation: candidate.path ?? 'unspecified',
+          effect_kind: draft.kind, resource_scope: (candidate.path ?? 'unspecified').toLowerCase(),
+          predicate_canonical: predicateKey, predicate_hash: createHash('sha256').update(predicateKey).digest('hex').slice(0, 16),
+          review_state: 'reviewed', reviewed_by: null, reviewed_at: null,
+          supersedes_version_id: null, source_candidate_id: draft.candidateId ?? null,
+          effect_id: draft.candidateId ?? null, created_at: now, updated_at: now
+        }).execute();
+      }
       created.push({ id, kind: draft.kind, title: fill(template.title, values) });
     }
   }
@@ -161,7 +206,7 @@ export async function listObligations(db: WorkspaceDb, actor: AuthenticatedReque
   const rows = await db.selectFrom('obligations')
     .where('project_id', '=', projectId)
     .orderBy('created_at', 'desc')
-    .select(['id', 'kind', 'title', 'description', 'predicate', 'entity', 'operation', 'required_evidence', 'limitations', 'review_state', 'revision_digest', 'candidate_id', 'created_at','snapshot_id'])
+    .select(['id', 'kind', 'title', 'description', 'predicate', 'entity', 'operation', 'required_evidence', 'limitations', 'review_state', 'revision_digest', 'candidate_id', 'logical_effect_id', 'created_at','snapshot_id'])
     .select(currentSourceDigestQuery(db,projectId,'id').as('current_snapshot_id'))
     .select(currentSourceDigestQuery(db, projectId).as('current_revision_digest'))
     .limit(200).execute();

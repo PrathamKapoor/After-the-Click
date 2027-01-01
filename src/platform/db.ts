@@ -227,6 +227,11 @@ export interface ObligationTable {
   reviewed_at: string | null;
   revision_digest: string;
   candidate_id: string | null;
+  /** Project-scoped reviewed logical effect identity, bound to operation +
+   *  effect kind + resource scope + normalized predicate semantics + version.
+   *  Distinct from effect_id (snapshot identity, provenance only). Null for
+   *  pre-012 obligations; computed lazily at comparison time when absent. */
+  logical_effect_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -314,6 +319,32 @@ export interface MigrationTable {
   applied_at: string;
 }
 
+/** Separately versioned, project-scoped reviewed logical effect identity.
+ *  Bound to operation + effect kind + resource scope + normalized predicate
+ *  semantics + version. Snapshot identity (effect_id) is retained as provenance
+ *  only and is never part of the pairing key. Old versions are preserved
+ *  (append-only via supersedes_version_id); rows are never updated in place. */
+export interface ReviewedEffectIdentityTable {
+  id: string;
+  project_id: string;
+  snapshot_id: string | null;
+  version: number;
+  logical_effect_id: string;
+  operation: string;
+  effect_kind: string;
+  resource_scope: string;
+  predicate_canonical: string;
+  predicate_hash: string;
+  review_state: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  supersedes_version_id: string | null;
+  source_candidate_id: string | null;
+  effect_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AtcWorkspaceDatabase {
   user: UserTable;
   session: SessionTable;
@@ -335,6 +366,7 @@ export interface AtcWorkspaceDatabase {
   evidence_records: EvidenceRecordTable;
   cancellation_reconciliations: CancellationReconciliationTable;
   obligations: ObligationTable;
+  reviewed_effect_identities: ReviewedEffectIdentityTable;
   guidance_entries: GuidanceEntryTable;
   execution_bindings: ExecutionBindingTable;
   investigations_ext: InvestigationExtTable;
@@ -577,6 +609,36 @@ export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'po
   // new steps are ordinalized at append time.
   await run('011-investigation-step-ordinal', [
     `alter table investigation_steps add column ordinal integer`
+  ]);
+  // F01/F02: separately versioned, project-scoped reviewed logical effect
+  // identity. Additive only: effect_id and candidate_id are never altered or
+  // removed; they remain provenance. logical_effect_id is nullable so pre-012
+  // obligations keep working and are computed lazily at comparison time.
+  await run('012-reviewed-effect-identities', [
+    `create table if not exists reviewed_effect_identities (
+      id text not null primary key,
+      project_id text not null references projects (id) on delete cascade,
+      snapshot_id text references source_snapshots (id) on delete set null,
+      version integer not null default 1,
+      logical_effect_id text not null,
+      operation text not null,
+      effect_kind text not null,
+      resource_scope text not null,
+      predicate_canonical text not null,
+      predicate_hash text not null,
+      review_state text not null check (review_state in ('discovered','reviewed','approved','superseded')) default 'reviewed',
+      reviewed_by text,
+      reviewed_at text,
+      supersedes_version_id text references reviewed_effect_identities (id),
+      source_candidate_id text,
+      effect_id text,
+      created_at text not null,
+      updated_at text not null
+    )`,
+    `create index if not exists reviewed_effect_identities_project_idx on reviewed_effect_identities (project_id)`,
+    `create unique index if not exists reviewed_effect_identities_project_version_idx on reviewed_effect_identities (project_id, logical_effect_id, version)`,
+    `create index if not exists reviewed_effect_identities_snapshot_idx on reviewed_effect_identities (snapshot_id)`,
+    `alter table obligations add column logical_effect_id text`
   ]);
   return result;
   });

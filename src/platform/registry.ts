@@ -182,6 +182,10 @@ export interface ComparisonRow {
   candidateState: string | null;
   transition: ComparisonTransition;
   ambiguity?: string | undefined;
+  /** Reviewed logical effect identity of the reference side (provenance). */
+  logicalEffectId?: string | null;
+  /** Identity version of the reference side. */
+  version?: number;
 }
 
 export interface ReleaseComparison {
@@ -189,6 +193,12 @@ export interface ReleaseComparison {
   candidateDigest: string;
   compatible: boolean;
   incompatibilityReason: string | null;
+  /** Coverage: fraction of reference obligations with a one-to-one logical
+   *  match on the candidate side. Zero rows = zero coverage, never a pass. */
+  coverage: { applicable: number; matched: number; coverageRatio: number };
+  /** Comparability: whether the two sides are distinct, reviewed and share a
+   *  comparable execution context. Independent of the verdict. */
+  comparability: { comparable: boolean; reason: string | null };
   rows: ComparisonRow[];
   summary: Record<ComparisonTransition, number>;
 }
@@ -200,6 +210,12 @@ export interface ComparisonObligation {
   predicate: string;
   effectId: string | null;
   operation: string | null;
+  /** Project-scoped reviewed logical effect identity (operation + effect kind +
+   *  resource scope + normalized predicate semantics + version). Snapshot
+   *  identity (effectId) is provenance only and is excluded from the pairing key. */
+  logicalEffectId?: string | null;
+  /** Identity version; bumps on a material rule change. Defaults to 1. */
+  version?: number;
   revisionDigest: string;
   reviewState: string;
   verdict: string | null;
@@ -266,28 +282,32 @@ export function comparisonExecutionContext(raw: string): string | null {
 }
 
 /** Compares reviewed obligation outcomes between two revisions (Build 33A.1).
- *  Matching requires the predicate AND the effect binding AND the operation
- *  to be identical; obligations with duplicate candidate matches on the
- *  candidate side are ambiguous and stay unresolved. Applicability changes
- *  are explicit; nothing is silently dropped. */
+ *  Matching requires the reviewed logical effect identity (operation + effect
+ *  kind + resource scope + normalized predicate semantics + version) to be
+ *  identical; snapshot-generated effectId is provenance only and is excluded
+ *  from the pairing key. Obligations with duplicate candidate matches on the
+ *  candidate side are ambiguous and stay unresolved (fail closed).
+ *  Applicability changes are explicit; nothing is silently dropped. */
 export function compareObligations(reference: ComparisonObligation[], candidate: ComparisonObligation[]): ReleaseComparison {
   const rows: ComparisonRow[] = [];
   const candidateByKey = new Map<string, ComparisonObligation[]>();
   for (const obligation of candidate) {
-    const key = [obligation.predicate, obligation.effectId ?? '', obligation.operation ?? ''].join('\u0000');
+    const key = logicalPairingKey(obligation);
     const list = candidateByKey.get(key) ?? [];
     list.push(obligation);
     candidateByKey.set(key, list);
   }
+  const referenceKeys = new Set<string>();
   for (const referenceObligation of reference) {
-    const key = [referenceObligation.predicate, referenceObligation.effectId ?? '', referenceObligation.operation ?? ''].join('\u0000');
+    const key = logicalPairingKey(referenceObligation);
+    referenceKeys.add(key);
     const matches = candidateByKey.get(key) ?? [];
     if (matches.length === 0) {
-      rows.push({ obligationId: referenceObligation.id, kind: referenceObligation.kind, title: referenceObligation.title, referenceState: referenceObligation.verdict ?? referenceObligation.reviewState, candidateState: null, transition: 'applicability_changed' });
+      rows.push({ obligationId: referenceObligation.id, kind: referenceObligation.kind, title: referenceObligation.title, referenceState: referenceObligation.verdict ?? referenceObligation.reviewState, candidateState: null, transition: 'applicability_changed', logicalEffectId: referenceObligation.logicalEffectId, version: referenceObligation.version });
       continue;
     }
     if (matches.length > 1) {
-      rows.push({ obligationId: referenceObligation.id, kind: referenceObligation.kind, title: referenceObligation.title, referenceState: referenceObligation.verdict ?? null, candidateState: null, transition: 'unresolved', ambiguity: matches.length + ' candidate obligations share the same predicate, effect and operation; the mapping is ambiguous and stays unresolved.' });
+      rows.push({ obligationId: referenceObligation.id, kind: referenceObligation.kind, title: referenceObligation.title, referenceState: referenceObligation.verdict ?? null, candidateState: null, transition: 'unresolved', ambiguity: matches.length + ' candidate obligations share the same logical effect identity; the mapping is ambiguous and stays unresolved.', logicalEffectId: referenceObligation.logicalEffectId, version: referenceObligation.version });
       continue;
     }
     const candidateObligation = matches[0];
@@ -298,7 +318,7 @@ export function compareObligations(reference: ComparisonObligation[], candidate:
          referenceObligation.executionContext !== candidateObligation.executionContext)) {
       rows.push({ obligationId: referenceObligation.id, kind: referenceObligation.kind, title: referenceObligation.title,
         referenceState: referenceObligation.verdict ?? null, candidateState: candidateObligation.verdict ?? null,
-        transition: 'unresolved', ambiguity: 'Missing or incompatible executed fault schedule or collector scope; run comparable reviewed experiments.' });
+        transition: 'unresolved', ambiguity: 'Missing or incompatible executed fault schedule or collector scope; run comparable reviewed experiments.', logicalEffectId: referenceObligation.logicalEffectId, version: referenceObligation.version });
       continue;
     }
     const referenceState = referenceObligation.verdict ?? null;
@@ -315,21 +335,48 @@ export function compareObligations(reference: ComparisonObligation[], candidate:
     } else {
       transition = 'unresolved';
     }
-    rows.push({ obligationId: referenceObligation.id, kind: referenceObligation.kind, title: referenceObligation.title, referenceState, candidateState, transition });
+    rows.push({ obligationId: referenceObligation.id, kind: referenceObligation.kind, title: referenceObligation.title, referenceState, candidateState, transition, logicalEffectId: referenceObligation.logicalEffectId, version: referenceObligation.version });
   }
-  const referenceKeys = new Set(reference.map(obligation => [obligation.predicate, obligation.effectId ?? '', obligation.operation ?? ''].join('\u0000')));
   for (const candidateObligation of candidate) {
-    const key = [candidateObligation.predicate, candidateObligation.effectId ?? '', candidateObligation.operation ?? ''].join('\u0000');
+    const key = logicalPairingKey(candidateObligation);
     if (!referenceKeys.has(key)) {
-      rows.push({ obligationId: candidateObligation.id, kind: candidateObligation.kind, title: candidateObligation.title, referenceState: null, candidateState: candidateObligation.verdict ?? candidateObligation.reviewState, transition: 'applicability_changed' });
+      rows.push({ obligationId: candidateObligation.id, kind: candidateObligation.kind, title: candidateObligation.title, referenceState: null, candidateState: candidateObligation.verdict ?? candidateObligation.reviewState, transition: 'applicability_changed', logicalEffectId: candidateObligation.logicalEffectId, version: candidateObligation.version });
     }
   }
+  const referenceCount = reference.length;
+  // matched = reference obligations with exactly one candidate counterpart
+  const matchedReference = reference.filter(r => {
+    const key = logicalPairingKey(r);
+    const matches = candidateByKey.get(key) ?? [];
+    return matches.length === 1;
+  }).length;
+  const coverageRatio = referenceCount === 0 ? 0 : matchedReference / referenceCount;
   const summary = Object.fromEntries([
     'newly_supported', 'newly_contradicted', 'still_contradicted', 'possible_fix', 'unresolved', 'applicability_changed', 'unchanged_supported'
   ].map(key => [key, rows.filter(row => row.transition === key).length])) as Record<ComparisonTransition, number>;
   const incompatibleContext = rows.some(row => row.ambiguity?.startsWith('Missing or incompatible'));
-  return { referenceDigest: '', candidateDigest: '', compatible: !incompatibleContext,
-    incompatibilityReason: incompatibleContext ? 'Completed executions have missing or incompatible investigation context.' : null, rows, summary };
+  const comparable = referenceCount > 0 && candidate.length > 0 && !incompatibleContext;
+  const incompatibilityReason: string | null = comparable ? null
+    : referenceCount === 0 || candidate.length === 0
+      ? 'Insufficient coverage: zero reviewed obligation pairs compared.'
+      : 'Completed executions have missing or incompatible investigation context.';
+  return { referenceDigest: '', candidateDigest: '', compatible: comparable,
+    incompatibilityReason,
+    coverage: { applicable: referenceCount, matched: matchedReference, coverageRatio },
+    comparability: { comparable, reason: incompatibilityReason },
+    rows, summary };
+}
+
+/** Logical pairing key: reviewed logical effect identity plus version.
+ *  Two obligations that represent the same business effect across revisions
+ *  (e.g. a comment-only re-import) share the same key and match one-to-one.
+ *  Obligations without a reviewed logical identity (pre-012) fall back to the
+ *  predicate + effect binding + operation key so legacy data keeps working. */
+function logicalPairingKey(obligation: ComparisonObligation): string {
+  if (obligation.logicalEffectId) {
+    return [obligation.logicalEffectId, String(obligation.version ?? 1)].join('\u0000');
+  }
+  return [obligation.predicate, obligation.effectId ?? '', obligation.operation ?? ''].join('\u0000');
 }
 
 export async function compareProjectSnapshots(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, referenceSnapshotId: string, candidateSnapshotId: string): Promise<ReleaseComparison> {
@@ -343,12 +390,22 @@ export async function compareProjectSnapshots(db: WorkspaceDb, actor: Authentica
   const candidate = snapshots.find(snapshot => snapshot.id === candidateSnapshotId);
   if (!reference || !candidate) throw new WorkspaceError('not-found', 'Both snapshots must belong to the project', 404);
   const loadObligations = async (snapshotId: string): Promise<ComparisonObligation[]> => {
-    const rows = await db.selectFrom('obligations').where('snapshot_id', '=', snapshotId).select(['id', 'kind', 'title', 'predicate', 'effect_id', 'operation', 'revision_digest', 'review_state']).execute();
+    const rows = await db.selectFrom('obligations').where('snapshot_id', '=', snapshotId).select(['id', 'kind', 'title', 'predicate', 'effect_id', 'operation', 'logical_effect_id', 'revision_digest', 'review_state']).execute();
     const investigationRows = await db.selectFrom('investigations_ext')
       .where('project_id', '=', projectId)
       .select(['id', 'obligation_id', 'verdict', 'status', 'created_at'])
       .execute();
     const selected = selectVerdict(investigationRows as never);
+    // Resolve identity version from the reviewed_effect_identities table when
+    // present; pre-012 rows default to version 1 with a lazily computable key.
+    const versions = new Map<string, number>();
+    if (rows.some(row => row.logical_effect_id)) {
+      const identityRows = await db.selectFrom('reviewed_effect_identities')
+        .where('snapshot_id', '=', snapshotId)
+        .select(['logical_effect_id', 'version'])
+        .execute();
+      for (const row of identityRows) versions.set(row.logical_effect_id, row.version);
+    }
     return Promise.all(rows.map(async row => {
       const chosen = selected.get(row.id);
       let executionContext: string | null = null;
@@ -376,6 +433,8 @@ export async function compareProjectSnapshots(db: WorkspaceDb, actor: Authentica
       predicate: row.predicate,
       effectId: row.effect_id,
       operation: row.operation,
+      logicalEffectId: row.logical_effect_id ?? null,
+      version: row.logical_effect_id ? (versions.get(row.logical_effect_id) ?? 1) : 1,
       revisionDigest: row.revision_digest,
       reviewState: row.review_state,
       verdict,
@@ -391,11 +450,37 @@ export async function compareProjectSnapshots(db: WorkspaceDb, actor: Authentica
   // reviewed obligations on both sides.
   const selfCheck = reference.digest === candidate.digest;
   const reviewed = referenceObligations.every(obligation => obligation.reviewState === 'approved') && candidateObligations.every(obligation => obligation.reviewState === 'approved');
-  const compatible = !selfCheck && reviewed && comparison.compatible;
-  const incompatibilityReason = selfCheck
-    ? 'Self-check: both sides reference the same revision. A release comparison requires a distinct candidate revision.'
-    : reviewed ? comparison.incompatibilityReason : 'Unreviewed obligations participate: approve the obligations on both revisions before treating the comparison as a verified release comparison.';
-  const result: ReleaseComparison = { ...comparison, referenceDigest: reference.digest, candidateDigest: candidate.digest, compatible, incompatibilityReason };
+  // Comparability: distinct revisions, both sides reviewed, comparable execution context (ATC66-02).
+  const comparable = !selfCheck && reviewed && comparison.comparability.comparable;
+  // Coverage: full one-to-one logical match required for a verdict; zero
+  // coverage never passes (two empty revisions are not compatible).
+  const fullCoverage = comparison.coverage.coverageRatio === 1;
+  const compatible = comparable && reviewed && fullCoverage;
+  let incompatibilityReason: string | null;
+  if (selfCheck) {
+    incompatibilityReason = 'Self-check: both sides reference the same revision. A release comparison requires a distinct candidate revision.';
+  } else if (!reviewed) {
+    incompatibilityReason = 'Unreviewed obligations participate: approve the obligations on both revisions before treating the comparison as a verified release comparison.';
+  } else if (!fullCoverage) {
+    incompatibilityReason = comparison.coverage.matched === 0 && comparison.coverage.applicable === 0
+      ? 'Insufficient coverage: zero reviewed obligation pairs compared.'
+      : 'Insufficient coverage: not every reviewed obligation has a one-to-one counterpart on the other revision.';
+  } else if (!comparison.comparability.comparable) {
+    incompatibilityReason = comparison.comparability.reason ?? 'Completed executions have missing or incompatible investigation context.';
+  } else {
+    incompatibilityReason = null;
+  }
+  const result: ReleaseComparison = {
+    ...comparison,
+    referenceDigest: reference.digest,
+    candidateDigest: candidate.digest,
+    compatible,
+    incompatibilityReason,
+    coverage: comparison.coverage,
+    comparability: comparison.comparability,
+    rows: comparison.rows,
+    summary: comparison.summary
+  };
   const workspaceId = await projectWorkspaceId(db, projectId);
   await appendAudit(db, workspaceId, actor.user.id, 'comparison.created', randomUUID(), JSON.stringify({ projectId, referenceSnapshotId, candidateSnapshotId, compatible }));
   return result;

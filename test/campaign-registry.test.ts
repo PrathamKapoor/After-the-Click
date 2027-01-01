@@ -102,6 +102,31 @@ test('completed comparison refuses unequal or missing executed scope, even for e
   assert.equal(compareObligations([reference],[candidate]).rows[0].transition, 'newly_contradicted');
 });
 
+test('ATC66-01: comment-only re-import matches one-to-one on logical identity, not applicability change', () => {
+  // Same business obligation re-imported into a new snapshot: same predicate
+  // and operation, different snapshot-generated effectId. With a reviewed
+  // logical identity established, must match one-to-one (unresolved when
+  // verdicts are absent), never surface as applicability_changed.
+  const sharedIdentity = 'lei-comment-only-same-predicate';
+  const reference = [obligation('ref-1', { effectId: 'route:POST /bookings:v1', logicalEffectId: sharedIdentity, version: 1 })];
+  const candidate = [obligation('cand-1', { effectId: 'route:POST /bookings:v2', revisionDigest: 'b'.repeat(64), logicalEffectId: sharedIdentity, version: 1 })];
+  const comparison = compareObligations(reference, candidate);
+  assert.equal(comparison.rows[0].transition, 'unresolved', 'same logical effect across revisions must match one-to-one');
+  assert.equal(comparison.rows[0].candidateState, null);
+  assert.equal(comparison.summary.applicability_changed, 0);
+  assert.equal(comparison.coverage.matched, 1);
+  assert.equal(comparison.coverage.coverageRatio, 1);
+});
+
+test('ATC66-02: empty revisions are insufficient coverage, never compatible', () => {
+  const comparison = compareObligations([], []);
+  assert.equal(comparison.compatible, false);
+  assert.equal(comparison.coverage.applicable, 0);
+  assert.equal(comparison.coverage.matched, 0);
+  assert.equal(comparison.coverage.coverageRatio, 0);
+  assert.match(comparison.incompatibilityReason ?? '', /insufficient coverage|zero reviewed/i);
+});
+
 test('execution context rejects malformed metadata and distinguishes schedules and collector authority', async () => {
   const {comparisonExecutionContext} = await import('../src/platform/registry.ts');
   const manifest = (scenario:string,authority='primary-record',revisionDigest='a',table='orders')=>JSON.stringify({revisionDigest,scenario,steps:[{argv:['node','/test/path'],producesEvidence:[{collector:'sqlite',authority,scope:'terminal durable read',uri:JSON.stringify({kind:'sqlite-readback-v1',file:'db-'+revisionDigest,table,idColumn:'id',correlationColumn:'key',operation:'POST /order',correlationKey:'run-'+revisionDigest,scriptSha256:revisionDigest})}]}]});
