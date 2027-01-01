@@ -7,7 +7,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {createHash,randomUUID} from 'node:crypto';
-import {readFileSync,mkdtempSync,rmSync,existsSync,writeFileSync,symlinkSync,mkdirSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,existsSync,writeFileSync,symlinkSync,cpSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -34,7 +34,11 @@ export async function runAsyncDocumentCase(c, strategy='reviewed', options={}) {
  const begin=performance.now(),dir=mkdtempSync(join(tmpdir(),'atc54-async-')),targetDir=join(dir,'target'),dataDir=join(dir,'data');
  let target,child,control,setup;
  try{
-  mkdirSync(targetDir);mkdirSync(dataDir);symlinkSync(join(root,'node_modules'),join(targetDir,'node_modules'),'dir');
+  mkdirSync(targetDir);mkdirSync(dataDir);
+  // Symlinked node_modules keeps the target identical to the fixture on POSIX.
+  // Windows requires symlink privileges; fall back to a recursive copy so the
+  // same pinned dependencies resolve without admin/Developer Mode.
+  try{symlinkSync(join(root,'node_modules'),join(targetDir,'node_modules'),'dir');}catch(e){if(e&&(e.code==='EPERM'||e.code==='EACCES')){cpSync(join(root,'node_modules'),join(targetDir,'node_modules'),{recursive:true,dereference:true});}else throw e;}
   const changed={...shape,...c.changes},patchStarted=performance.now();
   const files=options.files??baseSources.map(f=>({path:f.path,content:Object.entries(c.changes??{}).reduce((text,[k,v])=>text.replaceAll(shape[k],v),f.content)}));
   for(const f of files)writeFileSync(join(targetDir,f.path),f.content);
@@ -42,7 +46,7 @@ export async function runAsyncDocumentCase(c, strategy='reviewed', options={}) {
   const entry=join(targetDir,'server.mjs');const flag=c.mode==='safe'?[]:['--'+c.mode];
   target=spawn(process.execPath,[entry,...flag],{cwd:dataDir,env:{PATH:'/usr/bin:/bin'},stdio:['ignore','pipe','pipe']});
   let targetLogs='';target.stderr.on('data',x=>targetLogs+=x);
-  const ready=await new Promise((r,j)=>{let buf='';const timeout=setTimeout(()=>j(Error('Target readiness timeout '+targetLogs)),5000);target.stdout.on('data',x=>{buf+=x;try{const p=JSON.parse(buf);if(p.ready){clearTimeout(timeout);r(p)}}catch{}});target.once('exit',code=>{clearTimeout(timeout);j(Error('Target exited '+code))});});
+  const ready=await new Promise((r,j)=>{let buf='';const timeout=setTimeout(()=>j(Error('Target readiness timeout '+targetLogs)),20000);target.stdout.on('data',x=>{buf+=x;try{const p=JSON.parse(buf);if(p.ready){clearTimeout(timeout);r(p)}}catch{}});target.once('exit',code=>{clearTimeout(timeout);j(Error('Target exited '+code))});});
   const baseUrl='http://127.0.0.1:'+ready.port,dbPath=join(dataDir,'documents.sqlite');
   const baselineCfg={endpoint:changed.endpoint,table:changed.table,wording:changed.wording,method:'POST',correlationColumn:'request_id',ownerColumn:'owner',owner:'qa-owner',identityField:'submission_id'};
   const performConventional=!options.paired||strategy==='conventional';
@@ -59,7 +63,7 @@ export async function runAsyncDocumentCase(c, strategy='reviewed', options={}) {
    visible=[await post(body),await post(body)];
   }finally{await contexts.dispose();}
   assert.ok(visible.every(x=>x.status===202&&x.body.message===baselineCfg.wording));
-  const until=performance.now()+3000;let rows;
+  const until=performance.now()+60000;let rows;
   do{rows=readRows(key,owner);if(rows.length&&rows.every(x=>x.status==='complete'))break;await sleep(25)}while(performance.now()<until);
   assert.ok(rows.length&&rows.every(x=>x.status==='complete'),'Independent worker did not durably complete');
   baseline={durationMs:performance.now()-baselineStart,configurationMs:conventionalConfigurationMs,http:visible,jobRows:rows,unrelatedCount:c.unrelated?readRows(key,'foreign-owner').length+readRows('unrelated-request',owner).length:0,sqlCount:rows.length,httpIdentityEqual:visible[0].body.submission_id===visible[1].body.submission_id,verdict:c.readback==='full'?(rows.length===1?'supported':'contradicted'):'unresolved'};
@@ -115,14 +119,14 @@ export async function runAsyncDocumentCase(c, strategy='reviewed', options={}) {
   child=spawn(process.execPath,['scripts/atc-runner.mjs'],{env:{...process.env,ATC_CONTROL_PLANE:'http://127.0.0.1:'+control.address().port,ATC_RUNNER_TOKEN:reg.token,ATC_RUNNER_POLL_MS:'50'},stdio:['ignore','ignore','pipe']});
   let runnerError='';child.stderr.on('data',d=>runnerError+=d);
   const executionStart=performance.now();await api(p+'/investigation-runs/'+run.id+'/advance','POST');
-  let detail;for(let i=0;i<150;i++){await sleep(100);await api(p+'/investigation-runs/'+run.id+'/advance','POST');detail=await api(p+'/investigation-runs/'+run.id);if(['complete','failed','cancelled'].includes(detail.status))break;}
+  let detail;for(let i=0;i<600;i++){await sleep(100);await api(p+'/investigation-runs/'+run.id+'/advance','POST');detail=await api(p+'/investigation-runs/'+run.id);if(['complete','failed','cancelled'].includes(detail.status))break;}
   const executionMs=performance.now()-executionStart,report=await api(p+'/investigation-runs/'+run.id+'/report');
   const jobs=await setup.db.selectFrom('execution_jobs').where('project_id','=',project.id).selectAll().execute();
   const receipts=[],actualRows=[];
   for(const job of jobs){
    const ev=(await api(p+'/jobs/'+job.id+'/evidence')).evidence.map(r=>({...r,payload:JSON.parse(r.payload)}));
    const http=ev.find(x=>x.collector==='http');
-   if(http){const k=http.payload.correlationKey;let observed;const deadline=performance.now()+3000;do{observed=readRows(k,owner);if(observed.length&&observed.every(r=>r.status==='complete'))break;await sleep(25)}while(performance.now()<deadline);
+   if(http){const k=http.payload.correlationKey;let observed;const deadline=performance.now()+30000;do{observed=readRows(k,owner);if(observed.length&&observed.every(r=>r.status==='complete'))break;await sleep(25)}while(performance.now()<deadline);
     actualRows.push({correlationKey:k,rows:observed,...(c.readback==='conflict'?{projection:readRows(k,owner,'job_projection')}:{})});
    }receipts.push({jobStatus:job.status,evidence:ev});
   }

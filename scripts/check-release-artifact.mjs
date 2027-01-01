@@ -36,6 +36,12 @@ try{
    const decision=evaluatorExit===10?(policy?.gate.contradicted??'fail'):evaluatorExit===11?(policy?.gate.unresolved??'fail'):'pass',gateExit=decision==='fail'?evaluatorExit:0;
    check(gate.evaluatorExit===evaluatorExit&&gate.gateDecision===decision&&gate.gateExit===gateExit,'Gate decision/exit disagrees with recomputed receipt and reviewed policy');
    check(gate.targetPath===gate.impact?.reviewedTarget&&Array.isArray(gate.impact?.otherChangedPaths)&&Array.isArray(gate.sourceMapping),'Invalid declared gate provenance');
+   // Canonical gate-mode representation: gate-result.json persists gateMode
+   // from the trusted policy at generation time. For historical artifacts
+   // that predate this field, derive it from the trusted --policy (never
+   // from the candidate-provided artifact) so the reconstructed summary
+   // agrees with the originally generated summary.
+   if (!gate.gateMode && policy) gate.gateMode = policy.gate;
    const views=receiptViews(receipt,gate),summary=read('summary.md').toString('utf8');
    check(eq(json('findings.json'),views.findings)&&[views.summary,receiptViews(receipt,gate,'js').summary].includes(summary),'Findings or summary disagrees with recomputed receipt and reported provenance');
    console.log(JSON.stringify({schemaVersion:1,kind:'recomputed-local-artifact',base,head,receiptDigest:r.receiptDigest,evaluatorExit,gateDecision:decision,gateExit,policyChecked:!!policy,scope:'offline receipt recomputation and revision/status/view consistency; reported impact and raw provenance not independently authenticated; no hosted job or current authority'}));

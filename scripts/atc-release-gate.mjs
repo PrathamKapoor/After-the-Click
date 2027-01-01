@@ -59,7 +59,11 @@ while(args.length){const k=args.shift();if(k==='--withhold-candidate'&&!options.
   if(![0,10,11].includes(result.status))throw Error('Portable CLI failed ('+result.status+'): '+result.stderr);
   const receipt=JSON.parse(readFileSync(receiptPath,'utf8')), evaluation=receipt.payload.evaluation.result;
   const decision=result.status===10?p.gate.contradicted:result.status===11?p.gate.unresolved:'pass';
-  writeFileSync(join(out,'gate-result.json'),JSON.stringify({...provenance,evaluatorExit:result.status,gateDecision:decision,gateExit:decision==='fail'?result.status:0,receiptDigest:receipt.digest},null,2)+'\n',{flag:'wx'});
+  // Canonical gate-mode representation: persist the reviewed policy mode
+  // (contradicted/unresolved) into gate-result.json so the independent
+  // artifact verifier reconstructs the identical summary. gateMode is derived
+  // from the trusted policy p.gate, never from any candidate-provided input.
+  writeFileSync(join(out,'gate-result.json'),JSON.stringify({...provenance,gateMode:p.gate,evaluatorExit:result.status,gateDecision:decision,gateExit:decision==='fail'?result.status:0,receiptDigest:receipt.digest},null,2)+'\n',{flag:'wx'});
   const views=receiptViews(receipt,{...provenance,gateDecision:decision,evaluatorExit:result.status,gateMode:p.gate,gateExit:decision==='fail'?result.status:0},cliPath.endsWith('.js')?'js':'ts');
   writeFileSync(join(out,'findings.json'),JSON.stringify(views.findings,null,2)+'\n',{flag:'wx'});
   writeFileSync(join(out,'summary.md'),views.summary,{flag:'wx'});

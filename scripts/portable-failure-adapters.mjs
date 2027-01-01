@@ -116,7 +116,15 @@ export async function runPortableExperiment(cap,approved){
   await closed(server);
   if(target&&target.exitCode===null&&target.signalCode===null){target.kill('SIGTERM');await Promise.race([exited,pause(1500)]);if(target.exitCode===null&&target.signalCode===null){target.kill('SIGKILL');await exited;}}
   tornDown=!targetLaunched||target.exitCode!==null||target.signalCode!==null;
-  rmSync(work,{recursive:true,force:true});assert.ok(tornDown&&!existsSync(work));
+  // Windows may briefly hold file handles (SQLite, child stdio) after the
+  // target process exits; retry the removal so transient EPERM does not fail
+  // a valid cleanup, while a genuinely leaked directory still surfaces.
+  let removed=false;
+  for(let i=0;i<30;i++){
+   try{rmSync(work,{recursive:true,force:true});removed=true;break;}
+   catch(e){if(!e||(e.code!=='EPERM'&&e.code!=='ENOENT'))throw e;await pause(100);}
+  }
+  assert.ok(tornDown&&(removed||!existsSync(work)));
  }
  return {...receipt,cleanup:'process exited; synthetic store removed'};
 }
