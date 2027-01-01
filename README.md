@@ -4,11 +4,13 @@
   <p><strong>Know what happened before you tell a user to try again.</strong></p>
   <p>A developer platform for investigating retries, verifying durable outcomes, and catching changes in user-facing guidance across software releases.</p>
 
-  <a href="#one-minute-judge-guide"><strong>One-minute judge guide</strong></a> ·
-  <a href="#quickstart"><strong>Run locally</strong></a> ·
-  <a href="#what-is-live-and-what-is-recorded">Scope</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#measured-evidence-bounded">Evidence</a>
+  <nav>
+    <a href="#one-minute-judge-guide">One-minute judge guide</a> ·
+    <a href="#quickstart">Run locally</a> ·
+    <a href="#what-is-live-and-what-is-recorded">Scope</a> ·
+    <a href="#architecture">Architecture</a> ·
+    <a href="#measured-evidence-bounded">Evidence</a>
+  </nav>
 
   <br />
 
@@ -20,9 +22,38 @@
 
   <br /><br />
 
-  <img src="docs/media/judge-hero.webp" width="100%" alt="After the Click landing page with the live comparison entry" />
+  <!-- ABOVE-THE-FOLD PROOF: one real cropped result, four working controls, primary demo CTA -->
+  <h3 id="see-the-difference">See the difference in one result</h3>
+  <p><em>Both releases report <code>Request processed</code> after a timeout and retry — but Candidate B queued <strong>2 confirmation jobs</strong> instead of 1, contradicting the reviewed rule “at most one confirmation job.” Unknown delivery is never treated as zero.</em></p>
 
-  <p><a href="#the-problem">The problem</a> · <a href="#product-tour">Product tour</a> · <a href="#key-questions">Key questions</a> · <a href="#real-application-validation">Validation</a> · <a href="#measured-evidence-bounded">Evidence</a> · <a href="#limitations">Limitations</a></p>
+  <p align="center">
+    <a href="#see-the-difference"><img src="docs/media/rc3-workbench.webp" width="700" alt="Cropped Workshop result: one booking per version, 1 vs 2 queued confirmation jobs, contradicted rule" /></a>
+  </p>
+
+  <p><strong>Four working controls</strong> — no account, API key, payment, or installation required:</p>
+  <ul style="text-align:left; display:inline-block; list-style-position:inside;">
+    <li><strong>A → B</strong> — Regression: one booking per version, 1 vs 2 queued confirmation jobs</li>
+    <li><strong>A → A</strong> — No alert in the tested scope (negative control stays clean)</li>
+    <li><strong>Withhold readback</strong> — Unresolved: missing trusted readback stops a safe verdict</li>
+    <li><strong>B → A</strong> — Possible fix in the tested cases</li>
+  </ul>
+
+  <p>
+    <strong style="display:inline-block;margin-right:8px;">Live demo (Build 65.2):</strong>
+    <a href="https://atc.prathkap.in/" style="text-decoration:underline;">▶ Run at atc.prathkap.in</a>
+    &nbsp;&nbsp;
+    <a href="#quickstart" style="text-decoration:underline;">Run locally →</a>
+  </p>
+  <p class="muted" style="font-size:0.9em;">The deployed Build 65.2 revision is read from <code>/api/version</code> and <code>/atc-build-manifest.json</code> at runtime — it is the immutable app SHA, not hardcoded here (docs tip tracks the review branch separately). All four pre-existing deployments remain intact below.</p>
+
+  <nav style="margin-top:10px;">
+    <a href="#the-problem">The problem</a> ·
+    <a href="#product-tour">Product tour</a> ·
+    <a href="#key-questions">Key questions</a> ·
+    <a href="#real-application-validation">Validation</a> ·
+    <a href="#measured-evidence-bounded">Evidence</a> ·
+    <a href="#limitations">Limitations</a>
+  </nav>
 </div>
 
 ---
@@ -30,7 +61,7 @@
 ## Build 65.2 candidate status
 
 > **Review branch:** [`review/openverse-build652`](https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build652) (isolated from automatic `aftertheclick-next` previews via `vercel.json` `git.deploymentEnabled`)
-> **Standalone Build 65.2 judge URL (live):** [`https://after-the-click-openverse-652.vercel.app`](https://after-the-click-openverse-652.vercel.app) (new standalone project; deployed from the exact review-branch tip `ed2a9809c4454485eb6d0e6b871df1bb22b22123`; the deployed revision is read from `/api/version` and `/atc-build-manifest.json` at runtime and is **not** hardcoded here)
+> **Standalone Build 65.2 judge URL (live):** [`https://atc.prathkap.in/`](https://atc.prathkap.in/) — live Build 65.2 while Build 66 is developed locally; the deployed revision is read from `/api/version` and `/atc-build-manifest.json` at runtime and is **not** hardcoded here. Deployment detail: [`https://after-the-click-openverse-652.vercel.app`](https://after-the-click-openverse-652.vercel.app) (new standalone project; deployed from the exact review-branch tip `ed2a9809c4454485eb6d0e6b871df1bb22b22123`).
 > **Judge guide (30s / 2m / 5m journeys + 15 Q&As):** [docs/OPENVERSE-JUDGE-GUIDE.md](docs/OPENVERSE-JUDGE-GUIDE.md)
 >
 > All four pre-existing deployments remain intact and unchanged:
