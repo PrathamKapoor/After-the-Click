@@ -30,7 +30,7 @@
 ## Build 65.2 candidate status
 
 > **Review branch:** [`review/openverse-build652`](https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build652) (isolated from automatic `aftertheclick-next` previews via `vercel.json` `git.deploymentEnabled`)
-> **Standalone Build 65.2 judge URL (target):** [`https://after-the-click-openverse-652.vercel.app`](https://after-the-click-openverse-652.vercel.app) (new standalone project; deployed from the exact review-branch tip; the deployed revision is read from `/api/version` and `/atc-build-manifest.json` at runtime and is **not** hardcoded here)
+> **Standalone Build 65.2 judge URL (live):** [`https://after-the-click-openverse-652.vercel.app`](https://after-the-click-openverse-652.vercel.app) (new standalone project; deployed from the exact review-branch tip `ed2a9809c4454485eb6d0e6b871df1bb22b22123`; the deployed revision is read from `/api/version` and `/atc-build-manifest.json` at runtime and is **not** hardcoded here)
 > **Judge guide (30s / 2m / 5m journeys + 15 Q&As):** [docs/OPENVERSE-JUDGE-GUIDE.md](docs/OPENVERSE-JUDGE-GUIDE.md)
 >
 > All four pre-existing deployments remain intact and unchanged:
@@ -38,7 +38,7 @@
 > - [`https://aftertheclick.vercel.app/`](https://aftertheclick.vercel.app/) — original stable public Workshop demo (`edab464`, **intact**).
 > - [`https://aftertheclick-next.vercel.app/`](https://aftertheclick-next.vercel.app/) — separate earlier developer site (`d176673`, **intact**).
 > - [`https://after-the-click-openverse-65.vercel.app/`](https://after-the-click-openverse-65.vercel.app/) — preserved Build 65 judge fallback (**intact**).
-> - [`https://after-the-click-openverse-651.vercel.app/`](https://after-the-click-openverse-651.vercel.app/) — preserved Build 65.1 judge (`fd357ea`, **intact**; active fallback until 65.2 passes the judge gates).
+> - [`https://after-the-click-openverse-651.vercel.app/`](https://after-the-click-openverse-651.vercel.app/) — preserved Build 65.1 judge (`fd357ea`, **intact**).
 >
 > Build 65.2 corrects the audit's identity, retry-schedule, CI authorization, exit-semantics, link, copy-command, accessibility and offline-preflight findings. The deployed revision link in the judge footer is derived from live build metadata (`sourceRevision` + `sourceRevisionOrigin`) rather than hardcoded into this source; if that revision is unavailable, the UI says so and still links the review branch. No application deployment changed during this campaign. See [release boundaries](docs/campaign-55-64/RELEASE-BOUNDARIES.md).
 
@@ -48,7 +48,7 @@ When a request times out and an app says **“try again,”** a visible success 
 
 ## One-minute judge guide
 
-No account, API key, payment, or installation is required for the stateless judge interface (use the standalone Build 65.2 target URL once published, or launch locally via [Quickstart](#quickstart)):
+No account, API key, payment, or installation is required for the stateless judge interface (use the standalone Build 65.2 live judge URL, or launch locally via [Quickstart](#quickstart)):
 
 1. **Open the Workshop comparison (live).** Compare Reference **A** versus Candidate **B** after a timeout and retry. Both report `Request processed` and keep 1 booking; confirmation jobs go from `1` to `2` in fresh disposable SQLite ledgers.
 2. **Withhold evidence (honest abstention).** Toggle trusted readback off and rerun. The HTTP responses still look fine, and the verdict becomes **unresolved**—unknown is not zero.
@@ -226,7 +226,7 @@ These are potential integration domains, not claims of completed deployments in 
 
 ## Measured evidence (bounded)
 
-> **Historical Build 64 baseline (`079c69b4e0585fb6db7012360fd330079c25e027`, Linux x64) — pending Build 65 re-verification.**
+> **Historical Build 64 baseline (`079c69b4e0585fb6db7012360fd330079c25e027`, Linux x64)** — preserved historical baseline. **Build 65.2 (`ed2a9809c4454485eb6d0e6b871df1bb22b22123`, review/openverse-build652) — deployed and verified at https://after-the-click-openverse-652.vercel.app.**
 > Do not extrapolate these controlled synthetic and local measurements into universal accuracy, speedup, or execution savings.
 
 | Suite / evaluation | Historical Build 64 result | Scope / caveat |
@@ -240,7 +240,7 @@ These are potential integration domains, not claims of completed deployments in 
 | Paired developer benchmark (54 trials, 18 valid pairs) | **Conventional faster** | Median wall: **726.43 ms** (conventional Playwright + SQL) vs **1,842.18 ms** (reviewed) vs **1,899.33 ms** (assisted); active window **159.87 / 449.83 / 421.62 ms**; shared cloud load, no human productivity claim |
 | Conservative experiment selection (9 immutable pairs) | **18 / 18 actions selected (0 executions saved)** | Safe full default was selected in all 9 pairs; no savings claimed |
 
-**Build 65 status:** full re-verification on the frozen Build 65 commit is pending integration by the release engineer. Detailed historical methodology lives in [INDEPENDENT-EVALUATION.md](docs/build60/INDEPENDENT-EVALUATION.md) and [DEVELOPER-VALUE.md](docs/build60/DEVELOPER-VALUE.md).
+**Build 65.2 status:** deployed and verified at `review/openverse-build652` (`ed2a9809c4454485eb6d0e6b871df1bb22b22123`). Node suite: **455 passed, 0 failed, 12 skipped (467)** across 2 consecutive runs; Browser suite: **31 passed, 0 failed (37)**; Cooked receipt verification: exit 0; ci-release-gate expression tests: **13 passed, 0 failed**. Detailed methodology lives in [INDEPENDENT-EVALUATION.md](docs/build60/INDEPENDENT-EVALUATION.md) and [DEVELOPER-VALUE.md](docs/build60/DEVELOPER-VALUE.md).
 
 ---
 

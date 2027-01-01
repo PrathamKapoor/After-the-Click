@@ -1,8 +1,8 @@
 # After the Click — OpenVerse '26 Judge Guide
 
 **Review branch:** [`review/openverse-build652`](https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build652)  
-**Standalone Build 65.2 judge URL (target):** [`https://after-the-click-openverse-652.vercel.app`](https://after-the-click-openverse-652.vercel.app) (new standalone project; deployed from the exact review-branch tip; the deployed revision is read from `/api/version` and `/atc-build-manifest.json` at runtime, not hardcoded here)  
-**Deployed source identity:** derived live from build metadata (`sourceRevision` + `sourceRevisionOrigin`) — `review/openverse-build651` at `fd357ea...` remains the preserved Build 65.1 publication and active fallback until 65.2 passes the judge gates.
+**Standalone Build 65.2 judge URL (live):** [`https://after-the-click-openverse-652.vercel.app`](https://after-the-click-openverse-652.vercel.app) (new standalone project; deployed from the exact review-branch tip `ed2a9809c4454485eb6d0e6b871df1bb22b22123`; the deployed revision is read from `/api/version` and `/atc-build-manifest.json` at runtime, not hardcoded here)  
+**Deployed source identity:** derived live from build metadata (`sourceRevision` + `sourceRevisionOrigin`) — `review/openverse-build651` at `fd357ea...` remains the preserved Build 65.1 publication.
 
 > **Preserved fallback deployments (unchanged):**
 > - Original Stable (`v1.0.0`): [`https://aftertheclick.vercel.app`](https://aftertheclick.vercel.app) (`edab464`)
