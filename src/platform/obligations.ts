@@ -160,8 +160,27 @@ export async function proposeObligations(db: WorkspaceDb, actor: AuthenticatedRe
       });
       const id = 'obl-' + randomUUID();
       const logicalEffectId = computeLogicalEffectId(draft.kind, candidate.path ?? null, predicate, 1);
-      const identityId = logicalEffectId ? 'lei-' + randomUUID() : null;
       const predicateKey = logicalEffectId ? normalizedPredicateKey(predicate) : null;
+      // Reuse an existing reviewed identity for the same logical effect and
+      // version (e.g. a comment-only re-import) instead of inserting a duplicate
+      // row that would violate (project_id, logical_effect_id, version) uniqueness.
+      // The logical effect identity is stable across revisions by design.
+      let identityId: string | null = null;
+      let identityReused = false;
+      if (logicalEffectId && predicateKey !== null) {
+        const existing = await db.selectFrom('reviewed_effect_identities')
+          .where('project_id', '=', projectId)
+          .where('logical_effect_id', '=', logicalEffectId)
+          .where('version', '=', 1)
+          .select(['id'])
+          .executeTakeFirst();
+        if (existing) {
+          identityId = existing.id;
+          identityReused = true;
+        } else {
+          identityId = 'lei-' + randomUUID();
+        }
+      }
       await db.insertInto('obligations').values({
         id, project_id: projectId, snapshot_id: snapshotId, kind: draft.kind,
         predicate, title: fill(template.title, values), description: fill(template.description, values),
@@ -173,7 +192,7 @@ export async function proposeObligations(db: WorkspaceDb, actor: AuthenticatedRe
         logical_effect_id: logicalEffectId ?? null,
         created_at: now, updated_at: now
       }).execute();
-      if (identityId && logicalEffectId && predicateKey !== null) {
+      if (identityId && logicalEffectId && predicateKey !== null && !identityReused) {
         await db.insertInto('reviewed_effect_identities').values({
           id: identityId, project_id: projectId, snapshot_id: snapshotId, version: 1,
           logical_effect_id: logicalEffectId, operation: candidate.path ?? 'unspecified',
