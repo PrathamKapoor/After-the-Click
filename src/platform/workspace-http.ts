@@ -330,7 +330,8 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     }
     // The report and advance routes must match before the generic detail view.
     if (third === 'investigation-runs' && fourth && fifthSegment(path) === 'report' && method === 'GET') {
-      return withSession(setup, request, actor => exportInvestigationReport(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));
+      const redacted = new URL(request.url).searchParams.get('redacted') === '1';
+      return withSession(setup, request, actor => exportInvestigationReport(setup.db, actor, second, fourth, redacted).then(data => jsonResponse(200, data)));
     }
     if (third === 'investigation-runs' && fourth && !fifthSegment(path) && method === 'GET') {
       return withSession(setup, request, actor => getInvestigationDetail(setup.db, actor, second, fourth).then(data => jsonResponse(200, data)));

@@ -307,3 +307,23 @@
 .release-count-label{font-size:10px;color:#8da89d;font-weight:500;text-transform:uppercase;letter-spacing:.06em}
 .release-summary-note{font-size:12px;color:var(--muted);margin:0;line-height:1.5;max-width:62ch}
 @media(max-width:560px){.release-summary-head{flex-direction:column;align-items:flex-start;gap:6px}.release-summary-counts{justify-content:flex-start}}
+
+/* Build 66 · Evidence completeness visualization */
+.completeness-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.completeness-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:600;border:1px solid transparent}
+.completeness-chip.status-complete{color:#b4e6a8;background:#13231c;border-color:#55764a}
+.completeness-chip.status-partial{color:#f4cc76;background:#241f14;border-color:#6a542f}
+.completeness-chip.status-missing{color:#ff9e88;background:#3a191d44;border-color:#6a373b}
+.completeness-chip.status-withdrawn{color:#a0b7b1;background:#182524;border-color:#38504b}
+.completeness-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin:12px 0}
+.completeness-card{border:1px solid var(--line);border-radius:8px;background:#14241f;padding:12px;overflow-wrap:anywhere}
+.completeness-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.completeness-card-head span:first-child{font-weight:600;color:var(--text)}
+.completeness-card-body{display:flex;flex-direction:column;gap:6px}
+.completeness-receipt{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;padding:8px;border:1px solid #38504b;border-radius:6px;background:#101c1a;font-size:11px;margin-bottom:6px}
+.completeness-receipt span:first-child{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.04em}
+.completeness-receipt span:last-child{color:var(--text);overflow-wrap:anywhere;max-width:200px}
+.completeness-receipt code{font:10px var(--mono);color:var(--blue)}
+.completeness-receipt.withdrawn-line span:last-child{color:#ff9e88}
+.completeness-verdict{margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:6px;background:#14241f;font-size:12px;line-height:1.5}
+@media(max-width:560px){.completeness-grid{grid-template-columns:1fr}}

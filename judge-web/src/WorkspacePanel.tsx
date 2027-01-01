@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import ExecutionOnboarding from './ExecutionOnboarding';
 import AdaptiveDecision from './AdaptiveDecision';
 import CancellationReceiptPanel from './CancellationReceiptPanel';
+import EvidenceCompleteness from './EvidenceCompleteness';
 import { type WorkspaceOverview, type AtcSession } from './platform/authClient';
 
 interface RunnerSummary {runnerId:string;status:string;expiresAt:string;lastSeenAt:string|null;capabilities:string[]}
@@ -738,6 +739,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           {openRun.status==='awaiting_runner'&&canWrite&&!autoAdvance&&<button type="button" className="secondary-button" onClick={()=>setAutoAdvance(true)}>Resume checking runner progress</button>}{openRun.status === 'awaiting_runner' && <p className="workspace-empty" role="status">Waiting for an authorized runner. Execution has not been observed. Register a project-scoped runner through the local CLI, configure its isolated test workspace and credentials locally, then start <code>node scripts/atc-runner.mjs</code>. Never paste a runner token here. Cancel if no compatible runner is available.</p>}
           {openRun.conclusion && <p className="workspace-notice">{openRun.verdictStatus?.startsWith('historical-')?'Historical conclusion: ':''}{openRun.conclusion}</p>}
           {openRun.integrityProblems?.length? <ul className="workspace-notice">{openRun.integrityProblems.map(problem=><li key={problem}>{problem}</li>)}</ul>:null}
+          <EvidenceCompleteness investigation={openRun}/>
           {openRun.status==='cancelled'&&selectedProject&&<CancellationReceiptPanel key={selectedProject+openRun.id} projectId={selectedProject} investigationId={openRun.id} canWrite={canWrite}/>}
           <h4>Evidence receipts</h4>{!openRun.receipts?.length?<p className="workspace-empty">No independently inspectable receipt metadata supplied for this run. This is not proof that nothing happened.</p>:<ul className="workspace-list receipt-list">{openRun.receipts.map(receipt=><li key={receipt.id} className="workspace-card"><strong>{receipt.collectorId??receipt.collector} · {receipt.authority} · {receipt.completeness}</strong><p className="workspace-empty">{receipt.scope} · {receipt.operation??'Operation unknown'} · {receipt.scenario??'Scenario unspecified'}</p><p>{receipt.withdrawn_at?'Withdrawn — historical only: '+(receipt.withdrawal_reason??'Reason unavailable'):'Recorded '+receipt.recorded_at}</p><details><summary>Receipt metadata</summary><pre>{JSON.stringify(receipt,null,2)}</pre></details>{canReview&&!receipt.withdrawn_at&&<button type="button" className="text-button" onClick={()=>{setWithdraw(receipt);setWithdrawReason('')}}>Review withdrawal</button>}</li>)}</ul>}
           {withdraw&&<div className="binding-review"><h4>Withdraw selected evidence</h4><p>Receipt <code>{withdraw.id}</code>. This retains history and may invalidate dependent conclusions. Enter the reason and explicitly confirm.</p><label>Withdrawal reason<textarea value={withdrawReason} maxLength={2048} onChange={e=>setWithdrawReason(e.target.value)}/></label><button type="button" className="secondary-button" disabled={!withdrawReason.trim()||withdrawing} onClick={()=>void withdrawReceipt()}>Confirm withdrawal</button><button type="button" className="text-button" onClick={()=>{setWithdraw(null);setWithdrawReason('')}}>Keep evidence</button></div>}
@@ -746,7 +748,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
               <strong>{finding.title}</strong> ({finding.severity}){finding.superseded_at ? <> · <em>superseded / withdrawn evidence — no longer current</em></> : null}<br/>
               {finding.superseded_reason ? <small>{finding.superseded_reason}<br/></small> : null}
               <small>Suggested remediation (hypothesis, unverified): {finding.remediation}</small><br/>
-              <a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report`} download>Download reproducible report</a>
+              <a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report`} download>Download reproducible report</a>{' '}<a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report?redacted=1`} download>Download redacted report</a>
             </div>
           )}
         </div>}
