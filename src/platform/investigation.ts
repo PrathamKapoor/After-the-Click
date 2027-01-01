@@ -633,6 +633,7 @@ export async function exportInvestigationReport(db: WorkspaceDb, actor: Authenti
   const detail = await getInvestigationDetail(db, actor, projectId, investigationId);
   const steps = detail.steps as { seq: number; kind: string; detail: string; state: string }[];
   const findings = detail.findings as Record<string, unknown>[];
+  const receipts = detail.receipts as Record<string, unknown>[];
   const machine = {
     reportVersion: 'atc-report-1',
     investigation: {
@@ -640,10 +641,10 @@ export async function exportInvestigationReport(db: WorkspaceDb, actor: Authenti
       currentVerdict:detail.currentVerdict,verdictStatus:detail.verdictStatus,integrityProblems:detail.integrityProblems,adaptiveState:detail.adaptiveState,plan: detail.plan ? JSON.parse(detail.plan as string) : null, budgetCents: detail.budget_cents, spentSteps: detail.spent_steps
     },
     timeline: steps.map(step => ({ seq: step.seq, kind: step.kind, state: step.state, detail: safeJson(step.detail) })),
-    findings,receipts: redacted ? receipts.map(r => ({
-      id: r.id, collector: r.collector, authority: r.authority, scope: r.scope,
+    findings,receipts: redacted ? receipts.map((r: Record<string, unknown>) => ({
+      id: r.id, collector: r.collectorId, authority: r.authority, scope: r.scope,
       completeness: r.completeness, collectedAt: r.recorded_at, withdrawnAt: r.withdrawn_at,
-      effectId: r.effect_id, payloadDigest: r.payload_digest ? r.payload_digest.slice(0, 8) + '…' : null
+      effectId: r.effect_id, payloadDigest: r.payload_digest ? String(r.payload_digest).slice(0, 8) + '…' : null
     })) : receipts
   };
   const lines: string[] = [];
@@ -678,7 +679,10 @@ export async function exportInvestigationReport(db: WorkspaceDb, actor: Authenti
   }
   lines.push('');
   lines.push('## Evidence receipts (durable payload digest, not an external attestation)');
-  for(const receipt of redacted ? machine.receipts : receipts)lines.push('- '+String(receipt.collector)+' · '+String(receipt.authority)+' / '+String(receipt.completeness)+' · '+String(receipt.payloadDigest)+(receipt.withdrawn_at ?' · WITHDRAWN':'')+' · '+String(receipt.collectedAt));
+  for(const receipt of redacted ? machine.receipts : receipts) {
+    const r = receipt as any;
+    lines.push('- '+String(r.collectorId ?? r.collector)+' · '+String(r.authority)+' / '+String(r.completeness)+' · '+String(r.payload_digest ?? r.payloadDigest)+(r.withdrawn_at ?? r.withdrawnAt ?' · WITHDRAWN':'')+' · '+String(r.recorded_at ?? r.collectedAt));
+  }
   const recordedVersions = steps.filter(step=>step.kind==='evaluation').map(step=>(safeJson(step.detail) as {evaluatorVersion?:string})?.evaluatorVersion).filter(Boolean);
   lines.push('_Recorded evaluator version(s): ' + (recordedVersions.length ? [...new Set(recordedVersions)].join(', ') : 'no evaluation recorded') + '. Current evaluator: ' + EVALUATOR_VERSION + '. Evidence is limited to its recorded collector scope; this report does not establish external provenance._');
   return { machine, human: lines.join('\n') };
