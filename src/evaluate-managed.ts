@@ -32,6 +32,12 @@ function terminalBoundary(run: RunEvidence) {
   if (first.operation !== (commitsFirst ? 'Attempt committed' : 'Attempt stopped before writes') ||
     second.operation !== 'Attempt committed' ||
     (first.sequence < second.sequence) !== (run.schedule === 'saved' || run.schedule === 'closed')) return undefined;
+  // A retry scenario is meaningful only when the first attempt timed out
+  // (response lost / 504). Substituting a success for the required timeout
+  // invalidates the scenario: a successful first attempt needs no retry.
+  const attempt1Success = run.trace.some(event => event.attempt === 1 && event.component === 'portal' &&
+    typeof event.operation === 'string' && event.operation.includes('Request processed'));
+  if (attempt1Success) return undefined;
   return { at: Math.max(first.observedAt,second.observedAt), terminal };
 }
 
@@ -201,7 +207,10 @@ export function evaluateManaged(claim: Pick<Claim, 'workflow' | 'requiredSchedul
       recordWitnesses: failures.map(({run,result})=>({runId:run.id,records:[...result.witnesses].sort()})),
       evidence: failures.length ? 'Contradicted' : complete ? 'Verified' : 'Uncertain' };
   });
-  const status = clauses.some(c => c.status === refuted) ? refuted : clauses.every(c => c.status === supported) ? supported : unresolved;
+  const status = clauses.length === 0 ? unresolved
+    : clauses.some(c => c.status === refuted) ? refuted
+    : clauses.every(c => c.status === supported) ? supported
+    : unresolved;
   return { build: manifest.build, revision: manifest.revision, configDigest: manifest.configDigest, status,
     applicability:'applicable' as const, clauses, runs,evidenceDiagnostics };
 }
