@@ -4,6 +4,7 @@ import AdaptiveDecision from './AdaptiveDecision';
 import CancellationReceiptPanel from './CancellationReceiptPanel';
 import EvidenceCompleteness from './EvidenceCompleteness';
 import BehavioralDiff from './BehavioralDiff';
+import ExecutionTimeline from './ExecutionTimeline';
 import { type WorkspaceOverview, type AtcSession } from './platform/authClient';
 
 interface RunnerSummary {runnerId:string;status:string;expiresAt:string;lastSeenAt:string|null;capabilities:string[]}
@@ -728,6 +729,20 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           <EvidenceCompleteness investigation={openRun}/>
           {openRun.status==='cancelled'&&selectedProject&&<CancellationReceiptPanel key={selectedProject+openRun.id} projectId={selectedProject} investigationId={openRun.id} canWrite={canWrite}/>}
           <h4>Evidence receipts</h4>{!openRun.receipts?.length?<p className="workspace-empty">No independently inspectable receipt metadata supplied for this run. This is not proof that nothing happened.</p>:<ul className="workspace-list receipt-list">{openRun.receipts.map(receipt=><li key={receipt.id} className="workspace-card"><strong>{receipt.collectorId??receipt.collector} · {receipt.authority} · {receipt.completeness}</strong><p className="workspace-empty">{receipt.scope} · {receipt.operation??'Operation unknown'} · {receipt.scenario??'Scenario unspecified'}</p><p>{receipt.withdrawn_at?'Withdrawn — historical only: '+(receipt.withdrawal_reason??'Reason unavailable'):'Recorded '+receipt.recorded_at}</p><details><summary>Receipt metadata</summary><pre>{JSON.stringify(receipt,null,2)}</pre></details>{canReview&&!receipt.withdrawn_at&&<button type="button" className="text-button" onClick={()=>{setWithdraw(receipt);setWithdrawReason('')}}>Review withdrawal</button>}</li>)}</ul>}
+          <ExecutionTimeline events={openRun.receipts?.map((r:any)=>({
+            id:r.id,
+            attempt:1,
+            component:r.collectorId??r.collector,
+            operation:r.operation??'Operation unknown',
+            record:r.effect_id,
+            observedAt:r.recorded_at?new Date(r.recorded_at).getTime():undefined,
+            recordIds:[],
+            sources:[],
+            eventType:'readback',
+            isObserved:r.completeness==='full',
+            isInferred:false,
+            isUnavailable:r.withdrawn_at!==null
+          }))??[]} title="Execution timeline"/>
           {withdraw&&<div className="binding-review"><h4>Withdraw selected evidence</h4><p>Receipt <code>{withdraw.id}</code>. This retains history and may invalidate dependent conclusions. Enter the reason and explicitly confirm.</p><label>Withdrawal reason<textarea value={withdrawReason} maxLength={2048} onChange={e=>setWithdrawReason(e.target.value)}/></label><button type="button" className="secondary-button" disabled={!withdrawReason.trim()||withdrawing} onClick={()=>void withdrawReceipt()}>Confirm withdrawal</button><button type="button" className="text-button" onClick={()=>{setWithdraw(null);setWithdrawReason('')}}>Keep evidence</button></div>}
           {(openRun.findings?.length??0) > 0 && openRun.findings.map(finding =>
             <div key={finding.title} className={finding.superseded_at ? 'workspace-notice workspace-finding-superseded' : 'workspace-notice'}>
