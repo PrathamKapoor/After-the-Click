@@ -3,6 +3,7 @@ import ExecutionOnboarding from './ExecutionOnboarding';
 import AdaptiveDecision from './AdaptiveDecision';
 import CancellationReceiptPanel from './CancellationReceiptPanel';
 import EvidenceCompleteness from './EvidenceCompleteness';
+import BehavioralDiff from './BehavioralDiff';
 import { type WorkspaceOverview, type AtcSession } from './platform/authClient';
 
 interface RunnerSummary {runnerId:string;status:string;expiresAt:string;lastSeenAt:string|null;capabilities:string[]}
@@ -669,24 +670,9 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
             {comparison && !comparison.comparability.comparable && (
               <p className="workspace-notice" role="alert">{comparison.comparability.reason || 'Comparison is not comparable.'}</p>
             )}
-            {comparison && comparison.comparability.comparable && <div>
-              <p className="workspace-meta">
-                Reference {shortDigest(comparison.referenceDigest)} vs candidate {shortDigest(comparison.candidateDigest)} · coverage {comparison.coverage.matched} of {comparison.coverage.applicable} reviewed obligations matched
-              </p>
-              <ul className="workspace-list workspace-rows">
-                {pageRows.map(row => (
-                  <li key={row.obligationId}>
-                    <span><strong>{row.title}</strong><small>{row.referenceState ?? '—'} → {row.candidateState ?? '—'}</small></span>
-                    <span className={'workspace-state transition-' + row.transition}>{row.transition.replace(/_/g, ' ')}</span>
-                  </li>
-                ))}
-              </ul>
-              <div className="workspace-compare-pagination">
-                <button type="button" disabled={comparePage === 0} onClick={() => setComparePage(comparePage - 1)}>Prev</button>
-                <span>{comparePage * pageSize + 1}–{Math.min((comparePage + 1) * pageSize, comparison.rows.length)} of {comparison.rows.length}</span>
-                <button type="button" disabled={(comparePage + 1) * pageSize >= comparison.rows.length} onClick={() => setComparePage(comparePage + 1)}>Next</button>
-              </div>
-            </div>}
+            {comparison && comparison.comparability.comparable && (
+              <BehavioralDiff comparison={comparison} onSelectObligation={(id)=>void startInvestigation(id)}/>
+            )}
           </>
         )}
       </div>
