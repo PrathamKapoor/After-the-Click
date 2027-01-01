@@ -3,7 +3,7 @@ import { html as escape, clauseMarkup, buildGraph, outcomeRows } from './replay.
 
 const $ = id => document.getElementById(id);
 const uuid = () => crypto.randomUUID();
-const state = { workflow: 'workshop', claim: null, result: null, intent: null, step: 0, timer: null, zoom: 1, epoch: 0 };
+const state = { workflow: 'workshop', claim: null, result: null, intent: null, step: 0, timer: null, zoom: 1, epoch: 0, online: typeof navigator !== 'undefined' && navigator.onLine, loading: false };
 const scheduleLabels = { saved: 'Saved, response lost', closed: 'Stopped before writes', late_save: 'Pending, then writes', late_stop: 'Pending, then stops' };
 const roleNames = { engineer: 'Engineer', support: 'Support', reviewer: 'Support reviewer', student: 'Student' };
 const accountHints = {
@@ -1652,32 +1652,37 @@ if ($('demo-workshop')) action('demo-workshop', startWorkshopDemo);
 // the release pair, confirms the interpretation, and runs the comparison so the
 // verdict (Regression / No alert / Unresolved / Possible fix) is shown immediately.
 async function runPreset(baselineBuild, candidateBuild) {
-  await enterWorkspace('engineer'); // loads /workspace data, renders compare view
-  await new Promise(resolve => setTimeout(resolve, 0));
-  const bs = $('baseline'), cs = $('candidate');
-  if (!bs || !cs) { $('error').textContent = 'Comparison setup not available.'; return; }
-  const pick = (sel, build) => {
-    for (const o of sel.options) {
-      if (o.value.toLowerCase() === String(build).toLowerCase()) { sel.value = o.value; return true; }
-    }
-    return false;
-  };
-  const bOk = pick(bs, baselineBuild), cOk = pick(cs, candidateBuild);
-  if (!bOk || !cOk) {
-    $('error').textContent = 'Releases ' + baselineBuild + ' / ' + candidateBuild + ' are not available in this workspace.';
-    return;
-  }
-  bs.dispatchEvent(new Event('change'));
-  cs.dispatchEvent(new Event('change'));
-  await new Promise(resolve => setTimeout(resolve, 0));
-  if (!state.claim) {
-    const cf = $('confirm');
-    if (cf) cf.click();
+  state.loading = true;
+  try {
+    await enterWorkspace('engineer'); // loads /workspace data, renders compare view
     await new Promise(resolve => setTimeout(resolve, 0));
+    const bs = $('baseline'), cs = $('candidate');
+    if (!bs || !cs) { $('error').textContent = 'Comparison setup not available.'; return; }
+    const pick = (sel, build) => {
+      for (const o of sel.options) {
+        if (o.value.toLowerCase() === String(build).toLowerCase()) { sel.value = o.value; return true; }
+      }
+      return false;
+    };
+    const bOk = pick(bs, baselineBuild), cOk = pick(cs, candidateBuild);
+    if (!bOk || !cOk) {
+      $('error').textContent = 'Releases ' + baselineBuild + ' / ' + candidateBuild + ' are not available in this workspace.';
+      return;
+    }
+    bs.dispatchEvent(new Event('change'));
+    cs.dispatchEvent(new Event('change'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (!state.claim) {
+      const cf = $('confirm');
+      if (cf) cf.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    const runBtn = $('run');
+    if (runBtn && !runBtn.disabled) runBtn.click();
+    else if (runBtn) $('error').textContent = 'Confirm the interpretation before running.';
+  } finally {
+    state.loading = false;
   }
-  const runBtn = $('run');
-  if (runBtn && !runBtn.disabled) runBtn.click();
-  else if (runBtn) $('error').textContent = 'Confirm the interpretation before running.';
 }
 if ($('ctrl-run-ab')) action('ctrl-run-ab', () => runPreset('A', 'B'));
 if ($('ctrl-run-aa')) action('ctrl-run-aa', () => runPreset('A', 'A'));
@@ -1837,3 +1842,20 @@ openingStage.addEventListener('pointermove',event=>{
 openingStage.addEventListener('pointerleave',resetDepth);
 openingMotion.addEventListener('change',resetDepth);
 new IntersectionObserver(([entry])=>{if(!entry.isIntersecting)resetDepth();}).observe(openingStage);
+
+// Build 66 · online/offline state handling
+function updateOnlineIndicator() {
+  const indicator = document.getElementById('online-indicator');
+  if (!indicator) return;
+  indicator.textContent = state.online ? 'Online' : 'Offline — cached results only';
+  indicator.className = state.online ? 'online-ok' : 'online-off';
+}
+window.addEventListener('online', () => { state.online = true; updateOnlineIndicator(); });
+window.addEventListener('offline', () => { state.online = false; updateOnlineIndicator(); });
+
+// Build 66 · loading state wrapper for async operations
+async function withLoading(promise) {
+  state.loading = true;
+  try { return await promise; } finally { state.loading = false; }
+}
+window.withLoading = withLoading;
