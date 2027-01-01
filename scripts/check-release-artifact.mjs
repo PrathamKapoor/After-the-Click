@@ -8,6 +8,22 @@ import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual as eq} from 'node:util';
 const root=fileURLToPath(new URL('../',import.meta.url)),[dir,base,head,...extra]=process.argv.slice(2);
 const sha=b=>createHash('sha256').update(b).digest('hex'),hex=/^[a-f0-9]{64}$/;
+// Canonical gate-mode representation, derived ONLY from the independently
+// supplied, validated trusted policy. Semantic equality is independent of JSON
+// key order. Rejects malformed values, arrays, missing keys, wrong types and
+// unsupported fields per the versioned gate schema (contradicted/unresolved
+// must each be 'fail' or 'warn').
+const PERMITTED_MODE_VALUES = ['fail', 'warn'];
+function isPlainObject(v){return v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype;}
+function canonicalGateMode(gm){
+  if(!isPlainObject(gm))throw Error('Invalid gate mode: expected a plain object');
+  const keys=Object.keys(gm);
+  if(keys.length!==2||!Object.prototype.hasOwnProperty.call(gm,'contradicted')||!Object.prototype.hasOwnProperty.call(gm,'unresolved'))throw Error('Invalid gate mode: requires contradicted and unresolved fields');
+  const c=gm.contradicted,u=gm.unresolved;
+  if(typeof c!=='string'||typeof u!=='string'||!PERMITTED_MODE_VALUES.includes(c)||!PERMITTED_MODE_VALUES.includes(u))throw Error('Invalid gate mode values: contradicted/unresolved must be fail or warn');
+  return {contradicted:c,unresolved:u};
+}
+function gateModesEqual(a,b){return a.contradicted===b.contradicted&&a.unresolved===b.unresolved;}
 const check=(v,m)=>{if(!v)throw Error(m);};
 try{
  check([base,head].every(v=>/^[a-f0-9]{40}$/.test(v))&&(extra.length===0||extra.length===2&&extra[0]==='--policy'),'Specify evidence directory, exact baseline/candidate SHA and optional --policy TRUSTED_JSON');
@@ -36,15 +52,37 @@ try{
    const decision=evaluatorExit===10?(policy?.gate.contradicted??'fail'):evaluatorExit===11?(policy?.gate.unresolved??'fail'):'pass',gateExit=decision==='fail'?evaluatorExit:0;
    check(gate.evaluatorExit===evaluatorExit&&gate.gateDecision===decision&&gate.gateExit===gateExit,'Gate decision/exit disagrees with recomputed receipt and reviewed policy');
    check(gate.targetPath===gate.impact?.reviewedTarget&&Array.isArray(gate.impact?.otherChangedPaths)&&Array.isArray(gate.sourceMapping),'Invalid declared gate provenance');
-   // Canonical gate-mode representation: gate-result.json persists gateMode
-   // from the trusted policy at generation time. For historical artifacts
-   // that predate this field, derive it from the trusted --policy (never
-   // from the candidate-provided artifact) so the reconstructed summary
-   // agrees with the originally generated summary.
-   if (!gate.gateMode && policy) gate.gateMode = policy.gate;
-   const views=receiptViews(receipt,gate),summary=read('summary.md').toString('utf8');
-   check(eq(json('findings.json'),views.findings)&&[views.summary,receiptViews(receipt,gate,'js').summary].includes(summary),'Findings or summary disagrees with recomputed receipt and reported provenance');
-   console.log(JSON.stringify({schemaVersion:1,kind:'recomputed-local-artifact',base,head,receiptDigest:r.receiptDigest,evaluatorExit,gateDecision:decision,gateExit,policyChecked:!!policy,scope:'offline receipt recomputation and revision/status/view consistency; reported impact and raw provenance not independently authenticated; no hosted job or current authority'}));
+   // Canonical gate-mode representation: validate/gateMode against the
+   // independently supplied, validated trusted policy -- never from the
+   // candidate-provided artifact. True field absence (own-property check,
+   // distinct from null/false/empty/zero) is distinct from a present value.
+   // With --policy, a present but incompatible mode is rejected before
+   // rendering; it is never silently overwritten to make the artifact pass.
+   // Legacy/stripped artifacts that lack gateMode are derived only from the
+   // trusted policy and labeled as reconstructed; where legacy and stripped
+   // artifacts cannot be distinguished, that ambiguity is documented by the
+   // reconstructed label. Without --policy, fail-closed behavior is preserved
+   // and the mode is shown as unverified (policyChecked=false).
+   let gateModeSource = null;
+   let resolvedGateMode = gate.gateMode;
+   if (policy) {
+     const trustedMode = canonicalGateMode(policy.gate);
+     const hasGateMode = Object.prototype.hasOwnProperty.call(gate, 'gateMode') && gate.gateMode !== undefined && gate.gateMode !== null;
+     if (hasGateMode) {
+       resolvedGateMode = canonicalGateMode(gate.gateMode);
+       if (!gateModesEqual(resolvedGateMode, trustedMode)) throw Error('Artifact gate mode incompatible with trusted policy');
+       gateModeSource = 'artifact';
+     } else {
+       resolvedGateMode = trustedMode;
+       gateModeSource = 'reconstructed';
+     }
+   } else if (Object.prototype.hasOwnProperty.call(gate, 'gateMode') && gate.gateMode !== undefined && gate.gateMode !== null) {
+     resolvedGateMode = canonicalGateMode(gate.gateMode);
+     gateModeSource = 'artifact';
+   }
+   const views=receiptViews(receipt, {...gate, gateMode: resolvedGateMode }),summary=read('summary.md').toString('utf8');
+   check(eq(json('findings.json'),views.findings)&&[views.summary,receiptViews(receipt,{...gate, gateMode: resolvedGateMode },'js').summary].includes(summary),'Findings or summary disagrees with recomputed receipt and reported provenance');
+   console.log(JSON.stringify({schemaVersion:1,kind:'recomputed-local-artifact',base,head,receiptDigest:r.receiptDigest,evaluatorExit,gateDecision:decision,gateExit,policyChecked:!!policy,gateModeSource,scope:'offline receipt recomputation and revision/status/view consistency; reported impact and raw provenance not independently authenticated; no hosted job or current authority'}));
  }else{
    const p=json('preflight-result.json');check(['incompatible','unsupported'].includes(p.decision)&&p.exit===11&&p.targetLaunches===0&&p.verdict===null&&p.declarations?.base?.revision===base&&p.declarations?.head?.revision===head&&!has('gate-result.json')&&!has('findings.json')&&!has('input.json'),'No verifiable comparison or revision-bound zero-execution preflight');
    if(policy)check(p.policyDigest===policyDigest,'Preflight policy digest disagreement');

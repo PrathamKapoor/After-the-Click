@@ -383,3 +383,186 @@ test('atc-consumer-gate fails closed on escaped/oversized policy and writes zero
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// F06: gate-mode evidence contract. check-release-artifact.mjs must validate
+// the persisted gate mode against the independently supplied trusted policy,
+// never trust a candidate-provided gate mode, and label reconstructed modes.
+//
+// Generates a contradicted gate artifact (base==head=retry-app.mjs always
+// writes two confirmation records) for each policy mode, then exercises the
+// checker with valid and tampered gate modes / summaries.
+function makeContradictedGateArtifact(dir) {
+  const repo = join(dir, 'repo');
+  mkdirSync(repo, { recursive: true });
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('config', '--local', 'user.email', 'synthetic@example.invalid');
+  git('config', '--local', 'user.name', 'Synthetic CI test');
+  git('config', '--local', 'commit.gpgsign', 'false');
+  mkdirSync(join(repo, 'examples', 'ci'), { recursive: true });
+  const fixture = readFileSync(join(root, 'examples/ci/retry-app.mjs'), 'utf8');
+  const mutant = fixture.replace('if (saved.changes === 1) db.prepare(', 'if (saved.changes >= 0) db.prepare(');
+  if (mutant === fixture) throw new Error('Synthetic mutation no longer applies');
+  writeFileSync(join(repo, 'examples', 'ci', 'retry-app.mjs'), mutant);
+  git('add', '.');
+  git('commit', '-qm', 'contradicted head');
+  const head = git('rev-parse', 'HEAD');
+  return { repo, base: head, head }; // base==head -> both sides contradicted
+}
+function runGate(repo, base, head, policy, out, extra = []) {
+  return runScript('atc-release-gate.mjs', [
+    '--repo', repo, '--base', base, '--head', head,
+    '--policy', policy, '--out', out, ...extra,
+  ]);
+}
+function runCheck(ev, base, head, policy) {
+  const args = [ev, base, head];
+  if (policy) args.push('--policy', policy);
+  return runScript('check-release-artifact.mjs', args);
+}
+
+test('check-release-artifact validates gate mode against trusted policy across all policy modes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-ci-gatemode-'));
+  try {
+    const { repo, base, head } = makeContradictedGateArtifact(dir);
+    const policies = [
+      ['fail/fail', join(root, 'examples/ci/release-policy.json')],
+      ['warn/warn', join(root, 'examples/ci/release-policy-warning.json')],
+      ['fail/warn', join(root, 'examples/ci/release-policy-fail-warn.json')],
+      ['warn/fail', join(root, 'examples/ci/release-policy-warn-fail.json')],
+    ];
+    for (const [label, policy] of policies) {
+      const ev = join(dir, `ev-${label.replace(/\//g, '-')}`);
+      const gate = runGate(repo, base, head, policy, ev);
+      assert.ok([0, 10].includes(gate.status), `${label}: gate ran (exit ${gate.status})`);
+      const gr = JSON.parse(readFileSync(join(ev, 'gate-result.json'), 'utf8'));
+      assert.ok(['fail', 'warn'].includes(gr.gateDecision), `${label}: gateDecision`);
+      const chk = runCheck(ev, base, head, policy);
+      assert.equal(chk.status, 0, `${label}: baseline verifies`);
+      assert.equal(JSON.parse(chk.stdout).gateModeSource, 'artifact', `${label}: gateMode from artifact`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('check-release-artifact rejects gate mode incompatible with trusted policy', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-ci-gatemode-incompat-'));
+  try {
+    const { repo, base, head } = makeContradictedGateArtifact(dir);
+    const trust = join(dir, 'trust');
+    mkdirSync(trust, { recursive: true });
+    const strict = join(root, 'examples/ci/release-policy.json'); // contradicted=fail
+    const ev = join(dir, 'ev');
+    runGate(repo, base, head, strict, ev);
+    const gr = JSON.parse(readFileSync(join(ev, 'gate-result.json'), 'utf8'));
+    // Tamper gate mode to the incompatible value (contradicted=warn) while
+    // keeping gateDecision=fail and gateExit=10 from the original artifact.
+    const tampered = JSON.parse(JSON.stringify(gr));
+    tampered.gateMode = { contradicted: 'warn', unresolved: 'fail' };
+    writeFileSync(join(ev, 'gate-result.json'), JSON.stringify(tampered, null, 2));
+    const sm = readFileSync(join(ev, 'summary.md'), 'utf8');
+    writeFileSync(join(ev, 'summary.md'), sm.replace('fail/fail', 'warn/fail'));
+    const chk = runCheck(ev, base, head, strict);
+    assert.equal(chk.status, 3, 'incompatible gate mode must be rejected, not silently overwritten');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('check-release-artifact derives gate mode from trusted policy for legacy artifacts (no gateMode field)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-ci-gatemode-legacy-'));
+  try {
+    const { repo, base, head } = makeContradictedGateArtifact(dir);
+    const ev = join(dir, 'ev');
+    runGate(repo, base, head, join(root, 'examples/ci/release-policy.json'), ev);
+    const gr = JSON.parse(readFileSync(join(ev, 'gate-result.json'), 'utf8'));
+    delete gr.gateMode; // legacy / stripped artifact
+    writeFileSync(join(ev, 'gate-result.json'), JSON.stringify(gr, null, 2));
+    const chk = runCheck(ev, base, head, join(root, 'examples/ci/release-policy.json'));
+    assert.equal(chk.status, 0, 'legacy artifact verifies against trusted policy');
+    const out = JSON.parse(chk.stdout);
+    assert.equal(out.policyChecked, true);
+    assert.equal(out.gateModeSource, 'reconstructed', 'derived gate mode is labeled reconstructed');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('check-release-artifact rejects malformed gate mode values', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-ci-gatemode-malformed-'));
+  try {
+    const { repo, base, head } = makeContradictedGateArtifact(dir);
+    const ev = join(dir, 'ev');
+    runGate(repo, base, head, join(root, 'examples/ci/release-policy.json'), ev);
+    const cases = [
+      { mutate: (g) => { delete g.gateMode.contradicted; }, label: 'missing key' },
+      { mutate: (g) => { g.gateMode = ['fail', 'fail']; }, label: 'array' },
+      { mutate: (g) => { g.gateMode = { contradicted: 'fail', unresolved: 'maybe' }; }, label: 'unsupported value' },
+      { mutate: (g) => { g.gateMode = { contradicted: 'fail', unresolved: 'fail', extra: 1 }; }, label: 'extra field' },
+    ];
+    for (const { mutate, label } of cases) {
+      const gr = JSON.parse(readFileSync(join(ev, 'gate-result.json'), 'utf8'));
+      mutate(gr);
+      writeFileSync(join(ev, 'gate-result.json'), JSON.stringify(gr, null, 2));
+      const chk = runCheck(ev, base, head, join(root, 'examples/ci/release-policy.json'));
+      assert.equal(chk.status, 3, `malformed gate mode (${label}) must be rejected`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('check-release-artifact accepts semantically-equal key-reordered gate mode', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-ci-gatemode-reorder-'));
+  try {
+    const { repo, base, head } = makeContradictedGateArtifact(dir);
+    const ev = join(dir, 'ev');
+    runGate(repo, base, head, join(root, 'examples/ci/release-policy.json'), ev);
+    const gr = JSON.parse(readFileSync(join(ev, 'gate-result.json'), 'utf8'));
+    gr.gateMode = { unresolved: 'fail', contradicted: 'fail' }; // key-reordered, semantically equal
+    writeFileSync(join(ev, 'gate-result.json'), JSON.stringify(gr, null, 2));
+    const chk = runCheck(ev, base, head, join(root, 'examples/ci/release-policy.json'));
+    assert.equal(chk.status, 0, 'semantically-equal key-reordered gate mode is accepted');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('check-release-artifact rejects coordinated gate mode + summary edits', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-ci-gatemode-coord-'));
+  try {
+    const { repo, base, head } = makeContradictedGateArtifact(dir);
+    const ev = join(dir, 'ev');
+    runGate(repo, base, head, join(root, 'examples/ci/release-policy.json'), ev);
+    const gr = JSON.parse(readFileSync(join(ev, 'gate-result.json'), 'utf8'));
+    const sm = readFileSync(join(ev, 'summary.md'), 'utf8');
+    // Coordinate a consistent-but-wrong gate mode AND summary.
+    const tampered = JSON.parse(JSON.stringify(gr));
+    tampered.gateMode = { contradicted: 'warn', unresolved: 'fail' };
+    writeFileSync(join(ev, 'gate-result.json'), JSON.stringify(tampered, null, 2));
+    writeFileSync(join(ev, 'summary.md'), sm.replace('fail/fail', 'warn/fail'));
+    const chk = runCheck(ev, base, head, join(root, 'examples/ci/release-policy.json'));
+    assert.equal(chk.status, 3, 'coordinated mode+summary edits must be rejected');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('check-release-artifact treats null gate mode as missing (legacy path)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-ci-gatemode-null-'));
+  try {
+    const { repo, base, head } = makeContradictedGateArtifact(dir);
+    const ev = join(dir, 'ev');
+    runGate(repo, base, head, join(root, 'examples/ci/release-policy.json'), ev);
+    const gr = JSON.parse(readFileSync(join(ev, 'gate-result.json'), 'utf8'));
+    gr.gateMode = null; // explicit null, distinct from absent
+    writeFileSync(join(ev, 'gate-result.json'), JSON.stringify(gr, null, 2));
+    const chk = runCheck(ev, base, head, join(root, 'examples/ci/release-policy.json'));
+    assert.equal(chk.status, 0, 'null gate mode treated as missing legacy artifact');
+    const out = JSON.parse(chk.stdout);
+    assert.equal(out.gateModeSource, 'reconstructed');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('check-release-artifact without --policy preserves fail-closed behavior, no policy identity', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atc-ci-gatemode-nopol-'));
+  try {
+    const { repo, base, head } = makeContradictedGateArtifact(dir);
+    const ev = join(dir, 'ev');
+    runGate(repo, base, head, join(root, 'examples/ci/release-policy.json'), ev);
+    const chk = runCheck(ev, base, head); // no --policy
+    assert.equal(chk.status, 0, 'fail-closed verification without trusted policy');
+    const out = JSON.parse(chk.stdout);
+    assert.equal(out.policyChecked, false, 'no trusted policy -> policyChecked=false');
+    assert.equal(out.gateModeSource, 'artifact', 'artifact gate mode is used as-is without policy');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
