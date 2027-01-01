@@ -35,7 +35,7 @@ type Investigation = {
   evidence?: Evidence;
   pending?: { id: CookedCheckId; cost: number };
 };
-type SavedDraft = { audience: string; text: string; revision: string; material: string; approvedAt?: number };
+type SavedDraft = { audience: string; text: string; revision: string; material: string; editVersion: number; approvedAt?: number };
 
 function material(source: Source, who: Access, run: string) {
   return digest([run, who.account, who.role, source.reviewDigest, source.evidenceDigest, source.evidenceRevision]);
@@ -159,13 +159,29 @@ export function createCookedWorkspace(db: DatabaseSync, adapter: Adapter, clock 
       if (!source.recommendations.some(item => item.audience === audience)) throw new InputError('audience', 'choose a listed audience');
       const prior = rows.get(audience);
       let draft: SavedDraft;
+      const storedEditVersion = prior?.editVersion ?? 0;
       if (input.action === 'save') {
         const text = typeof input.text === 'string' ? input.text.trim() : '';
         if (!text || text.length > 1000) throw new InputError('text', 'expected between 1 and 1000 characters');
-        draft = prior?.text === text && prior.material === scope ? prior :
-          { audience, text, revision: randomUUID(), material: scope };
+        // Optimistic concurrency: a save must carry the edit version it was
+        // taken from; a stale save is rejected so an older save can never win.
+        const expectedEditVersion = Number.isInteger(input.expectedEditVersion) ? input.expectedEditVersion : null;
+        if (expectedEditVersion !== null && expectedEditVersion !== storedEditVersion) {
+          throw new InputError('draft', 'the wording was changed elsewhere; reload and retry', 409);
+        }
+        if (prior?.text === text && prior.material === scope) {
+          draft = prior;
+          if (draft.editVersion === undefined) draft.editVersion = storedEditVersion;
+        } else {
+          draft = { audience, text, revision: randomUUID(), material: scope, editVersion: storedEditVersion + 1 };
+        }
       } else if (input.action === 'approve') {
-        if (!prior || prior.revision !== input.revision || prior.material !== scope) {
+        // Approval binds the exact persisted text, its server-bound revision
+        // and edit version, plus the current evidence scope. Editing or a
+        // concurrent save invalidates approval.
+        const expectedEditVersion = Number.isInteger(input.editVersion) ? input.editVersion : null;
+        if (!prior || prior.revision !== input.revision || prior.material !== scope ||
+            (expectedEditVersion !== null && prior.editVersion !== expectedEditVersion)) {
           throw new InputError('draft', 'save the wording against the current evidence before approving', 409);
         }
         draft = { ...prior, approvedAt: prior.approvedAt ?? clock() };
@@ -177,6 +193,7 @@ export function createCookedWorkspace(db: DatabaseSync, adapter: Adapter, clock 
       const draft = rows.get(template.audience);
       const current = draft?.material === scope;
       return { ...template, text: draft?.text ?? template.text, revision: draft?.revision ?? null, current,
+        editVersion: draft?.editVersion ?? null,
         approved: current && draft.approvedAt !== undefined, approvedAt: draft?.approvedAt,
         invalidationReason: draft && !current ? 'Comparison evidence changed. Save and review the wording again.' : undefined };
     }) };

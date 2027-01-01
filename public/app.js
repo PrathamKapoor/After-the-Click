@@ -808,53 +808,125 @@ function bindCookedWording(runId) {
   const notice = $('cooked-wording-notice');
   const route = '/cooked/runs/'+runId+'/wording';
   const cards = [...panel.querySelectorAll('[data-wording-audience]')];
-  let drafts = new Map();
+  const serverDrafts = new Map();
+  const client = new Map();
   let loaded = false;
+  let requestGeneration = 0;
 
-  function paint(draft,card,replaceText) {
+  function clientState(audience) {
+    let c = client.get(audience);
+    if (!c) { c = { editVersion: 0, dirty: false, state: 'unsaved', generation: 0 }; client.set(audience, c); }
+    return c;
+  }
+
+  function statusText(serverDraft, c) {
+    if (c.dirty && c.state === 'conflict') return 'Conflict — wording changed elsewhere; reload and retry';
+    if (c.dirty && c.state === 'retry') return 'Save failed — retry to keep your wording';
+    if (c.dirty) return 'Unsaved wording';
+    if (!serverDraft?.revision) return 'Draft not saved';
+    if (!serverDraft.current) return serverDraft.invalidationReason ?? 'Approval requires current evidence';
+    if (serverDraft.approved) return 'Approved locally';
+    return 'Saved for local approval';
+  }
+
+  function paint(card) {
+    const audience = card.dataset.wordingAudience;
     const editor = card.querySelector('textarea');
     const approve = card.querySelector('[data-wording-approve]');
     const status = card.querySelector('[data-wording-status]');
-    if (draft && replaceText) editor.value = draft.text;
-    const changed = draft ? editor.value!==draft.text : false;
-    approve.disabled = !draft?.current || draft.approved || changed;
-    status.textContent = changed ? 'Unsaved wording' : !draft?.revision ? 'Draft not saved' :
-      !draft.current ? (draft.invalidationReason ?? 'Approval requires current evidence') : draft.approved ? 'Approved locally' : 'Saved for local approval';
+    const serverDraft = serverDrafts.get(audience);
+    const c = clientState(audience);
+    if (!c.dirty && serverDraft) editor.value = serverDraft.text;
+    const changed = c.dirty || (serverDraft && editor.value !== serverDraft.text);
+    approve.disabled = !serverDraft?.current || serverDraft?.approved || changed;
+    status.textContent = statusText(serverDraft, c);
+    card.dataset.wordingEditVersion = String(serverDraft?.editVersion ?? c.editVersion);
+    card.dataset.wordingDirty = String(c.dirty);
   }
 
-  function update(result,replaceAudience) {
-    drafts = new Map((result.drafts ?? []).map(draft=>[draft.audience,draft]));
-    for (const card of cards) {
-      const audience = card.dataset.wordingAudience;
-      paint(drafts.get(audience),card,replaceAudience===undefined || replaceAudience===audience);
-    }
-  }
+  function renderAll() { for (const card of cards) paint(card); }
 
   async function safely(fn) {
     notice.textContent = '';
-    try { await fn(); }
-    catch (error) { if (panel.isConnected) notice.textContent = error.message; }
+    try { await fn(); } catch (error) { if (panel.isConnected) notice.textContent = error.message; }
+  }
+
+  function applyServerDrafts(result, gen) {
+    if (gen !== requestGeneration) return;
+    const incoming = new Map((result.drafts ?? []).map(d => [d.audience, d]));
+    for (const card of cards) {
+      const audience = card.dataset.wordingAudience;
+      const c = clientState(audience);
+      const incomingDraft = incoming.get(audience);
+      if (!c.dirty && incomingDraft) {
+        serverDrafts.set(audience, incomingDraft);
+        c.editVersion = incomingDraft.editVersion ?? 0;
+      }
+      paint(card);
+    }
   }
 
   panel.ontoggle = () => {
-    if (panel.open && !loaded) void safely(async()=>{
-      const result = await request(route);
-      if (panel.isConnected) { update(result); loaded = true; }
-    });
+    if (panel.open && !loaded) {
+      const gen = ++requestGeneration;
+      void safely(async () => {
+        const result = await request(route);
+        if (panel.isConnected) { applyServerDrafts(result, gen); loaded = true; }
+      });
+    }
   };
+
   for (const card of cards) {
     const audience = card.dataset.wordingAudience;
     const editor = card.querySelector('textarea');
-    editor.oninput = () => paint(drafts.get(audience),card,false);
-    card.querySelector('[data-wording-save]').onclick = () => safely(async()=>{
+    editor.oninput = () => {
+      const c = clientState(audience);
+      c.dirty = true;
+      c.state = 'unsaved';
+      c.generation = ++requestGeneration;
+      paint(card);
+    };
+    card.querySelector('[data-wording-save]').onclick = async () => {
+      notice.textContent = '';
       if (!editor.reportValidity()) return;
-      const result = await request(route,{action:'save',audience,text:editor.value});
-      if (panel.isConnected) update(result,audience);
-    });
-    card.querySelector('[data-wording-approve]').onclick = () => safely(async()=>{
-      const result = await request(route,{action:'approve',audience,revision:drafts.get(audience)?.revision});
-      if (panel.isConnected) update(result,audience);
-    });
+      const c = clientState(audience);
+      c.dirty = false; c.state = 'saving';
+      const gen = ++requestGeneration;
+      c.generation = gen;
+      try {
+        const result = await request(route, { action: 'save', audience, text: editor.value, expectedEditVersion: c.editVersion });
+        if (gen !== requestGeneration) return;
+        c.dirty = false; c.state = 'saved';
+        applyServerDrafts(result, gen);
+        paint(card);
+      } catch (error) {
+        if (gen !== requestGeneration) return;
+        c.dirty = true;
+        c.state = /changed elsewhere/.test(error.message || '') ? 'conflict' : 'retry';
+        paint(card);
+        notice.textContent = error.message || 'Save failed.';
+      }
+    };
+    card.querySelector('[data-wording-approve]').onclick = async () => {
+      notice.textContent = '';
+      const serverDraft = serverDrafts.get(audience);
+      const c = clientState(audience);
+      const gen = ++requestGeneration;
+      c.generation = gen;
+      try {
+        const result = await request(route, { action: 'approve', audience,
+          revision: serverDraft?.revision ?? null,
+          editVersion: c.editVersion ?? serverDraft?.editVersion ?? null });
+        if (gen !== requestGeneration) return;
+        c.dirty = false; c.state = 'saved';
+        applyServerDrafts(result, gen);
+        paint(card);
+      } catch (error) {
+        if (gen !== requestGeneration) return;
+        paint(card);
+        notice.textContent = error.message || 'Approval failed.';
+      }
+    };
   }
 }
 
