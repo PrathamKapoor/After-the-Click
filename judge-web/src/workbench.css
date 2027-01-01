@@ -285,3 +285,25 @@
 .explorer-exit-head strong{color:#f0f7f3;font-size:0.9rem}
 .explorer-exit-card p{margin:0;color:#c2d2cb;font-size:0.84rem;line-height:1.4}
 @media (max-width:640px){.developer-explorer .explorer-shell{padding:0.9rem}.explorer-tab{min-height:44px}}
+
+/* Build 66 · Release summary counts (flagship behavioral diff) */
+.release-summary{margin:18px 0 14px;border:1px solid var(--line);border-radius:8px;background:#14241f;padding:14px 16px;overflow-wrap:anywhere}
+.release-summary-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.release-summary-head .overline{font-size:10px;margin:0}
+.release-summary-head h3{font-size:17px;letter-spacing:-.02em;margin:2px 0 0;color:var(--text)}
+.release-summary-counts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.release-count{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border:1px solid #46695e;border-radius:6px;background:#0c1915;color:#d6e8df;cursor:pointer;font-size:12px;font-weight:600}
+.release-count:hover{border-color:#8be8ca;background:#152d28;color:var(--text)}
+.release-count-verified{border-color:#55764a;color:#b4e6a8}
+.release-count-verified:hover{border-color:#7fd699;background:#1a4031;color:#cff7d6}
+.release-count-regressed{border-color:#6a373b;color:#ff9e88}
+.release-count-regressed:hover{border-color:#ff6b61;background:#4a2022;color:#ffb8a8}
+.release-count-unresolved{border-color:#6a542f;color:#f4cc76}
+.release-count-unresolved:hover{border-color:#d4a65b;background:#3d2f1e;color:#f6d99e}
+.release-count-scope-changed{border-color:#719086;color:#93efcd}
+.release-count-scope-changed:hover{border-color:#a0f3cb;background:#1f4036;color:#d4f7e6}
+.release-count-potentially-repaired{border-color:#5de5b7;color:#092a1c}
+.release-count-potentially-repaired:hover{border-color:#a0f3cb;background:#1b4734;color:#d4f7e6}
+.release-count-label{font-size:10px;color:#8da89d;font-weight:500;text-transform:uppercase;letter-spacing:.06em}
+.release-summary-note{font-size:12px;color:var(--muted);margin:0;line-height:1.5;max-width:62ch}
+@media(max-width:560px){.release-summary-head{flex-direction:column;align-items:flex-start;gap:6px}.release-summary-counts{justify-content:flex-start}}

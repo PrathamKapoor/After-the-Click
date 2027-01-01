@@ -83,6 +83,25 @@ function RecordGlyphs({count}:{count:number|null|undefined}){
  if(typeof count!=='number'||!Number.isInteger(count)||count<1)return null;
  return <span className="record-glyphs" aria-hidden="true">{Array.from({length:Math.min(6,count)},(_,i)=><i key={i}/>)}{count>6?'…':null}</span>
 }
+
+/* Build 66 · Release summary helpers */
+function countsKeyClass(key:string){
+ const base='release-count';
+ const byKey:{[k:string]:string}={unchanged_supported:'verified',newly_contradicted:'regressed',unresolved:'unresolved',applicability_changed:'scope-changed',possible_fix:'potentially-repaired'};
+ return base+' '+base+'-'+byKey[key];
+}
+function countsLabel(key:string){
+ const byKey:{[k:string]:string}={unchanged_supported:'verified',newly_contradicted:'regressed',unresolved:'unresolved',applicability_changed:'changed scope',possible_fix:'potentially repaired'};
+ return byKey[key];
+}
+function releaseSummaryNote(data:Comparison):string{
+ const {transitions}=data.comparison;const regressed=transitions.filter(t=>t.transition==='newly_contradicted').length;const unresolved=transitions.filter(t=>t.transition==='unresolved').length;const changedScope=transitions.filter(t=>t.transition==='applicability_changed').length;const repaired=transitions.filter(t=>t.transition==='possible_fix').length;const verified=transitions.filter(t=>t.transition==='unchanged_supported').length;
+ if(regressed>0)return regressed+' contradicted promise'+(regressed>1?'s':'')+'. Hold the candidate and run the same schedule on the repair.';
+ if(unresolved>0)return unresolved+' obligation'+(unresolved>1?'s':'')+' without enough evidence to decide. Get an independent read before concluding.';
+ if(changedScope>0)return changedScope+' obligation'+(changedScope>1?'s':'')+' changed scope between releases — review applicability before trusting the verdict.';
+ if(repaired>0)return repaired+' potentially repaired promise'+(repaired>1?'s':'')+'. Run the same schedule on the repaired release to confirm.';
+ return verified>0?verified+' verified promise'+(verified>1?'s':'')+'. No new contradiction in this tested schedule.':'No obligations to compare in this selection.';
+}
 function Outcome({data,executed,stale,openEffect,exportResult}:{data:Comparison;executed:Params;stale:boolean;openEffect:(effect:string)=>void;exportResult:(format:'json'|'markdown')=>void}){
  const [tab,setTab]=useState<'summary'|'replay'>('summary');const [perspective,setPerspective]=useState<'release'|'developer'|'support'>('release');const finding=data.comparison.finding;
  const effects=executed.effects;
@@ -110,6 +129,7 @@ function Outcome({data,executed,stale,openEffect,exportResult}:{data:Comparison;
  </section>
  <div className="finding-first"><p><strong>{changes.length?'Regression detected in the reviewed promise.':/unresolved/i.test(finding)?'Cannot conclude from the supplied evidence.':finding==='No alert'?'No new contradiction in this tested schedule.':'Review the reported change.'}</strong> {data.releases[0]?.retry.screen===data.releases[1]?.retry.screen?'Both releases returned the same user-facing retry response.':'The releases returned different retry responses.'} Email delivery: <strong>{data.delivery.toLowerCase()}</strong>.</p><p className="micro">Reviewed user-facing guidance</p><p className="guide-quote">{data.guide.text}</p>{excluded.length>0&&<p className="scope-note">Untested: {excluded.map(effectText).join(', ')}. The verdict applies only to the reviewed selection.</p>}</div>
  <div className="run-meta"><span>Reference <strong>{executed.baseline}</strong></span><span>Candidate <strong>{executed.candidate}</strong></span><span>{schedules[executed.schedule]}</span><span>{executed.withhold?'Readback withheld':'Trusted readback'}</span>{executed.repeats>1&&<span>{executed.repeats} repetitions · counts from first repetition</span>}<span>{stale?'Previous result · historical':'Current result'}</span>{resultRevision&&<span>Source <code>{shortId(resultRevision)}</code></span>}</div>
+ <div className="release-summary" aria-label="Release summary"><div className="release-summary-head"><span className="overline">Release summary</span><h3>{headline}</h3></div><div className="release-summary-counts">{['unchanged_supported','newly_contradicted','unresolved','applicability_changed','possible_fix'].map(key=>{const count=data.comparison.transitions.filter(t=>t.transition===key).length;return count>0?<button type="button" key={key} className={countsKeyClass(key)} onClick={()=>setTab('summary')}>{count} <span className="release-count-label">{countsLabel(key)}</span></button>:null}).filter(Boolean)}</div><p className="release-summary-note">{releaseSummaryNote(data)}</p></div>
  {stale&&<p className="stale-banner" role="status">This is a historical result for the parameters above. Run a successful new comparison to verify your current selection.</p>}
  <aside className="judge-recommendation" aria-label="Recommendation for this run"><small className="overline">What should I do?</small><p>{stale?'This receipt is historical. Re-run before deciding.':/unresolved/i.test(finding)?'Do not advise a retry from this screen. Get an independent read of the same request first.':changes.length?'Hold this candidate for the affected promise. Inspect the duplicate, then run the same schedule on the repair.':'No new contradiction here is not a blanket retry guarantee. Check the individual clauses and test other schedules.'}</p><a href="#cooked-journey">Inspect a separate recorded repair case ↓</a></aside>
  <div className="tab-bar"><div role="group" aria-label="Result view" className="segments"><button type="button" aria-pressed={tab==='summary'} onClick={()=>setTab('summary')}>Summary</button><button type="button" aria-pressed={tab==='replay'} onClick={()=>setTab('replay')}>Replay</button></div><div className="report-actions"><button type="button" className="text-button" onClick={()=>exportResult('markdown')} disabled={stale}>Download report <Icon name="download"/></button><button type="button" className="text-button" onClick={()=>exportResult('json')} disabled={stale}>Export JSON <Icon name="download"/></button></div></div>
