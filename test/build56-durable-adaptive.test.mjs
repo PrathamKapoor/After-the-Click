@@ -20,8 +20,19 @@ async function parked(t,dir,point){
   const m=await Promise.race(racers);assert.equal(m.point,point);
   return {kill:async()=>{const done=once(cp,'exit');cp.kill('SIGKILL');await done;},release:async()=>{const done=once(cp,'exit');cp.send('release');await done;}};
 }
-async function expired(dir){
-  const s=statusAdaptive(dir);await sleep(Math.max(1,Number(s.lease.expiresAtMs)-Date.now()+25));
+async function waitForLeaseExpired(dir){
+  // Poll the committed state until real time has passed the lease expiry,
+  // re-reading status each iteration so a delayed scheduler wakeup under load
+  // cannot cause us to assert before the lease is truly expired. This replaces
+  // a single blind wall-clock sleep with synchronization on committed state.
+  const bound=Date.now()+15000;
+  for(;;){
+    const s=statusAdaptive(dir);
+    const expires=Number(s.lease.expiresAtMs||0);
+    if(Date.now()>=expires) return;
+    if(Date.now()>bound) throw Error('Lease did not expire within the bound.');
+    await sleep(25);
+  }
 }
 const initialize=(dir,mode='healthy',options={})=>initAdaptive(dir,mode,{approve:true,leaseMs:600,maxReads:4,maxMs:10000,...options});
 const rows=(dir,statement,...args)=>{const d=new DatabaseSync(join(dir,'plan.sqlite'));try{return d.prepare(statement).all(...args);}finally{d.close();}};
@@ -37,11 +48,11 @@ test('public CLI: one fixed approved retry pair, healthy/duplicate/conflict scop
 test('actual process death before dispatch: no target attempt, one reservation, refusal to replay and bounded abstention', {timeout:15000}, async t=>{
   const d=directories(t)('before');initialize(d,'healthy',{maxReads:2});
   const w=await parked(t,d,'afterIntent');await w.kill();assert.equal(physical(d).attempts,0);
-  await expired(d);const r=invoke('run',d);assert.equal(r.exit,11);assert.equal(r.phase,'exhausted');assert.equal(r.attempts.used,1);assert.equal(r.collectionRounds.used,2);assert.deepEqual(physical(d),{attempts:0,records:0,terminal:0});
+  await waitForLeaseExpired(d);const r=invoke('run',d);assert.equal(r.exit,11);assert.equal(r.phase,'exhausted');assert.equal(r.attempts.used,1);assert.equal(r.collectionRounds.used,2);assert.deepEqual(physical(d),{attempts:0,records:0,terminal:0});
 });
 test('actual process death after durable effect before acknowledgment: read original run, never send again', {timeout:15000},async t=>{
   const d=directories(t)('after');initialize(d,'duplicate');const w=await parked(t,d,'afterEffect');
-  assert.deepEqual(physical(d),{attempts:2,records:2,terminal:1});await w.kill();await expired(d);
+  assert.deepEqual(physical(d),{attempts:2,records:2,terminal:1});await w.kill();await waitForLeaseExpired(d);
   const r=invoke('run',d);assert.equal(r.exit,10);assert.equal(r.phase,'complete');assert.equal(r.attempts.used,1);assert.equal(r.collectionRounds.used,1);assert.equal(physical(d).attempts,2);
 });
 test('competing fresh processes on same plan and target create exactly one intent, publication, and terminal decision',{timeout:15000},async t=>{
@@ -52,7 +63,7 @@ test('competing fresh processes on same plan and target create exactly one inten
 });
 test('crash during collection: recreated DB handles, persisted charged read round, no second side effect',{timeout:15000},async t=>{
   const d=directories(t)('collect');initialize(d);await advanceAdaptive(d);
-  const w=await parked(t,d,'afterCollection');await w.kill();await expired(d);const r=invoke('run',d);
+  const w=await parked(t,d,'afterCollection');await w.kill();await waitForLeaseExpired(d);const r=invoke('run',d);
   assert.equal(r.exit,0);assert.equal(r.attempts.used,1);assert.equal(r.collectionRounds.used,2);assert.equal(physical(d).attempts,2);
 });
 test('crash after verdict: verdict and receipt publication were atomic; new process performs no work',{timeout:15000},async t=>{
@@ -66,7 +77,7 @@ test('cancel after effect but before acknowledgement fences delayed completion w
 });
 test('late publication after lease expiry loses to new reader; the pre-reserved charge is not refunded',{timeout:15000},async t=>{
   const d=directories(t)('stale');initialize(d);await advanceAdaptive(d);const w=await parked(t,d,'afterCollection');
-  await expired(d);const winner=invoke('run',d);await w.release();const after=invoke('status',d);
+  await waitForLeaseExpired(d);const winner=invoke('run',d);await w.release();const after=invoke('status',d);
   assert.equal(winner.currentVerdict,'supported');assert.equal(after.collectionRounds.used,2);
   assert.equal(after.decisions.filter(x=>x.kind==='evaluated').length,1);assert.deepEqual(after.decisions,winner.decisions);
 });
@@ -127,7 +138,7 @@ test('contended target writes recheck authority after lock acquisition: no physi
     try{
       for(let i=0;i<150&&statusAdaptive(d).attempts.used===0;i++)await sleep(10);
       assert.equal(statusAdaptive(d).attempts.used,1);assert.equal(db.prepare('SELECT count(*) n FROM attempts').get().n,0);
-      if(condition==='cancel')assert.equal(invoke('cancel',d).phase,'cancelled');else await expired(d);
+      if(condition==='cancel')assert.equal(invoke('cancel',d).phase,'cancelled');else await waitForLeaseExpired(d);
       const exit=once(p,'exit');db.exec('COMMIT');await exit;
       assert.deepEqual(physical(d),{attempts:0,records:0,terminal:0});
     }finally{db.close();if(p.exitCode===null&&p.signalCode===null)p.kill('SIGKILL');}
@@ -136,6 +147,11 @@ test('contended target writes recheck authority after lock acquisition: no physi
 test('run and resume agree when an approval wait hits its absolute deadline',{timeout:10000},async t=>{
   const d=directories(t)('expired-pending');initialize(d,'withheld',{maxMs:1500});
   assert.equal(invoke('run',d).phase,'approval-required');
-  await sleep(Math.max(0,Date.parse(statusAdaptive(d).deadline)-Date.now()+15));
+  const bound=Date.now()+15000;
+  for(;;){
+    if(Date.now()>=Date.parse(statusAdaptive(d).deadline)) break;
+    if(Date.now()>bound) throw Error('Deadline did not arrive within the bound.');
+    await sleep(25);
+  }
   assert.equal(invoke('run',d).phase,'exhausted');assert.equal(invoke('resume',d).phase,'exhausted');assert.equal(physical(d).records,1);
 });
