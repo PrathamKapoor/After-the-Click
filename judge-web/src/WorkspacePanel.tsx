@@ -5,6 +5,7 @@ import CancellationReceiptPanel from './CancellationReceiptPanel';
 import EvidenceCompleteness from './EvidenceCompleteness';
 import BehavioralDiff from './BehavioralDiff';
 import ExecutionTimeline from './ExecutionTimeline';
+import VerifyFixPanel from './VerifyFixPanel';
 import { type WorkspaceOverview, type AtcSession } from './platform/authClient';
 
 interface RunnerSummary {runnerId:string;status:string;expiresAt:string;lastSeenAt:string|null;capabilities:string[]}
@@ -752,6 +753,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
               <a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report`} download>Download reproducible report</a>{' '}<a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report?redacted=1`} download>Download redacted report</a>
             </div>
           )}
+          <VerifyFixPanel investigation={openRun} onFixVerified={()=>{}}/>
         </div>}
       </div>
       <div className="workspace-card workspace-card-wide">
