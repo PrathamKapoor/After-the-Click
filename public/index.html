@@ -1,72 +1,199 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#08090b">
-<title>After the Click · Retry evidence</title>
+<title>After the Click · Is it safe to try again?</title>
 <link rel="icon" href="/favicon.svg?v=jade" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/styles/66-design-tokens.css">
 <script src="/app.js" type="module"></script>
 </head>
 <body>
-<a class="skip-link" href="#main">Skip to workspace</a>
+<a class="skip-link" href="#main">Skip to demo</a>
 <header class="site-bar">
   <a href="/" class="brand"><img src="/mark.svg" alt="" width="29" height="29">After the Click</a>
-  <div class="header-actions"><span class="synthetic"><span aria-hidden="true"></span>Synthetic demo</span><button id="workspace-link" class="quiet">Open workspace</button></div>
+  <div class="header-actions"><span class="synthetic"><span aria-hidden="true"></span>Synthetic demo</span><button id="workspace-link" class="btn quiet small">Open workspace</button></div>
 </header>
 <main id="main" tabindex="-1">
-  <section id="opening" class="hero">
+
+  <!-- ===== ABOVE-THE-FOLD PROOF ===== -->
+  <section id="hero" class="hero">
     <div class="hero-copy">
-      <p class="eyebrow"><span aria-hidden="true">↳</span> Release comparison</p>
+      <p class="eyebrow"><span aria-hidden="true">↳</span> Release comparison · Build 66</p>
       <h1>Is it safe to <span>try again?</span></h1>
-      <p>Explore an interactive release comparison, or inspect a real browser capture of a Cooked pickup retry.</p>
+      <p class="lede">Both releases report <strong>"Request processed"</strong> after a timeout and retry — but Candidate B queued <strong>2 confirmation jobs</strong> instead of 1, contradicting the reviewed rule "at most one confirmation job." Unknown delivery is never treated as zero.</p>
+
       <div class="launch-options" aria-label="Choose an experience">
         <article class="launch-option launch-live">
           <span class="choice-label">Interactive · synthetic data</span>
-          <button id="run-demo" class="primary">Run the demo <span aria-hidden="true">↗</span></button>
+          <button id="run-demo" class="btn primary large">Run the demo <span aria-hidden="true">↗</span></button>
           <p>Replay a timed-out workshop registration and compare both release ledgers.</p>
         </article>
         <article class="launch-option launch-recorded">
           <span class="choice-label">Recorded · real browser capture</span>
-          <button id="demo-recorded">View Cooked pickup recording</button>
+          <button id="demo-recorded" class="btn">View Cooked pickup recording</button>
           <p>See the captured service error, same-request retry, and confirmed pickup.</p>
         </article>
       </div>
+
       <nav class="experiment-paths" aria-label="Experiment paths">
-        <button id="demo-workshop">Workshop registration</button>
-        <button id="demo-cooked">Cooked pickup</button>
-        <button id="demo-incomplete">Incomplete evidence</button>
-        <button id="demo-investigation">Autonomous investigation</button>
+        <button id="demo-workshop" class="btn quiet small">Workshop registration</button>
+        <button id="demo-cooked" class="btn quiet small">Cooked pickup</button>
+        <button id="demo-incomplete" class="btn quiet small">Incomplete evidence</button>
+        <button id="demo-investigation" class="btn quiet small">Autonomous investigation</button>
       </nav>
-      <ul class="hero-steps" aria-label="What the investigation covers">
-        <li><span>01</span>Read the promise</li>
-        <li><span>02</span>Replay the retry</li>
-        <li><span>03</span>Compare the ledgers</li>
-      </ul>
     </div>
-    <figure class="retry-stage" aria-label="Illustration of a retry key and two release tracks">
-      <figcaption><span>Workshop registration</span><span>Illustration</span></figcaption>
-      <div class="key-display" aria-hidden="true">
+
+    <figure class="retry-stage" aria-label="Result: one booking per version, 1 vs 2 queued confirmation jobs">
+      <figcaption><span id="hero-verdict-label">Contradicted</span><span id="hero-verdict-tag">Rule: at most one confirmation job</span></figcaption>
+      <div class="key-display">
         <div class="hero-key"><span>↵</span><strong>Try Again</strong></div>
       </div>
       <div class="opening-tracks" aria-hidden="true">
         <div><span>A</span><i></i><b></b><i></i><b></b><i></i><b></b></div>
         <div><span>B</span><i></i><b></b><i></i><b></b><i></i><b></b></div>
       </div>
-      <div class="stage-footer"><span>No execution recorded</span><span>Two releases · One retry</span></div>
+      <div class="stage-footer"><span id="hero-side-a">A: 1 booking · 1 job</span><span id="hero-side-b">B: 1 booking · 2 jobs <span class="tag warn">+1 job</span></span></div>
     </figure>
   </section>
-  <section id="login" class="panel account-panel" hidden>
-    <h1>Release workspace</h1>
-    <p class="muted">Choose a synthetic account to inspect the evidence it can access.</p>
-    <div class="toolbar"><label>Demo account
-      <select id="account"><option value="engineer">Engineer</option><option value="support">Support</option><option value="reviewer">Support reviewer</option><option value="student">Student</option><option value="student-2">Second student</option></select>
-    </label><button id="enter" class="primary">Open workspace</button></div>
-    <p id="account-hint" class="account-hint" aria-live="polite">Engineer · Compare releases, inspect source and run the Cooked pickup experiment.</p>
+
+  <!-- ===== FOUR WORKING CONTROLS ===== -->
+  <section id="controls" aria-labelledby="controls-heading">
+    <h2 id="controls-heading" class="sr-only">Four working controls</h2>
+    <div class="control-grid">
+      <div class="control-card" id="control-ab">
+        <div class="control-eyebrow">Control 1 · Regression</div>
+        <h3>A → B</h3>
+        <p>Run the same registration on both releases. Same response, different durable effect: <strong>one booking each, 1 vs 2 queued confirmation jobs</strong> → <span class="tag warn">Regression</span>.</p>
+        <button class="btn primary small" id="ctrl-run-ab">Run A → B</button>
+      </div>
+      <div class="control-card" id="control-aa">
+        <div class="control-eyebrow">Control 2 · Negative control</div>
+        <h3>A → A</h3>
+        <p>Same release on both sides proves the detector isn't always red: <strong>no alert in the tested scope</strong> → <span class="tag ok">No alert</span>.</p>
+        <button class="btn" id="ctrl-run-aa">Run A → A</button>
+      </div>
+      <div class="control-card" id="control-withhold">
+        <div class="control-eyebrow">Control 3 · Honest abstention</div>
+        <h3>Withhold readback</h3>
+        <p>Deliberately hide the durable readback. HTTP still looks fine, but the verdict stops: <strong>Unresolved</strong> — missing trusted evidence prevents a safe verdict.</p>
+        <button class="btn" id="ctrl-run-withhold">Run withhold readback</button>
+      </div>
+      <div class="control-card" id="control-ba">
+        <div class="control-eyebrow">Control 4 · Possible fix</div>
+        <h3>B → A</h3>
+        <p>Reverse the releases. Direction matters: the fixed release shows <strong>possible fix in the tested cases</strong> → <span class="tag ok">Possible fix</span>.</p>
+        <button class="btn" id="ctrl-run-ba">Run B → A</button>
+      </div>
+    </div>
   </section>
-  <div id="workspace" hidden></div>
-  <p id="error" role="alert"></p>
+
+  <!-- ===== SHORT EXAMPLE ===== -->
+  <section id="example" aria-labelledby="example-heading">
+    <h2 id="example-heading" class="sr-only">Worked example</h2>
+    <div class="panel example-card">
+      <div class="example-head">
+        <div><p class="eyebrow">Worked example</p><h3>What the judge sees</h3></div>
+        <span class="tag ok">No account · No install · 30 seconds</span>
+      </div>
+      <div class="example-table-wrap">
+        <table class="example-table">
+          <thead>
+            <tr><th>Observed outcome</th><th>Release A</th><th>Release B</th></tr>
+          </thead>
+          <tbody>
+            <tr><th>Visible response</th><td>Request processed</td><td>Request processed</td></tr>
+            <tr><th>Bookings saved</th><td>1</td><td>1</td></tr>
+            <tr><th>Confirmation jobs queued</th><td>1</td><td><strong style="color:var(--c66-failed)">2</strong></td></tr>
+            <tr><th>Email delivery</th><td>Unknown</td><td>Unknown</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="example-note">The booking is correct. The extra queued job contradicts the reviewed rule "at most one confirmation job." The interface alone would not expose the difference, and a queued job does not establish email delivery.</p>
+    </div>
+  </section>
+
+  <!-- ===== NAVIGATION ===== -->
+  <nav class="site-nav" aria-label="Site navigation">
+    <a href="#how-it-works" class="nav-link">How it works</a>
+    <a href="#developer-workspace" class="nav-link">Developer workspace</a>
+    <a href="#what-is-live" class="nav-link">What is live vs recorded</a>
+    <a href="#limitations" class="nav-link">Limitations</a>
+    <span class="nav-divider"></span>
+    <a href="https://atc.prathkap.in/" class="nav-link nav-live" target="_blank" rel="noopener">Live demo (Build 65.2) →</a>
+  </nav>
+
+  <!-- ===== SECTIONS (collapsed/secondary) ===== -->
+  <section id="how-it-works" class="content-section">
+    <div class="content-inner">
+      <p class="eyebrow">How it works</p>
+      <h2>Reviewed promises, checked against durable evidence</h2>
+      <p>After the Click binds user-facing promises (at most one booking, at most one confirmation job, exactly-once delivery) to controlled retry schedules, then independently reads the persisted records. It separates healthy outcomes, seeded duplicates, and missing evidence — keeping incomplete observations <strong>unresolved</strong> instead of guessing — and gates immutable Git revisions with verifiable JSON receipts and CLI exit codes (0 supported, 10 contradicted, 11 unresolved).</p>
+      <div class="three-col">
+        <div class="step-card"><div class="step-num">01</div><h4>Read the promise</h4><p>A developer reviews a rule and approves how it may be tested against a specific revision.</p></div>
+        <div class="step-card"><div class="step-num">02</div><h4>Replay the retry</h4><p>The engine executes a bounded experiment under a controlled fault schedule and collects scoped evidence.</p></div>
+        <div class="step-card"><div class="step-num">03</div><h4>Compare the ledgers</h4><p>Independent readback compares durable records across releases; incomplete evidence is unresolved, never a silent pass.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="developer-workspace" class="content-section">
+    <div class="content-inner">
+      <p class="eyebrow">Developer workspace</p>
+      <h2>From project to verification in under five minutes</h2>
+      <p>Choose a project, discover operations, approve expected behavior, compare distinct revisions, inspect the finding, and verify a repair — all with real persisted state, resumable investigations, and stable, access-controlled links.</p>
+      <p class="muted" style="font-size:.86rem;">The Build 66 developer workspace runs locally by default. No arbitrary execution is exposed over public HTTP; connected actions require a functioning authorized implementation.</p>
+    </div>
+  </section>
+
+  <section id="what-is-live" class="content-section">
+    <div class="content-inner">
+      <p class="eyebrow">What is live vs recorded</p>
+      <div class="three-col">
+        <div class="panel"><h4>Workshop comparison</h4><p>Live: executes the bundled synthetic fixture against fresh disposable SQLite ledgers per release, then removes temporary storage. No real registration; queued confirmation job ≠ email delivery.</p></div>
+        <div class="panel"><h4>Cooked casebook</h4><p>Recorded: replays pinned local casebook evidence with verifiable receipt digests. ₹ amounts are simulated ledger entries, not real charges.</p></div>
+        <div class="panel"><h4>Live judge</h4><p><a href="https://atc.prathkap.in/" class="btn small quiet" style="display:inline-flex">Open Build 65.2 judge →</a> The deployed revision is read from runtime metadata, not hardcoded.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="limitations" class="content-section">
+    <div class="content-inner">
+      <p class="eyebrow">Limitations</p>
+      <ul class="limit-list">
+        <li>No container sandbox yet; container check exits blocked in environments without Docker/Podman.</li>
+        <li>No hosted arbitrary-repo execution; the public judge runs only the bundled synthetic Workshop fixture.</li>
+        <li>No hosted OAuth/Neon/GitHub Actions gates; those remain separate owner-verified gates.</li>
+        <li>Simulated financial amounts (₹699 / ₹1,398) are simulated ledger rows, never real payments.</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div><strong>After the Click</strong><br>Built by <a href="https://github.com/PrathamKapoor">Pratham Kapoor</a></div>
+      <div class="footer-links">
+        <a href="https://github.com/PrathamKapoor/After-the-Click/issues">Report an issue</a>
+        <a href="#limitations">Limitations</a>
+      </div>
+      <div class="footer-status">All four pre-existing deployments preserved · Build 65.2 live at <a href="https://atc.prathkap.in/" target="_blank" rel="noopener">atc.prathkap.in</a> · Build 66 is local-only</div>
+    </div>
+  </footer>
+
 </main>
-</body></html>
+<script>
+// Hero verdict / side labels reflect the seeded A→B result (illustrative until server responds)
+document.addEventListener('DOMContentLoaded',()=>{
+  const lbl=document.getElementById('hero-verdict-label');
+  const tag=document.getElementById('hero-verdict-tag');
+  const sideB=document.getElementById('hero-side-b');
+  if(lbl){lbl.textContent='Contradicted';lbl.style.color='var(--c66-failed)';}
+  if(tag){tag.textContent='Rule: at most one confirmation job';tag.style.color='var(--c66-text-weak)';}
+  if(sideB){sideB.innerHTML='B: 1 booking · 2 jobs <span class="tag warn">+1 job</span>';}
+});
+</script>
+</body>
+</html>

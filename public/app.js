@@ -1647,6 +1647,48 @@ async function startWorkshopDemo() {
 }
 action('run-demo', startWorkshopDemo);
 if ($('demo-workshop')) action('demo-workshop', startWorkshopDemo);
+
+// Build 66 four working controls: each enters the comparison workspace, selects
+// the release pair, confirms the interpretation, and runs the comparison so the
+// verdict (Regression / No alert / Unresolved / Possible fix) is shown immediately.
+async function runPreset(baselineBuild, candidateBuild) {
+  await enterWorkspace('engineer'); // loads /workspace data, renders compare view
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const bs = $('baseline'), cs = $('candidate');
+  if (!bs || !cs) { $('error').textContent = 'Comparison setup not available.'; return; }
+  const pick = (sel, build) => {
+    for (const o of sel.options) {
+      if (o.value.toLowerCase() === String(build).toLowerCase()) { sel.value = o.value; return true; }
+    }
+    return false;
+  };
+  const bOk = pick(bs, baselineBuild), cOk = pick(cs, candidateBuild);
+  if (!bOk || !cOk) {
+    $('error').textContent = 'Releases ' + baselineBuild + ' / ' + candidateBuild + ' are not available in this workspace.';
+    return;
+  }
+  bs.dispatchEvent(new Event('change'));
+  cs.dispatchEvent(new Event('change'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  if (!state.claim) {
+    const cf = $('confirm');
+    if (cf) cf.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  const runBtn = $('run');
+  if (runBtn && !runBtn.disabled) runBtn.click();
+  else if (runBtn) $('error').textContent = 'Confirm the interpretation before running.';
+}
+if ($('ctrl-run-ab')) action('ctrl-run-ab', () => runPreset('A', 'B'));
+if ($('ctrl-run-aa')) action('ctrl-run-aa', () => runPreset('A', 'A'));
+if ($('ctrl-run-ba')) action('ctrl-run-ba', () => runPreset('B', 'A'));
+if ($('ctrl-run-withhold')) action('ctrl-run-withhold', async () => {
+  await enterWorkspace('engineer');
+  if (state.mode === 'judge') return;
+  state.cookedDemo = 'incomplete';
+  await showCooked();
+  $('cooked-source')?.focus({ preventScroll: true });
+});
 async function showRecordedCookedDemo() {
   const { recorded, label, sourceRevision, examples, workspaceMode } = await request('/demo/cooked-recorded');
   if (!recorded || !Array.isArray(examples)) throw new Error('The recorded Cooked demo is unavailable.');
@@ -1709,6 +1751,77 @@ $('workspace-link').onclick = () => {
 };
 window.addEventListener('pagehide', clear);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
+
+// Build 66 command palette (Cmd+K / Ctrl+K): search across demo actions,
+// workspace sections and docs. No backend, no fabricated integrations.
+(function installCommandPalette(){
+  const palette = document.createElement('div');
+  palette.id = 'command-palette';
+  palette.hidden = true;
+  palette.setAttribute('role','dialog');
+  palette.setAttribute('aria-modal','true');
+  palette.setAttribute('aria-label','Command palette');
+  palette.innerHTML = `
+    <div class="palette-backdrop"></div>
+    <div class="palette-panel">
+      <div class="palette-head">
+        <span class="palette-eyebrow">Command palette</span>
+        <input id="palette-input" type="search" placeholder="Run demo, open workspace, controls…" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+        <button type="button" id="palette-close" class="palette-close">✕</button>
+      </div>
+      <div id="palette-list" class="palette-list" role="listbox"></div>
+      <div class="palette-foot">⌘K / Ctrl+K to open · Esc to close · arrow keys to navigate · Enter to run</div>
+    </div>`;
+  document.body.appendChild(palette);
+
+  const input = $('palette-input');
+  const list = $('palette-list');
+  const close = $('palette-close');
+  const backdrop = palette.querySelector('.palette-backdrop');
+  let items = [];
+  let active = -1;
+
+  const commands = [
+    { id:'run-demo', title:'Run the demo', subtitle:'Workshop registration regression (A → B)', run:()=>$('run-demo')&&$('run-demo').click() },
+    { id:'ctrl-aa', title:'A → A control', subtitle:'Negative control — no alert in the tested scope', run:()=>$('ctrl-run-aa')&&$('ctrl-run-aa').click() },
+    { id:'ctrl-withhold', title:'Withhold trusted readback', subtitle:'Unresolved — missing evidence stops a safe verdict', run:()=>$('ctrl-run-withhold')&&$('ctrl-run-withhold').click() },
+    { id:'ctrl-ba', title:'B → A possible fix', subtitle:'Possible fix in the tested cases', run:()=>$('ctrl-run-ba')&&$('ctrl-run-ba').click() },
+    { id:'open-workspace', title:'Open workspace', subtitle:'Sign in and inspect the release workspace', run:()=>{ if($('workspace-link')) $('workspace-link').click(); } },
+    { id:'view-cooked', title:'Cooked pickup recording', subtitle:'Recorded browser capture of a native 503 and retry', run:()=>{ if($('demo-recorded')) $('demo-recorded').click(); } },
+    { id:'view-investigation', title:'Autonomous investigation', subtitle:'Run a costed, bounded Cooked investigation', run:()=>{ if($('demo-investigation')) $('demo-investigation').click(); } },
+    { id:'view-incomplete', title:'Incomplete evidence', subtitle:'Explore the withheld-readback path', run:()=>{ if($('demo-incomplete')) $('demo-incomplete').click(); } },
+  ];
+
+  function render(filter=''){
+    const q = filter.toLowerCase();
+    list.innerHTML='';
+    const matched = items.filter(c=>c.title.toLowerCase().includes(q)||c.subtitle.toLowerCase().includes(q));
+    matched.forEach((c,i)=>{
+      const b=document.createElement('button');
+      b.type='button'; b.role='option'; b.id='palette-item-'+i;
+      b.className='palette-item'+(i===active?' palette-item-active':'');
+      b.innerHTML='<div class="palette-item-main"><div class="palette-item-title">'+escape(c.title)+'</div><div class="palette-item-sub">'+escape(c.subtitle)+'</div></div>';
+      b.onclick=()=>{ c.run(); hide(); };
+      list.appendChild(b);
+    });
+    if(matched.length===0){ const e=document.createElement('div'); e.className='palette-empty'; e.textContent='No matching commands.'; list.appendChild(e); }
+  }
+  function show(){ palette.hidden=false; input.value=''; active=-1; render(); input.focus(); document.addEventListener('keydown',paletteKeydown); }
+  function hide(){ palette.hidden=true; active=-1; list.innerHTML=''; document.removeEventListener('keydown',paletteKeydown); }
+  function paletteKeydown(e){
+    if(e.key==='Escape'){ hide(); return; }
+    if(e.key==='ArrowDown'){ e.preventDefault(); active=Math.min(active+1,items.length-1); render(); }
+    else if(e.key==='ArrowUp'){ e.preventDefault(); active=Math.max(active-1,-1); render(); }
+    else if(e.key==='Enter'){ e.preventDefault(); if(items[active]){ items[active].run(); hide(); } }
+  }
+  items=commands;
+  document.addEventListener('keydown',e=>{
+    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){ e.preventDefault(); if(palette.hidden) show(); else hide(); }
+  });
+  close.onclick=hide; backdrop.onclick=hide;
+  input.oninput=(e)=>render(e.target.value);
+})();
+
 const openingStage = document.querySelector('.retry-stage');
 const openingMotion = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
 const resetDepth = () => {
