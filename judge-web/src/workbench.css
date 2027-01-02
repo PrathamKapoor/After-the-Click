@@ -291,7 +291,7 @@
 .release-summary-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
 .release-summary-head .overline{font-size:10px;margin:0}
 .release-summary-head h3{font-size:17px;letter-spacing:-.02em;margin:2px 0 0;color:var(--text)}
-.release-summary-counts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.release-summary-counts{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
 .release-count{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border:1px solid #46695e;border-radius:6px;background:#0c1915;color:#d6e8df;cursor:pointer;font-size:12px;font-weight:600}
 .release-count:hover{border-color:#8be8ca;background:#152d28;color:var(--text)}
 .release-count-verified{border-color:#55764a;color:#b4e6a8}

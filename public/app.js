@@ -679,6 +679,10 @@ function showResult(guide, selectedRun) {
   draw();
 }
 
+function showOpening(visible) {
+  $('opening').hidden = !visible;
+  $('landing-styles').disabled = !visible;
+}
 function clear() {
   stop();
   state.resizeObserver?.disconnect();
@@ -687,7 +691,7 @@ function clear() {
   $('workspace').replaceChildren();
   $('workspace').classList.remove('result-ready');
   $('workspace').hidden = true;
-  $('opening').hidden = true;
+  showOpening(false);
   $('login').hidden = false;
   $('workspace-link').textContent = 'Open workspace';
   state.claim = null;
@@ -1695,7 +1699,7 @@ action('ctrl-run-withhold', () => runPreset('A', 'B', true));
 async function showRecordedCookedDemo() {
   const { recorded, label, sourceRevision, examples, workspaceMode } = await request('/demo/cooked-recorded');
   if (!recorded || !Array.isArray(examples)) throw new Error('The recorded Cooked demo is unavailable.');
-  $('opening').hidden = true;
+  showOpening(false);
   $('login').hidden = true;
   $('workspace').hidden = false;
   $('workspace-link').textContent = 'Open workspace';
@@ -1723,7 +1727,7 @@ async function showRecordedCookedDemo() {
     </article>`).join('')}</div>
     <p class="muted recorded-limit">Observed in this capture: HTTP 503, then HTTP 200 with the same request ID and body; the post-error readback had no ticket, and the retry readback had one confirmed ticket and one held credit.</p>
   </section>`;
-  $('recorded-back').onclick = () => { $('workspace').hidden = true; $('opening').hidden = false; };
+  $('recorded-back').onclick = () => { $('workspace').hidden = true; showOpening(true); };
   $('recorded-open-workspace').onclick = () => {
     $('workspace').hidden = true;
     if (workspaceMode === 'judge') { $('run-demo').click(); return; }
@@ -1748,7 +1752,7 @@ $('workspace-link').onclick = () => {
     else if (state.view!=='compare') render();
     return;
   }
-  $('opening').hidden = true;
+  showOpening(false);
   $('login').hidden = false;
   $('account').focus();
 };
@@ -1849,7 +1853,17 @@ function updateOnlineIndicator() {
   indicator.className = state.online ? 'online-ok' : 'online-off';
 }
 window.addEventListener('online', () => { state.online = true; updateOnlineIndicator(); });
-window.addEventListener('offline', () => { state.online = false; updateOnlineIndicator(); });
+window.addEventListener('offline', () => {
+  state.online = false;
+  updateOnlineIndicator();
+  activePreset?.abort();
+  activePreset = undefined;
+  const result = $('preset-result');
+  if (!result.hidden) {
+    result.removeAttribute('aria-busy');
+    result.innerHTML = '<p role="status">Connection interrupted. Choose the same comparison after reconnecting.</p>';
+  }
+});
 
 // Build 66 · loading state wrapper for async operations
 async function withLoading(promise) {

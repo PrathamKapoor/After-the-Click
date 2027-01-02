@@ -6,6 +6,7 @@ import { proposeObligations, listObligations, reviewObligation } from './obligat
 import { guidanceRegistry, compareProjectSnapshots } from './registry.ts';
 import { planInvestigation, advanceInvestigation, cancelInvestigation, getInvestigationDetail, listInvestigationsExt, exportInvestigationReport } from './investigation.ts';
 import type { AuthSetup } from './auth.ts';
+import { advanceRepair, listRepairs, repairPreflight, startRepair } from './repair-verification.ts';
 import {getCancellationReceipt,approveCancellationReconciliation,getApprovedReconciliation,recordCancellationReconciliation} from './cancellation-reconciliation.ts';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control':'no-store', 'x-content-type-options':'nosniff' };
@@ -327,6 +328,21 @@ export async function handleWorkspaceRequest(setup: AuthAvailableSetup, request:
     }
     if(third==='investigation-runs'&&fourth&&fifthSegment(path)==='reconciliation'&&method==='POST'){
       return withSession(setup,request,async actor=>jsonResponse(201,await approveCancellationReconciliation(setup.db,actor,second,fourth,await readJsonBody(request))));
+    }
+    if (third === 'investigation-runs' && fourth && fifthSegment(path) === 'verify-fix') {
+      if (method === 'GET') return withSession(setup,request,async actor=>{
+        const preflight = new URL(request.url).searchParams.get('preflight') === '1';
+        return jsonResponse(200, preflight ? await repairPreflight(setup.db,actor,second,fourth) :
+          { verifications:await listRepairs(setup.db,actor,second,fourth) });
+      });
+      if (method === 'POST') return withSession(setup,request,async actor=>{
+        const input=await readJsonBody(request);
+        if (typeof input.snapshot !== 'string') throw new WorkspaceError('invalid-input','Select a candidate snapshot.',400);
+        if (input.action === 'advance') return jsonResponse(200,await advanceRepair(setup.db,actor,second,fourth,input.snapshot));
+        if (input.action !== 'start' || typeof input.binding !== 'string')
+          throw new WorkspaceError('invalid-input','Run and confirm repair preflight.',400);
+        return jsonResponse(200,await startRepair(setup.db,actor,second,fourth,input.snapshot,input.binding));
+      });
     }
     // The report and advance routes must match before the generic detail view.
     if (third === 'investigation-runs' && fourth && fifthSegment(path) === 'report' && method === 'GET') {

@@ -572,6 +572,23 @@ export async function getInvestigationDetail(db: WorkspaceDb, actor: Authenticat
   const jobs=projectJobs.map(job=>job.id);
   const rawReceipts=jobs.length?await db.selectFrom('evidence_records').where('job_id','in',jobs)
     .select(['id','job_id','collector','collector_version','scope','authority','completeness','source_identity','run_id','recorded_at','payload_digest','withdrawn_at','withdrawal_reason','effect_id','payload']).execute():[];
+  const observerAttempts = rawReceipts.flatMap(row => {
+    if (row.collector !== 'http' || row.authority !== 'response' || row.withdrawn_at !== null ||
+      hashOf(row.payload) !== row.payload_digest) return [];
+    const payload = safeJson(row.payload) as {attemptsMeta?: unknown[]; failureMechanism?: unknown};
+    if (!Array.isArray(payload?.attemptsMeta)) return [];
+    return payload.attemptsMeta.flatMap(raw => {
+      if (!raw || typeof raw !== 'object') return [];
+      const meta = raw as Record<string,unknown>;
+      if (typeof meta.attempt !== 'number' || !Number.isSafeInteger(meta.attempt) || meta.attempt < 1 ||
+        typeof meta.status !== 'number' || !Number.isInteger(meta.status) ||
+        meta.status < 100 || meta.status > 599) return [];
+      const nanos = (value:unknown) => typeof value==='string' && /^\d{1,30}$/.test(value) ? value : null;
+      return [{receiptId:row.id, attempt:meta.attempt, httpStatus:meta.status,
+        dispatchedNs:nanos(meta.dispatchedNs), observedNs:nanos(meta.observedNs),
+        injectedResponseLoss:meta.attempt===1 && payload.failureMechanism==='injected runner-withhold-after-commit-v1'}];
+    });
+  });
   const receipts=rawReceipts.map(({payload,...receipt})=>{
     const observation=safeJson(payload) as {collectorId?:string;observedAtBefore?:string;observedAtAfter?:string;operation?:string;correlationKey?:string;scenario?:string;failureMechanism?:string;boundary?:unknown;event?:string};
     return {...receipt,collectorId:observation?.collectorId??receipt.collector,observedAtBefore:observation?.observedAtBefore,observedAtAfter:observation?.observedAtAfter,operation:observation?.operation,correlationKey:observation?.correlationKey,scenario:observation?.scenario,failureMechanism:observation?.failureMechanism,boundary:observation?.boundary,event:observation?.event};
@@ -613,7 +630,7 @@ export async function getInvestigationDetail(db: WorkspaceDb, actor: Authenticat
   const adaptiveState={schemaVersion:1,phase,decision,reasons,attempts:{used:requestedJobs.length,max:Math.max(1,requestedJobs.length)},steps:{used:investigation.spent_steps,max:MAX_STEPS},deadline:new Date(Date.parse(investigation.created_at)+MAX_WALL_CLOCK_MS).toISOString(),
     currentVerdict:superseded||integrityProblems.length?'unresolved':investigation.verdict,
     evidenceIds:receipts.filter(r=>!r.withdrawn_at).map(r=>r.id)};
-  return {...investigation,steps,findings,receipts,adaptiveState,currentVerdict:superseded||integrityProblems.length?'unresolved':investigation.verdict,
+  return {...investigation,steps,findings,receipts,observerAttempts,adaptiveState,currentVerdict:superseded||integrityProblems.length?'unresolved':investigation.verdict,
     verdictStatus:superseded?'historical-superseded':integrityProblems.length?'historical-evidence-unverifiable':'current-recorded',integrityProblems};
 }
 
@@ -656,12 +673,12 @@ export function projectInvestigationShare(detail: Record<string, unknown>) {
   const findings = rows('findings').map((finding, index) => ({
     label: 'Finding ' + (index + 1),
     verdict: allowedValue(finding.verdict, verdicts),
-    severity: allowedValue(finding.severity, ['error', 'warning', 'info', 'critical', 'high', 'medium', 'low']),
+    severity: allowedValue(finding.severity, ['error', 'warning', 'info', 'critical', 'high', 'medium', 'low', 'major', 'informational']),
     superseded: finding.superseded_at !== null && finding.superseded_at !== undefined
   }));
   const receipts = rows('receipts').map((receipt, index) => ({
     label: 'Observation ' + (index + 1),
-    authority: allowedValue(receipt.authority, ['authoritative', 'diagnostic', 'telemetry', 'sqlite-ledger', 'postgres-ledger', 'http-response']),
+    authority: allowedValue(receipt.authority, ['primary-record', 'response', 'telemetry', 'operator']),
     completeness: allowedValue(receipt.completeness, ['full', 'partial', 'missing', 'none', 'unavailable']),
     withdrawn: receipt.withdrawn_at !== null && receipt.withdrawn_at !== undefined
   }));

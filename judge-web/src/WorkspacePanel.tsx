@@ -21,7 +21,7 @@ interface Obligation { id: string; kind: string; title: string; review_state: st
 interface InvestigationRun { id: string; obligation_id: string; status: string; verdict: string | null; conclusion: string | null; spent_steps: number; created_at: string }
 interface InvestigationStep { id: string; seq: number; ordinal: number | null; kind: string; detail: string; state: string; created_at: string }
 interface EvidenceReceipt {id:string;job_id:string;collector:string;collector_version:string;scope:string;authority:string;completeness:string;source_identity:string;run_id:string;recorded_at:string;payload_digest:string;withdrawn_at:string|null;withdrawal_reason:string|null;effect_id:string|null;collectorId?:string;observedAtBefore?:string;observedAtAfter?:string;operation?:string;correlationKey?:string;scenario?:string;failureMechanism?:string;boundary?:unknown;event?:string}
-interface InvestigationDetail extends InvestigationRun { adaptiveState?:unknown; currentVerdict?:string|null;verdictStatus?:'historical-superseded'|'historical-evidence-unverifiable'|'current-recorded';integrityProblems?:string[];receipts?:EvidenceReceipt[]; steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string; superseded_at: string | null; superseded_reason: string | null }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
+interface InvestigationDetail extends InvestigationRun { observerAttempts?: { receiptId:string; attempt:number; httpStatus:number; dispatchedNs:string|null; observedNs:string|null; injectedResponseLoss:boolean }[]; adaptiveState?:unknown; currentVerdict?:string|null;verdictStatus?:'historical-superseded'|'historical-evidence-unverifiable'|'current-recorded';integrityProblems?:string[];receipts?:EvidenceReceipt[]; steps: InvestigationStep[]; findings: { title: string; severity: string; verdict: string; remediation: string; superseded_at: string | null; superseded_reason: string | null }[]; plan: { known: string[]; inferred: string[]; needsVerification: string[] } | null }
 // The detail API retains plan as persisted JSON text. Normalize it explicitly
 // rather than treating a serialized plan or unavailable subfield as an array.
 function normalizeInvestigation(raw:unknown):InvestigationDetail{
@@ -77,15 +77,19 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   const compareGeneration = useRef(0);
   const [referenceId, setReferenceId] = useState<string>('');
   const [candidateId, setCandidateId] = useState<string>('');
-  const pageSize = 10;
-  const [comparePage, setComparePage] = useState(0);
-  const pageRows = comparison ? comparison.rows.slice(comparePage * pageSize, (comparePage + 1) * pageSize) : [];
+  function changeRevision(set:(id:string)=>void,id:string){
+    ++compareGeneration.current;
+    set(id);
+    setComparison(null);
+    setCompareError(null);
+    setComparing(false);
+  }
   function shortDigest(digest: string) { return digest.slice(0, 12); }
   async function handleCompareReleases() {
     if (comparing || !referenceId || !candidateId || referenceId === candidateId) return;
     const project = selectedProject;
     if (!project) return;
-    setComparing(true); setCompareError(null); setComparePage(0);
+    setComparing(true); setCompareError(null);
     const gen = ++compareGeneration.current;
     try {
       const response = await fetch(`/api/workspace/projects/${project}/comparison`, {
@@ -93,7 +97,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         body: JSON.stringify({ referenceSnapshotId: referenceId, candidateSnapshotId: candidateId })
       });
       if (project !== projectRef.current || gen !== compareGeneration.current) return;
-      if (response.ok) { const result = await response.json(); if (project === projectRef.current) setComparison(result); }
+      if (response.ok) { const result = await response.json(); if (project === projectRef.current && gen === compareGeneration.current) setComparison(result); }
       else setCompareError('Comparison failed: ' + response.status);
     } finally {
       if (project === projectRef.current && gen === compareGeneration.current) setComparing(false);
@@ -103,7 +107,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     if (comparing || !snapshot?.id) return;
     const project = selectedProject;
     if (!project) return;
-    setComparing(true); setCompareError(null); setComparePage(0);
+    setComparing(true); setCompareError(null);
     const gen = ++compareGeneration.current;
     try {
       const response = await fetch(`/api/workspace/projects/${project}/comparison`, {
@@ -111,7 +115,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
         body: JSON.stringify({ referenceSnapshotId: snapshot.id, candidateSnapshotId: snapshot.id })
       });
       if (project !== projectRef.current || gen !== compareGeneration.current) return;
-      if (response.ok) { const result = await response.json(); if (project === projectRef.current) setComparison(result); }
+      if (response.ok) { const result = await response.json(); if (project === projectRef.current && gen === compareGeneration.current) setComparison(result); }
       else setCompareError('Comparison failed: ' + response.status);
     } finally {
       if (project === projectRef.current && gen === compareGeneration.current) setComparing(false);
@@ -124,7 +128,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
     setContracts(null); setInvestigations(null); setSnapshot(null); setSnapshots([]); setMappings(null);
     setObligations(null); setRuns(null); setGuidance(null); setGuidanceFilter('');
     setOpenRun(null); setAutoAdvance(false); setComparison(null);setWithdraw(null);setWithdrawReason(''); setCompareError(null);
-    setReferenceId(''); setCandidateId(''); setComparePage(0);
+    setReferenceId(''); setCandidateId('');
     setJobs(null); setJobStatus({}); setEvidence({});setRunners(null);
   }
   function chooseProject(project: string | null) {
@@ -181,6 +185,9 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
       .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then(data => { if (!cancelled && data && data.digest) setSnapshot(data as SourceSnapshot); else if (!cancelled) setSnapshot(null); })
       .catch(() => { if (!cancelled) setSnapshot(null); });
+    fetch('/api/workspace/projects/'+selectedProject+'/snapshots', {cache:'no-store'})
+      .then(async r=>r.ok?r.json():null)
+      .then(data=>{if(!cancelled&&data)setSnapshots(data.snapshots??[]);}).catch(()=>null);
     fetch(`/api/workspace/projects/${selectedProject}/mappings`, { cache: 'no-store' })
       .then(async r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then(data => { if (!cancelled) setMappings(data.mappings ?? []); })
@@ -495,13 +502,14 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
   const name = session.user.name || session.user.email || 'Signed in';
 
   return <section id="workspace" className="section-block workspace-block" aria-labelledby="workspace-heading">
-    <header className="section-heading"><div><div className="overline">00 / Your workspace</div><h2 id="workspace-heading" tabIndex={-1}>Signed in as {name}</h2></div>
-      <div className="workspace-actions">
+    <header className="section-heading"><div><h2 id="workspace-heading" tabIndex={-1}>{projects?.find(project=>project.id===selectedProject)?.name??'Developer workspace'}</h2></div>
+      <details className="workspace-actions">
+        <summary>Account settings</summary><p>Signed in as {name}</p>
         <a className="secondary-button workspace-export" href="/api/workspace/export" download>Export my data</a>
         <button type="button" className="text-button workspace-delete" onClick={() => void deleteAccount()}>Delete account</button>
-      </div>
+      </details>
     </header>
-    <p className="workspace-intro">Current workspace role: <strong>{role??'not established'}</strong>. Source review and execution require distinct permissions. A persistent personal workspace keeps reviewed promises and investigations across visits. The public demo below stays anonymous and disposable either way.</p>
+    <p className="workspace-intro">{selectedProject?'Review a rule or open an investigation for this project.':'Choose or create a project to review an application and investigate its retry behavior.'} Role: <strong>{role??'not established'}</strong>.</p>
     {notice && <p role="status" className="workspace-notice">{notice}</p>}
     <nav className="workspace-quick-links" aria-label="Workspace actions"><a href="#onboarding">Verify an application</a><a href="#run-investigation">Investigations</a><a href="#release-comparison">Compare releases</a><a href="#release-impact">Release impact</a><a href="#guidance-registry">Guidance</a><a href="#remediation">CI and remediation</a></nav>
     <div className="workspace-grid">
@@ -649,15 +657,17 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           <>
             <div className="workspace-compare-controls">
               <label htmlFor="compare-reference">Reference revision</label>
-              <select id="compare-reference" value={referenceId} onChange={e => setReferenceId(e.target.value)} aria-label="Reference revision">
+              <select id="compare-reference" value={referenceId} onChange={e => changeRevision(setReferenceId,e.target.value)} aria-label="Reference revision">
                 <option value="">— select reference —</option>
                 {snapshots.map(s => <option key={s.id} value={s.id}>{shortDigest(s.digest)} · {new Date(s.created_at).toLocaleString()}</option>)}
               </select>
               <label htmlFor="compare-candidate">Candidate revision</label>
-              <select id="compare-candidate" value={candidateId} onChange={e => setCandidateId(e.target.value)} aria-label="Candidate revision">
+              <select id="compare-candidate" value={candidateId} onChange={e => changeRevision(setCandidateId,e.target.value)} aria-label="Candidate revision">
                 <option value="">— select candidate —</option>
                 {snapshots.map(s => <option key={s.id} value={s.id}>{shortDigest(s.digest)} · {new Date(s.created_at).toLocaleString()}</option>)}
               </select>
+              <button type="button" className="text-button" disabled={!referenceId||!candidateId}
+                onClick={()=>{changeRevision(setReferenceId,candidateId);setCandidateId(referenceId);}}>Swap revisions</button>
             </div>
             <div className="workspace-compare-actions">
               <button type="button" className="secondary-button" disabled={comparing || !referenceId || !candidateId || referenceId === candidateId} onClick={handleCompareReleases}>
@@ -668,11 +678,8 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
               </button>
             </div>
             {compareError && <p className="workspace-notice" role="alert">{compareError}</p>}
-            {comparison && !comparison.comparability.comparable && (
-              <p className="workspace-notice" role="alert">{comparison.comparability.reason || 'Comparison is not comparable.'}</p>
-            )}
-            {comparison && comparison.comparability.comparable && (
-              <BehavioralDiff comparison={comparison} onSelectObligation={(id)=>void startInvestigation(id)}/>
+            {comparison && (
+              <BehavioralDiff key={comparison.referenceDigest+comparison.candidateDigest} comparison={comparison} onSelectObligation={(id)=>void startInvestigation(id)}/>
             )}
           </>
         )}
@@ -728,8 +735,22 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
           {openRun.integrityProblems?.length? <ul className="workspace-notice">{openRun.integrityProblems.map(problem=><li key={problem}>{problem}</li>)}</ul>:null}
           <EvidenceCompleteness investigation={openRun}/>
           {openRun.status==='cancelled'&&selectedProject&&<CancellationReceiptPanel key={selectedProject+openRun.id} projectId={selectedProject} investigationId={openRun.id} canWrite={canWrite}/>}
-          <h4>Evidence receipts</h4>{!openRun.receipts?.length?<p className="workspace-empty">No independently inspectable receipt metadata supplied for this run. This is not proof that nothing happened.</p>:<ul className="workspace-list receipt-list">{openRun.receipts.map(receipt=><li key={receipt.id} className="workspace-card"><strong>{receipt.collectorId??receipt.collector} · {receipt.authority} · {receipt.completeness}</strong><p className="workspace-empty">{receipt.scope} · {receipt.operation??'Operation unknown'} · {receipt.scenario??'Scenario unspecified'}</p><p>{receipt.withdrawn_at?'Withdrawn — historical only: '+(receipt.withdrawal_reason??'Reason unavailable'):'Recorded '+receipt.recorded_at}</p><details><summary>Receipt metadata</summary><pre>{JSON.stringify(receipt,null,2)}</pre></details>{canReview&&!receipt.withdrawn_at&&<button type="button" className="text-button" onClick={()=>{setWithdraw(receipt);setWithdrawReason('')}}>Review withdrawal</button>}</li>)}</ul>}
-          <p className="workspace-empty">Receipt metadata does not establish the order or number of application attempts.</p>
+          <h4>Evidence receipts</h4>{!openRun.receipts?.length?<p className="workspace-empty">No independently inspectable receipt metadata supplied for this run. This is not proof that nothing happened.</p>:<ul className="workspace-list receipt-list">{openRun.receipts.map(receipt=><li key={receipt.id} id={'receipt-'+receipt.id} className="workspace-card"><strong>{receipt.collectorId??receipt.collector} · {receipt.authority} · {receipt.completeness}</strong><p className="workspace-empty">{receipt.scope} · {receipt.operation??'Operation unknown'} · {receipt.scenario??'Scenario unspecified'}</p><p>{receipt.withdrawn_at?'Withdrawn — historical only: '+(receipt.withdrawal_reason??'Reason unavailable'):'Recorded '+receipt.recorded_at}</p><details><summary>Receipt metadata</summary><pre>{JSON.stringify(receipt,null,2)}</pre></details>{canReview&&!receipt.withdrawn_at&&<button type="button" className="text-button" onClick={()=>{setWithdraw(receipt);setWithdrawReason('')}}>Review withdrawal</button>}</li>)}</ul>}
+          <section aria-labelledby="observed-attempts-heading">
+            <h4 id="observed-attempts-heading">Observed HTTP attempts</h4>
+            {!openRun.observerAttempts?.length ? <p className="workspace-empty">The current receipts contain no inspectable HTTP attempt stream.</p> :
+              <>
+                <p className="workspace-empty">The runner reports each request and response. Times are monotonic within the same receipt. Overlap is possible and a response does not establish durable state.</p>
+                <div className="diff-table-wrap" tabIndex={0}><table className="diff-table">
+                  <thead><tr><th scope="col">Attempt</th><th scope="col">Observed response</th><th scope="col">Dispatch → observation (ns)</th><th scope="col">Evidence</th></tr></thead>
+                  <tbody>{openRun.observerAttempts.map(attempt=><tr key={attempt.receiptId+':'+attempt.attempt}>
+                    <th scope="row">{attempt.attempt}</th><td>HTTP {attempt.httpStatus}{attempt.injectedResponseLoss?' · response loss injected':''}</td>
+                    <td>{attempt.dispatchedNs??'Unknown'} → {attempt.observedNs??'Unknown'}</td>
+                    <td><a href={'#receipt-'+attempt.receiptId}>HTTP receipt</a></td>
+                  </tr>)}</tbody>
+                </table></div>
+              </>}
+          </section>
           {withdraw&&<div className="binding-review"><h4>Withdraw selected evidence</h4><p>Receipt <code>{withdraw.id}</code>. This retains history and may invalidate dependent conclusions. Enter the reason and explicitly confirm.</p><label>Withdrawal reason<textarea value={withdrawReason} maxLength={2048} onChange={e=>setWithdrawReason(e.target.value)}/></label><button type="button" className="secondary-button" disabled={!withdrawReason.trim()||withdrawing} onClick={()=>void withdrawReceipt()}>Confirm withdrawal</button><button type="button" className="text-button" onClick={()=>{setWithdraw(null);setWithdrawReason('')}}>Keep evidence</button></div>}
           {(openRun.findings?.length??0) > 0 && openRun.findings.map(finding =>
             <div key={finding.title} className={finding.superseded_at ? 'workspace-notice workspace-finding-superseded' : 'workspace-notice'}>
@@ -739,7 +760,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
               <a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report`} download>Download reproducible report</a>{' '}<a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report?redacted=1`} download>Download shareable summary</a>
             </div>
           )}
-          <VerifyFixPanel/>
+          {selectedProject && <VerifyFixPanel key={selectedProject+openRun.id} project={selectedProject} run={openRun.id} canWrite={canWrite} onOpenRun={id=>void openInvestigation(id)}/>}
         </div>}
       </div>
       <div className="workspace-card workspace-card-wide">

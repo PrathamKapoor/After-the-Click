@@ -692,3 +692,10 @@ dialog::backdrop{background:#000a}
 .integrity-warning{border-color:var(--uncertain);border-left:4px solid var(--uncertain);padding:24px}
 .integrity-warning h2{margin:.65rem 0}
 .integrity-warning a{margin-top:1rem}
+
+@media (max-width: 380px) {
+  .result-ready .view-head { margin-bottom: 5px; }
+  .result-ready .result-panel,
+  .result-ready .summary-area { padding-block: 6px; }
+  .result-ready .outcome-layout { gap: 6px; }
+}

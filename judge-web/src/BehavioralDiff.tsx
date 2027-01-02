@@ -2,9 +2,21 @@
    After the Click · Build 66 · Flagship Behavioral Git Diff
    ============================================================================ */
 
-import {useMemo,useState} from 'react';
+import {useState} from 'react';
 
 function Arrow(){return <span style={{display:'inline-block',width:'12px',height:'12px',borderTop:'2px solid currentColor',borderRight:'2px solid currentColor',transform:'rotate(45deg)',marginLeft:'4px'}}/>;}
+
+const transitions = {
+  newly_contradicted: 'New regressions',
+  still_contradicted: 'Existing failures',
+  newly_supported: 'Newly supported',
+  unchanged_supported: 'Unchanged support',
+  unresolved: 'Unresolved',
+  applicability_changed: 'Scope changed',
+  possible_fix: 'Possible repairs'
+} as const;
+type Transition = keyof typeof transitions;
+const pageSize = 15;
 
 type TransitionRow = {
   obligationId:string;
@@ -67,38 +79,18 @@ export default function BehavioralDiff({
   comparison,
   onSelectObligation,
 }:{comparison:ReleaseComparison|null;onSelectObligation?:(id:string)=>void}){
-  const [filter,setFilter]=useState<'all'|'regressed'|'supported'|'unresolved'|'scope-changed'|'repaired'>('all');
-
+  const [filter,setFilter]=useState<Transition|'all'>('all');
+  const [page,setPage]=useState(0);
   const ref=comparison??{referenceDigest:'',candidateDigest:'',coverage:{applicable:0,matched:0,coverageRatio:0},comparability:{comparable:false,reason:'No data'},rows:[],summary:{}};
-
   const allRows=ref.rows;
-
-  const filtered=useMemo(()=>{
-    if(filter==='all')return allRows;
-    return allRows.filter(r=>{
-      switch(filter){
-        case 'regressed': return r.transition==='newly_contradicted'||r.transition==='still_contradicted';
-        case 'supported': return r.transition==='unchanged_supported'||r.transition==='newly_supported';
-        case 'unresolved': return r.transition==='unresolved';
-        case 'scope-changed': return r.transition==='applicability_changed';
-        case 'repaired': return r.transition==='possible_fix';
-        default: return true;
-      }
-    });
-  },[allRows,filter]);
-
-  const totals=useMemo(()=>{
-    const t:{regressed:number;supported:number;unresolved:number;scopeChanged:number;repaired:number;total:number}={regressed:0,supported:0,unresolved:0,scopeChanged:0,repaired:0,total:0};
-    for(const r of allRows){
-      t.total++;
-      if(r.transition==='newly_contradicted'||r.transition==='still_contradicted')t.regressed++;
-      if(r.transition==='unchanged_supported'||r.transition==='newly_supported')t.supported++;
-      if(r.transition==='unresolved')t.unresolved++;
-      if(r.transition==='applicability_changed')t.scopeChanged++;
-      if(r.transition==='possible_fix')t.repaired++;
-    }
-    return t;
-  },[allRows]);
+  const filtered=filter==='all'?allRows:allRows.filter(row=>row.transition===filter);
+  const currentPage=Math.min(page,Math.max(0,Math.ceil(filtered.length/pageSize)-1));
+  const categories=Object.entries(transitions) as [Transition,string][];
+  const count=(type:Transition)=>(ref.summary as Record<string,number>)[type]??0;
+  function choose(value:Transition|'all') {
+    setFilter(value);
+    setPage(0);
+  }
 
   const comparable=ref.comparability.comparable;
 
@@ -126,7 +118,7 @@ export default function BehavioralDiff({
         </div>
         <div className="coverage-item">
           <span className="coverage-label">Coverage</span>
-          <span className="coverage-value">{ref.coverage.applicable>0?Math.round(ref.coverage.coverageRatio*100)+'%':'0%'}</span>
+          <span className="coverage-value">{ref.coverage.matched + ' / ' + ref.coverage.applicable + ' reference rules matched'}</span>
         </div>
         <div className="coverage-item">
           <span className="coverage-label">Comparable</span>
@@ -136,43 +128,16 @@ export default function BehavioralDiff({
         </div>
       </div>
 
-      {/* Summary metrics */}
+      {!comparable && <p role="status">{ref.comparability.reason ?? 'Evidence is insufficient for this comparison.'}</p>}
       <div className="diff-metrics">
-        <div className="metric-card metric-regressed">
-          <span className="metric-label">Regressions</span>
-          <span className="metric-value">{totals.regressed}</span>
-          <span className="metric-sub">Newly contradicted behaviors</span>
-        </div>
-        <div className="metric-card metric-supported">
-          <span className="metric-label">Verified</span>
-          <span className="metric-value">{totals.supported}</span>
-          <span className="metric-sub">Unchanged supported behaviors</span>
-        </div>
-        <div className="metric-card metric-unresolved">
-          <span className="metric-label">Unresolved</span>
-          <span className="metric-value">{totals.unresolved}</span>
-          <span className="metric-sub">Missing or insufficient evidence</span>
-        </div>
-        <div className="metric-card metric-scope">
-          <span className="metric-label">Scope changed</span>
-          <span className="metric-value">{totals.scopeChanged}</span>
-          <span className="metric-sub">Applicability transitions</span>
-        </div>
-        <div className="metric-card metric-repaired">
-          <span className="metric-label">Possible fixes</span>
-          <span className="metric-value">{totals.repaired}</span>
-          <span className="metric-sub">Behaviors that moved to supported</span>
-        </div>
+        {categories.map(([key,label])=><div className="metric-card" key={key}>
+          <span className="metric-label">{label}</span><span className="metric-value">{count(key)}</span>
+        </div>)}
       </div>
-
-      {/* Filter pills */}
-      <div className="diff-filters">
-        <button className={`diff-filter ${filter==='all'?'diff-filter-active':''}`} onClick={()=>setFilter('all')}>All ({totals.total})</button>
-        <button className={`diff-filter ${filter==='regressed'?'diff-filter-active':''}`} onClick={()=>setFilter('regressed')}>Regressions ({totals.regressed})</button>
-        <button className={`diff-filter ${filter==='supported'?'diff-filter-active':''}`} onClick={()=>setFilter('supported')}>Verified ({totals.supported})</button>
-        <button className={`diff-filter ${filter==='unresolved'?'diff-filter-active':''}`} onClick={()=>setFilter('unresolved')}>Unresolved ({totals.unresolved})</button>
-        <button className={`diff-filter ${filter==='scope-changed'?'diff-filter-active':''}`} onClick={()=>setFilter('scope-changed')}>Scope changed ({totals.scopeChanged})</button>
-        <button className={`diff-filter ${filter==='repaired'?'diff-filter-active':''}`} onClick={()=>setFilter('repaired')}>Possible fixes ({totals.repaired})</button>
+      <div className="diff-filters" role="group" aria-label="Filter behaviors">
+        <button type="button" className="diff-filter" aria-pressed={filter==='all'} onClick={()=>choose('all')}>All ({allRows.length})</button>
+        {categories.map(([key,label])=><button type="button" className="diff-filter" key={key}
+          aria-pressed={filter===key} onClick={()=>choose(key)}>{label} ({count(key)})</button>)}
       </div>
 
       {/* Rows */}
@@ -192,7 +157,7 @@ export default function BehavioralDiff({
             {filtered.length===0&&(
               <tr><td colSpan={6} className="diff-empty">No behaviors match the selected filter.</td></tr>
             )}
-            {filtered.map(row=>{
+            {filtered.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(row=>{
               const t=toneColor(row.transition);
               return (
                 <tr key={row.obligationId} className={`diff-row diff-${row.transition}`}>
@@ -236,6 +201,11 @@ export default function BehavioralDiff({
             })}
           </tbody>
         </table>
+        {filtered.length>pageSize && <nav aria-label="Behavior comparison pages">
+          <button type="button" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous</button>
+          <span aria-live="polite">Page {currentPage+1} of {Math.ceil(filtered.length/pageSize)}</span>
+          <button type="button" disabled={(currentPage+1)*pageSize>=filtered.length} onClick={()=>setPage(currentPage+1)}>Next</button>
+        </nav>}
       </div>
 
       {/* Legend */}

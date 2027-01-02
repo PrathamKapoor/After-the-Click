@@ -250,6 +250,20 @@ export interface InvestigationExtTable {
   created_at: string;
   updated_at: string;
 }
+export interface RepairVerificationTable {
+  project_id: string;
+  baseline_run_id: string;
+  candidate_snapshot_id: string;
+  candidate_run_id: string;
+  baseline_revision: string;
+  candidate_revision: string;
+  policy_digest: string;
+  context_digest: string;
+  preflight_binding: string;
+  scenario: string;
+  baseline_anchor: string;
+  result: string | null;
+}
 export interface InvestigationStepTable {
   id: string;
   investigation_id: string;
@@ -371,6 +385,7 @@ export interface AtcWorkspaceDatabase {
   execution_bindings: ExecutionBindingTable;
   investigations_ext: InvestigationExtTable;
   investigation_steps: InvestigationStepTable;
+  repair_verifications: RepairVerificationTable;
   findings: FindingTable;
 }
 
@@ -639,6 +654,23 @@ export async function migrateWorkspaceDb(db: WorkspaceDb, engine: 'sqlite' | 'po
     `create unique index if not exists reviewed_effect_identities_project_version_idx on reviewed_effect_identities (project_id, logical_effect_id, version)`,
     `create index if not exists reviewed_effect_identities_snapshot_idx on reviewed_effect_identities (snapshot_id)`,
     `alter table obligations add column logical_effect_id text`
+  ]);
+  await run('013-repair-verification', [
+    `CREATE TABLE IF NOT EXISTS repair_verifications (
+      project_id text not null references projects(id) on delete cascade,
+      baseline_run_id text not null references investigations_ext(id) on delete cascade,
+      candidate_snapshot_id text not null references source_snapshots(id) on delete cascade,
+      candidate_run_id text not null unique references investigations_ext(id) on delete cascade,
+      baseline_revision text not null,
+      candidate_revision text not null,
+      policy_digest text not null,
+      context_digest text not null,
+      preflight_binding text not null,
+      scenario text not null,
+      baseline_anchor text not null,
+      result text,
+      primary key(project_id,baseline_run_id,candidate_snapshot_id)
+    )`
   ]);
   return result;
   });
