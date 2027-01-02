@@ -26,6 +26,7 @@ export class RegistrationRun {
   private time: () => number;
   private identity?: { key: string; payload: string; started: number };
   private attempts = 0;
+  private screen = 'No response observed';
   private original: 'new' | 'paused' | 'committed' | 'stopped' = 'new';
 
   constructor(dir: string, manifest: Manifest, schedule: Schedule, owner: string, time = Date.now, id: string = randomUUID()) {
@@ -91,10 +92,12 @@ export class RegistrationRun {
         this.event(1, 'handler', 'Barrier paused before writes');
       }
       this.event(1, 'portal', 'HTTP 504 · Request timed out');
+      this.screen = 'Request timed out';
       return { status: 504, screen: 'Request timed out | Try Again' };
     }
     this.commit(2);
     this.event(2, 'portal', 'HTTP 200 · Request processed');
+    this.screen = 'Request processed';
     if (this.original === 'paused') {
       this.event(1, 'handler', 'Barrier resumed after retry');
       if (this.schedule === 'late_save') {
@@ -119,8 +122,8 @@ export class RegistrationRun {
         observedAt: cutoff, complete: true, revision: this.manifest.revision, configDigest: this.manifest.configDigest, source: ledgerSource() }));
       return { id: this.id, workflow: this.manifest.workflow, revision: this.manifest.revision,
         configDigest: this.manifest.configDigest, schedule: this.schedule, repetition:1,
-        inputKey:digest({workflow:this.manifest.workflow,action:this.manifest.action}), terminal: this.attempts === 2 && this.original !== 'paused',
-        screen: this.attempts === 2 ? 'Request processed' : 'Request timed out', delivery: 'Unknown', counts, records,
+        inputKey:digest({workflow:this.manifest.workflow,action:this.manifest.action}), terminal: this.screen === 'Request processed' && this.original !== 'paused',
+        screen: this.screen, delivery: 'Unknown', counts, records,
         trace: [...this.trace], readEffects, cutoff, ledgerReads };
     } finally { db.close(); }
   }
