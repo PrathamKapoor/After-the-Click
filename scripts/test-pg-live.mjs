@@ -26,14 +26,19 @@ if(!binaryDir||!['initdb','postgres','pg_ctl'].every(x=>existsSync(exe(x)))||pro
 const started=Date.now(),results=[];
 const ok=(name,detail)=>{results.push({name,status:'PASS',detail});console.log('PASS '+name+' — '+detail);};
 const root=mkdtempSync(join(tmpdir(),'atc-pg-live-')),data=join(root,'data'),socket=join(root,'socket');mkdirSync(socket);
-const env={PATH:process.platform==='win32'?'': '/usr/local/bin:/usr/bin:/bin',...(process.platform==='win32'&&process.env.SystemRoot?{SystemRoot:process.env.SystemRoot}:{}),LANG:'C',LC_ALL:'C'};
+const env={PATH:process.platform==='win32'?[binaryDir,process.env.SystemRoot&&join(process.env.SystemRoot,'System32')].filter(Boolean).join(';'): '/usr/local/bin:/usr/bin:/bin',LANG:'C',LC_ALL:'C'};
+if(process.platform==='win32'){
+ for(const name of ['SystemRoot','SystemDrive','ComSpec','TEMP','TMP','USERNAME','USERPROFILE']){
+  if(process.env[name])env[name]=process.env[name];
+ }
+}
 const run=(program,args)=>spawnSync(exe(program),args,{env,encoding:'utf8',timeout:60000,maxBuffer:1024*1024});
 let server,db,setup,otherDb,admin;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let failure=false;
 try{
  const version=run('postgres',['--version']);assert.equal(version.status,0);ok('actual server binary',version.stdout.trim());
- const init=run('initdb',['-D',data,'-U','atc_owner','-A','trust','--no-locale','--encoding=UTF8']);if(init.status!==0)throw new Error('Disposable initdb failed: '+String(init.stderr).slice(0,240));
+ const init=run('initdb',['-D',data,'-U','atc_owner','-A','trust','--no-locale','--encoding=UTF8']);if(init.status!==0)throw new Error('Disposable initdb failed: '+String(init.error?.message??init.stderr??'').slice(0,240));
  const pick=createServer();await new Promise(r=>pick.listen(0,'127.0.0.1',r));const port=pick.address().port;await new Promise(r=>pick.close(r));
  // Only loopback, a fresh cluster, synthetic data, explicit high port and no
  // external credentials. Unix domain socket is under the disposable root.

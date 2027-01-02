@@ -679,8 +679,12 @@ function showResult(guide, selectedRun) {
   draw();
 }
 
+const openingContent = document.createDocumentFragment();
 function showOpening(visible) {
-  $('opening').hidden = !visible;
+  const opening = $('opening');
+  if (visible) opening.append(openingContent);
+  else openingContent.append(...opening.childNodes);
+  opening.hidden = !visible;
   $('landing-styles').disabled = !visible;
 }
 function clear() {
@@ -1657,6 +1661,9 @@ async function runPreset(baseline, candidate, withhold = false) {
   activePreset?.abort();
   const controller = new AbortController();
   activePreset = controller;
+  $('login').hidden = true;
+  $('workspace').hidden = true;
+  showOpening(true);
   const panel = $('preset-result');
   panel.hidden = false;
   panel.setAttribute('aria-busy', 'true');
@@ -1730,7 +1737,7 @@ async function showRecordedCookedDemo() {
   $('recorded-back').onclick = () => { $('workspace').hidden = true; showOpening(true); };
   $('recorded-open-workspace').onclick = () => {
     $('workspace').hidden = true;
-    if (workspaceMode === 'judge') { $('run-demo').click(); return; }
+    if (workspaceMode === 'judge') { void startWorkshopDemo(); return; }
     $('login').hidden = false;
     $('account').focus();
   };
@@ -1789,10 +1796,10 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
   let active = -1;
 
   const commands = [
-    { id:'run-demo', title:'Run the demo', subtitle:'Workshop registration regression (A → B)', run:()=>$('run-demo')&&$('run-demo').click() },
-    { id:'ctrl-aa', title:'A → A control', subtitle:'Negative control — no alert in the tested scope', run:()=>$('ctrl-run-aa')&&$('ctrl-run-aa').click() },
-    { id:'ctrl-withhold', title:'Withhold trusted readback', subtitle:'Unresolved — missing evidence stops a safe verdict', run:()=>$('ctrl-run-withhold')&&$('ctrl-run-withhold').click() },
-    { id:'ctrl-ba', title:'B → A possible fix', subtitle:'Possible fix in the tested cases', run:()=>$('ctrl-run-ba')&&$('ctrl-run-ba').click() },
+    { id:'run-demo', title:'Run the demo', subtitle:'Workshop registration regression (A → B)', run:()=>void startWorkshopDemo().catch(error=>{$('error').textContent=error.message;}) },
+    { id:'ctrl-aa', title:'A → A control', subtitle:'Negative control — no alert in the tested scope', run:()=>void runPreset('A','A') },
+    { id:'ctrl-withhold', title:'Withhold trusted readback', subtitle:'Unresolved — missing evidence stops a safe verdict', run:()=>void runPreset('A','B',true) },
+    { id:'ctrl-ba', title:'B → A possible fix', subtitle:'Possible fix in the tested cases', run:()=>void runPreset('B','A') },
     { id:'open-workspace', title:'Open workspace', subtitle:'Sign in and inspect the release workspace', run:()=>{ if($('workspace-link')) $('workspace-link').click(); } },
     { id:'view-cooked', title:'Cooked pickup recording', subtitle:'Recorded browser capture of a native 503 and retry', run:()=>{ if($('demo-recorded')) $('demo-recorded').click(); } },
     { id:'view-investigation', title:'Autonomous investigation', subtitle:'Run a costed, bounded Cooked investigation', run:()=>{ if($('demo-investigation')) $('demo-investigation').click(); } },
@@ -1802,7 +1809,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
   function render(filter=''){
     const q = filter.toLowerCase();
     list.innerHTML='';
-    const matched = items.filter(c=>c.title.toLowerCase().includes(q)||c.subtitle.toLowerCase().includes(q));
+    items = commands.filter(c=>c.title.toLowerCase().includes(q)||c.subtitle.toLowerCase().includes(q));
+    const matched = items;
     matched.forEach((c,i)=>{
       const b=document.createElement('button');
       b.type='button'; b.role='option'; b.id='palette-item-'+i;
@@ -1817,8 +1825,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
   function hide(){ palette.hidden=true; active=-1; list.innerHTML=''; document.removeEventListener('keydown',paletteKeydown); }
   function paletteKeydown(e){
     if(e.key==='Escape'){ hide(); return; }
-    if(e.key==='ArrowDown'){ e.preventDefault(); active=Math.min(active+1,items.length-1); render(); }
-    else if(e.key==='ArrowUp'){ e.preventDefault(); active=Math.max(active-1,-1); render(); }
+    if(e.key==='ArrowDown'){ e.preventDefault(); active=Math.min(active+1,items.length-1); render(input.value); }
+    else if(e.key==='ArrowUp'){ e.preventDefault(); active=Math.max(active-1,-1); render(input.value); }
     else if(e.key==='Enter'){ e.preventDefault(); if(items[active]){ items[active].run(); hide(); } }
   }
   items=commands;
@@ -1826,7 +1834,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
     if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){ e.preventDefault(); if(palette.hidden) show(); else hide(); }
   });
   close.onclick=hide; backdrop.onclick=hide;
-  input.oninput=(e)=>render(e.target.value);
+  input.oninput=(e)=>{active=-1;render(e.target.value);};
 })();
 
 const openingStage = document.querySelector('.retry-stage');
@@ -1859,7 +1867,7 @@ window.addEventListener('offline', () => {
   activePreset?.abort();
   activePreset = undefined;
   const result = $('preset-result');
-  if (!result.hidden) {
+  if (result && !result.hidden) {
     result.removeAttribute('aria-busy');
     result.innerHTML = '<p role="status">Connection interrupted. Choose the same comparison after reconnecting.</p>';
   }

@@ -694,7 +694,7 @@ dialog::backdrop{background:#000a}
 .integrity-warning a{margin-top:1rem}
 
 @media (max-width: 380px) {
-  .result-ready .view-head { margin-bottom: 5px; }
+  .result-ready .view-head { margin-bottom: 3px; padding-bottom: 5px; }
   .result-ready .result-panel,
   .result-ready .summary-area { padding-block: 6px; }
   .result-ready .outcome-layout { gap: 6px; }
