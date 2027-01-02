@@ -753,7 +753,7 @@ export default function WorkspacePanel({ session, overview, onRefresh }: Workspa
               <a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report`} download>Download reproducible report</a>{' '}<a className="workspace-report-link" href={`/api/workspace/projects/${selectedProject}/investigation-runs/${openRun.id}/report?redacted=1`} download>Download redacted report</a>
             </div>
           )}
-          <VerifyFixPanel investigation={openRun} onFixVerified={()=>{}}/>
+          <VerifyFixPanel/>
         </div>}
       </div>
       <div className="workspace-card workspace-card-wide">
