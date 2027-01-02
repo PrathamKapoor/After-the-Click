@@ -629,8 +629,60 @@ export async function listInvestigationsExt(db: WorkspaceDb, actor: Authenticate
   }));
 }
 
+function allowedValue(value: unknown, choices: readonly string[]): string {
+  return typeof value === 'string' && choices.includes(value) ? value : 'unknown';
+}
+function nonnegativeInteger(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** Shareable derivative. User-controlled prose, IDs and nested objects are never copied. */
+export function projectInvestigationShare(detail: Record<string, unknown>) {
+  const rows = (key: string) => Array.isArray(detail[key]) ? detail[key] as Record<string, unknown>[] : [];
+  const verdicts = ['supported', 'contradicted', 'unresolved'];
+  const investigation = {
+    status: allowedValue(detail.status, ['planning', 'running', 'awaiting_runner', 'complete', 'failed', 'cancelled']),
+    recordedVerdict: allowedValue(detail.verdict, verdicts),
+    currentVerdict: allowedValue(detail.currentVerdict, verdicts),
+    validity: allowedValue(detail.verdictStatus, ['current-recorded', 'historical-superseded', 'historical-evidence-unverifiable']),
+    spentSteps: nonnegativeInteger(detail.spent_steps),
+    integrityIssueCount: rows('integrityProblems').length
+  };
+  const timeline = rows('steps').map((step, index) => ({
+    label: 'Step ' + (index + 1),
+    kind: allowedValue(step.kind, ['plan', 'experiment', 'evaluation', 'revision', 'stop']),
+    state: allowedValue(step.state, ['done', 'pending', 'running', 'failed', 'cancelled'])
+  }));
+  const findings = rows('findings').map((finding, index) => ({
+    label: 'Finding ' + (index + 1),
+    verdict: allowedValue(finding.verdict, verdicts),
+    severity: allowedValue(finding.severity, ['error', 'warning', 'info', 'critical', 'high', 'medium', 'low']),
+    superseded: finding.superseded_at !== null && finding.superseded_at !== undefined
+  }));
+  const receipts = rows('receipts').map((receipt, index) => ({
+    label: 'Observation ' + (index + 1),
+    authority: allowedValue(receipt.authority, ['authoritative', 'diagnostic', 'telemetry', 'sqlite-ledger', 'postgres-ledger', 'http-response']),
+    completeness: allowedValue(receipt.completeness, ['full', 'partial', 'missing', 'none', 'unavailable']),
+    withdrawn: receipt.withdrawn_at !== null && receipt.withdrawn_at !== undefined
+  }));
+  const limitation = 'This shareable summary omits private evidence and cannot establish original proof. Inspect authorized records for readback and rule details.';
+  const machine = { reportVersion: 'atc-share-report-1', investigation, timeline, findings, receipts, limitation };
+  const human = [
+    '# After the Click · Shareable investigation summary', '',
+    '- Status: ' + investigation.status, '- Recorded verdict: ' + investigation.recordedVerdict,
+    '- Current verdict: ' + investigation.currentVerdict + ' (' + investigation.validity + ')',
+    '- Integrity issues: ' + investigation.integrityIssueCount,
+    '', '## Recorded steps', ...timeline.map(step => '- ' + step.label + ' · ' + step.kind + ' · ' + step.state),
+    '', '## Findings', ...findings.map(finding => '- ' + finding.label + ' · ' + finding.verdict + (finding.superseded ? ' · superseded' : '')),
+    '', '## Observation metadata', ...receipts.map(receipt => '- ' + receipt.label + ' · ' + receipt.authority + ' · ' + receipt.completeness + (receipt.withdrawn ? ' · withdrawn' : '')),
+    '', limitation
+  ].join('\n');
+  return { machine, human };
+}
+
 export async function exportInvestigationReport(db: WorkspaceDb, actor: AuthenticatedRequest, projectId: string, investigationId: string, redacted = false): Promise<{ machine: Record<string, unknown>; human: string }> {
   const detail = await getInvestigationDetail(db, actor, projectId, investigationId);
+  if (redacted) return projectInvestigationShare(detail);
   const steps = detail.steps as { seq: number; kind: string; detail: string; state: string }[];
   const findings = detail.findings as Record<string, unknown>[];
   const receipts = detail.receipts as Record<string, unknown>[];
@@ -641,11 +693,7 @@ export async function exportInvestigationReport(db: WorkspaceDb, actor: Authenti
       currentVerdict:detail.currentVerdict,verdictStatus:detail.verdictStatus,integrityProblems:detail.integrityProblems,adaptiveState:detail.adaptiveState,plan: detail.plan ? JSON.parse(detail.plan as string) : null, budgetCents: detail.budget_cents, spentSteps: detail.spent_steps
     },
     timeline: steps.map(step => ({ seq: step.seq, kind: step.kind, state: step.state, detail: safeJson(step.detail) })),
-    findings,receipts: redacted ? receipts.map((r: Record<string, unknown>) => ({
-      id: r.id, collector: r.collectorId, authority: r.authority, scope: r.scope,
-      completeness: r.completeness, collectedAt: r.recorded_at, withdrawnAt: r.withdrawn_at,
-      effectId: r.effect_id, payloadDigest: r.payload_digest ? String(r.payload_digest).slice(0, 8) + '…' : null
-    })) : receipts
+    findings,receipts
   };
   const lines: string[] = [];
   lines.push('# After the Click investigation report');
@@ -679,7 +727,7 @@ export async function exportInvestigationReport(db: WorkspaceDb, actor: Authenti
   }
   lines.push('');
   lines.push('## Evidence receipts (durable payload digest, not an external attestation)');
-  for(const receipt of redacted ? machine.receipts : receipts) {
+  for(const receipt of receipts) {
     const r = receipt as any;
     lines.push('- '+String(r.collectorId ?? r.collector)+' · '+String(r.authority)+' / '+String(r.completeness)+' · '+String(r.payload_digest ?? r.payloadDigest)+(r.withdrawn_at ?? r.withdrawnAt ?' · WITHDRAWN':'')+' · '+String(r.recorded_at ?? r.collectedAt));
   }
