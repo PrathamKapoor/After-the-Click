@@ -58,20 +58,39 @@
 
 ---
 
-## Build 65.2 candidate status
+## Build 66.1 development release & hosted Build 65.2 status
 
-> **Review branch:** [`review/openverse-build652`](https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build652) (isolated from automatic `aftertheclick-next` previews via `vercel.json` `git.deploymentEnabled`)
-> **Standalone Build 65.2 judge URL (live):** [`https://atc.prathkap.in/`](https://atc.prathkap.in/) — live Build 65.2 while Build 66 is developed locally; the deployed revision is read from `/api/version` and `/atc-build-manifest.json` at runtime and is **not** hardcoded here. Deployment detail: [`https://after-the-click-openverse-652.vercel.app`](https://after-the-click-openverse-652.vercel.app) (new standalone project; deployed from the exact review-branch tip `ed2a9809c4454485eb6d0e6b871df1bb22b22123`).
-> **Judge guide (30s / 2m / 5m journeys + 15 Q&As):** [docs/OPENVERSE-JUDGE-GUIDE.md](docs/OPENVERSE-JUDGE-GUIDE.md)
+> **Review branch:** [`review/openverse-build661`](https://github.com/PrathamKapoor/After-the-Click/tree/review/openverse-build661) (isolated from automatic Vercel previews via `vercel.json` `git.deploymentEnabled`)
+> **Hosted public demo (Build 65.2, unchanged):** [`https://atc.prathkap.in/`](https://atc.prathkap.in/) — deployed from `ed2a9809c4454485eb6d0e6b871df1bb22b22123`. **Build 66.1 is a local development release and is NOT yet deployed to `atc.prathkap.in`.**
 >
-> All four pre-existing deployments remain intact and unchanged:
+> All five pre-existing deployments remain intact and unchanged:
 >
-> - [`https://aftertheclick.vercel.app/`](https://aftertheclick.vercel.app/) — original stable public Workshop demo (`edab464`, **intact**).
-> - [`https://aftertheclick-next.vercel.app/`](https://aftertheclick-next.vercel.app/) — separate earlier developer site (`d176673`, **intact**).
+> - [`https://aftertheclick.vercel.app/`](https://aftertheclick.vercel.app/) — original stable public Workshop demo (**intact**).
+> - [`https://aftertheclick-next.vercel.app/`](https://aftertheclick-next.vercel.app/) — separate earlier developer site (**intact**).
 > - [`https://after-the-click-openverse-65.vercel.app/`](https://after-the-click-openverse-65.vercel.app/) — preserved Build 65 judge fallback (**intact**).
-> - [`https://after-the-click-openverse-651.vercel.app/`](https://after-the-click-openverse-651.vercel.app/) — preserved Build 65.1 judge (`fd357ea`, **intact**).
->
-> Build 65.2 corrects the audit's identity, retry-schedule, CI authorization, exit-semantics, link, copy-command, accessibility and offline-preflight findings. The deployed revision link in the judge footer is derived from live build metadata (`sourceRevision` + `sourceRevisionOrigin`) rather than hardcoded into this source; if that revision is unavailable, the UI says so and still links the review branch. No application deployment changed during this campaign. See [release boundaries](docs/campaign-55-64/RELEASE-BOUNDARIES.md).
+> - [`https://after-the-click-openverse-651.vercel.app/`](https://after-the-click-openverse-651.vercel.app/) — preserved Build 65.1 judge (**intact**).
+> - [`https://after-the-click-openverse-652.vercel.app/`](https://after-the-click-openverse-652.vercel.app/) — preserved Build 65.2 judge, backing `https://atc.prathkap.in` (**intact**).
+
+### What Build 66.1 adds (local development release)
+
+- **Behavioral Git Diff & Evidence Completeness** — side-by-side comparison of reviewed user-facing promises against durable readback across revisions.
+- **Real Verify Fix execution** — executes real disposable SQLite/runner checks and preserves durable evidence rather than simulated verdicts.
+- **Interactive Investigation Timeline** — step through requests, retries, timeouts, and readback observations.
+- **Allowlisted, redacted investigation reports** — removes inferred attempts and preserves incomplete evidence honestly.
+- **Disposable sample app onboarding** — local onboarding without touching production data.
+- **Verified baseline metrics (independent audit):** `445/445` evaluator expectations, `2/2` real repair verification tests, `755/755` archive checksums, 25 linear development commits with 35 changed files.
+
+### Build 66.1 screenshots (real local captures)
+
+| A → B Behavioral Diff (1440px) | Withhold Readback (390px) |
+| --- | --- |
+| ![Build 66.1 A to B comparison at 1440px](docs/screenshots/build661-ab-1440.png) | ![Build 66.1 withhold readback at 390px](docs/screenshots/build661-withhold-390.png) |
+
+| Real Repair Verification (Case C) | Real Repair Verification (Case D1) |
+| --- | --- |
+| ![Build 66.1 real repair verification case C](docs/screenshots/build661-repair-C.png) | ![Build 66.1 real repair verification case D1](docs/screenshots/build661-repair-D1.png) |
+
+> **Known limitations (honest status):** Build 66.1 is **not** claimed to be production-ready or deployed to hosted infrastructure. Hosted `https://atc.prathkap.in` remains on Build 65.2. Complete loaded concurrency qualification, some opt-in browser/stress scenarios, and live PostgreSQL acceptance in CI remain tracked for follow-up stabilization. See [release boundaries](docs/campaign-55-64/RELEASE-BOUNDARIES.md).
 
 ## Pitch
 
