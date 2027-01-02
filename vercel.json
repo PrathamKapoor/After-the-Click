@@ -4,7 +4,8 @@
   "git": {
     "deploymentEnabled": {
       "review/openverse-build651": false,
-      "review/openverse-build652": false
+      "review/openverse-build652": false,
+      "review/openverse-build661": false
     }
   },
   "installCommand": "npm ci --ignore-scripts --no-audit --no-fund && npm --prefix judge-web ci --no-audit --no-fund",
