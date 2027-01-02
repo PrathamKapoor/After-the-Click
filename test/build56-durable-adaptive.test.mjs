@@ -13,6 +13,13 @@ import {initAdaptive,statusAdaptive,advanceAdaptive} from '../scripts/durable-ad
 const cli=resolve('scripts/atc-adaptive.mjs'), childScript=resolve('test/support/b56-crash-worker.mjs');
 function directories(t){const root=mkdtempSync(join(realpathSync(tmpdir()),'atc-56-'));t.after(()=>rmSync(root,{recursive:true,force:true}));return n=>join(root,n);}
 function invoke(cmd,dir,...args){const r=spawnSync(process.execPath,[cli,cmd,dir,...args,'--json'],{encoding:'utf8',timeout:15000});assert.equal(r.error,undefined);return {exit:r.status,...JSON.parse(r.stdout||r.stderr)};}
+// Approval deadlines are a policy boundary, not a process-startup benchmark.
+function invokeAt(at,cmd,dir,...args){
+  const clock='data:text/javascript,'+encodeURIComponent('let time='+at+';Date.now=()=>time++;');
+  const r=spawnSync(process.execPath,['--import',clock,cli,cmd,dir,...args,'--json'],{encoding:'utf8',timeout:15000});
+  assert.equal(r.error,undefined);
+  return {exit:r.status,...JSON.parse(r.stdout||r.stderr)};
+}
 function physical(dir){const d=new DatabaseSync(join(dir,'target.sqlite'),{readOnly:true});try{return Object.fromEntries(['attempts','records','terminal'].map(t=>[t,d.prepare('SELECT COUNT(*) n FROM '+t).get().n]));}finally{d.close();}}
 async function parked(t,dir,point){
   const cp=fork(childScript,[dir,point],{stdio:['ignore','ignore','pipe','ipc']});t.after(()=>{if(cp.exitCode===null&&cp.signalCode===null)cp.kill('SIGKILL');});
@@ -82,10 +89,10 @@ test('late publication after lease expiry loses to new reader; the pre-reserved 
   assert.equal(after.decisions.filter(x=>x.kind==='evaluated').length,1);assert.deepEqual(after.decisions,winner.decisions);
 });
 test('withheld source requires exact new consent, sticky deadline/budget; unknown still not safe',t=>{
-  const d=directories(t)('pending');initialize(d,'withheld');const s=invoke('run',d);assert.equal(s.phase,'approval-required');assert.equal(s.exit,11);assert.equal(s.collectionRounds.used,0);assert.equal(physical(d).records,1);
-  assert.equal(invoke('approve-source',d,'--source','mirror','--approve-local-synthetic').exit,2);
-  assert.equal(invoke('approve-source',d,'--source','primary','--approve-local-synthetic').phase,'reconcile');
-  const r=invoke('run',d);assert.equal(r.exit,0);assert.equal(r.deadline,s.deadline);assert.equal(r.attempts.used,1);assert.equal(r.collectionRounds.used,1);
+  const d=directories(t)('pending');initialize(d,'withheld');const start=Date.parse(statusAdaptive(d).deadline)-10000;const s=invokeAt(start+100,'run',d);assert.equal(s.phase,'approval-required');assert.equal(s.exit,11);assert.equal(s.collectionRounds.used,0);assert.equal(physical(d).records,1);
+  assert.equal(invokeAt(start+250,'approve-source',d,'--source','mirror','--approve-local-synthetic').exit,2);
+  assert.equal(invokeAt(start+400,'approve-source',d,'--source','primary','--approve-local-synthetic').phase,'reconcile');
+  const r=invokeAt(start+600,'run',d);assert.equal(r.exit,0);assert.equal(r.deadline,s.deadline);assert.equal(r.attempts.used,1);assert.equal(r.collectionRounds.used,1);
 });
 test('delayed worker: readback waits for both durable boundary and correlation; worker drains queue once',async t=>{
   const d=directories(t)('wait');initialize(d,'delayed');await advanceAdaptive(d);const waiting=await advanceAdaptive(d);assert.equal(waiting.decision,'bounded-wait');assert.equal(waiting.currentVerdict,'unresolved');assert.equal(physical(d).records,0);
@@ -144,14 +151,11 @@ test('contended target writes recheck authority after lock acquisition: no physi
     }finally{db.close();if(p.exitCode===null&&p.signalCode===null)p.kill('SIGKILL');}
   }
 });
-test('run and resume agree when an approval wait hits its absolute deadline',{timeout:10000},async t=>{
+test('run and resume agree when an approval wait hits its absolute deadline',{timeout:10000},t=>{
   const d=directories(t)('expired-pending');initialize(d,'withheld',{maxMs:1500});
-  assert.equal(invoke('run',d).phase,'approval-required');
-  const bound=Date.now()+15000;
-  for(;;){
-    if(Date.now()>=Date.parse(statusAdaptive(d).deadline)) break;
-    if(Date.now()>bound) throw Error('Deadline did not arrive within the bound.');
-    await sleep(25);
-  }
-  assert.equal(invoke('run',d).phase,'exhausted');assert.equal(invoke('resume',d).phase,'exhausted');assert.equal(physical(d).records,1);
+  const deadline=Date.parse(statusAdaptive(d).deadline);
+  assert.equal(invokeAt(deadline-1400,'run',d).phase,'approval-required');
+  assert.equal(invokeAt(deadline,'run',d).phase,'exhausted');
+  assert.equal(invokeAt(deadline+10,'resume',d).phase,'exhausted');
+  assert.equal(physical(d).records,1);
 });
