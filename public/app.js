@@ -1648,52 +1648,50 @@ async function startWorkshopDemo() {
 action('run-demo', startWorkshopDemo);
 if ($('demo-workshop')) action('demo-workshop', startWorkshopDemo);
 
-// Build 66 four working controls: each enters the comparison workspace, selects
-// the release pair, confirms the interpretation, and runs the comparison so the
-// verdict (Regression / No alert / Unresolved / Possible fix) is shown immediately.
-async function runPreset(baselineBuild, candidateBuild) {
-  state.loading = true;
+let activePreset;
+async function runPreset(baseline, candidate, withhold = false) {
+  activePreset?.abort();
+  const controller = new AbortController();
+  activePreset = controller;
+  const panel = $('preset-result');
+  panel.hidden = false;
+  panel.setAttribute('aria-busy', 'true');
+  panel.innerHTML = '<p role="status">Running the Workshop retry…</p>';
+  const controls = $('controls');
+  controls.after(panel);
+  panel.scrollIntoView({ block: 'nearest' });
   try {
-    await enterWorkspace('engineer'); // loads /workspace data, renders compare view
-    await new Promise(resolve => setTimeout(resolve, 0));
-    const bs = $('baseline'), cs = $('candidate');
-    if (!bs || !cs) { $('error').textContent = 'Comparison setup not available.'; return; }
-    const pick = (sel, build) => {
-      for (const o of sel.options) {
-        if (o.value.toLowerCase() === String(build).toLowerCase()) { sel.value = o.value; return true; }
-      }
-      return false;
-    };
-    const bOk = pick(bs, baselineBuild), cOk = pick(cs, candidateBuild);
-    if (!bOk || !cOk) {
-      $('error').textContent = 'Releases ' + baselineBuild + ' / ' + candidateBuild + ' are not available in this workspace.';
-      return;
-    }
-    bs.dispatchEvent(new Event('change'));
-    cs.dispatchEvent(new Event('change'));
-    await new Promise(resolve => setTimeout(resolve, 0));
-    if (!state.claim) {
-      const cf = $('confirm');
-      if (cf) cf.click();
-      await new Promise(resolve => setTimeout(resolve, 0));
-    }
-    const runBtn = $('run');
-    if (runBtn && !runBtn.disabled) runBtn.click();
-    else if (runBtn) $('error').textContent = 'Confirm the interpretation before running.';
+    const response = await fetch('/demo/workshop-comparison', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ baseline, candidate, withhold }),
+      signal: controller.signal
+    });
+    if (activePreset !== controller) return;
+    if (!response.ok) throw new Error('Comparison could not finish. Select a control to retry.');
+    const result = await response.json();
+    if (activePreset !== controller) return;
+    const { releases, executed, comparison } = result;
+    if (executed.baseline !== baseline || executed.candidate !== candidate || executed.withhold !== withhold)
+      throw new Error('The returned comparison scope differs from the requested control.');
+    const counts = release => release.counts === null ? 'Readback withheld' :
+      escape(String(release.counts.booking)) + ' booking · ' + escape(String(release.counts.job)) + ' queued confirmation job(s)';
+    panel.innerHTML = '<h2>' + escape(comparison.finding) + '</h2>' +
+      '<p>' + releases.map(r => escape(r.build) + ' · ' + escape(r.retry.screen)).join(' | ') + '</p>' +
+      '<ul>' + releases.map(r => '<li><strong>' + escape(r.build) + '</strong> · ' + counts(r) + '</li>').join('') + '</ul>' +
+      '<p>' + (withhold ? 'The durable readback was withheld. The response cannot establish whether work was duplicated.' : 'Queue counts establish queued work. Delivery remains unknown.') + '</p>' +
+      '<details><summary>Open evidence</summary><ul>' + releases.map(r => '<li><strong>' + escape(r.build) + '</strong> · ' +
+        r.result.clauses.map(clause => escape(clause.text) + ' · ' + escape(clause.status)).join(' | ') + '</li>').join('') + '</ul></details>';
+  } catch (error) {
+    if (activePreset === controller) panel.innerHTML = '<p role="alert">' + escape(error.message) + '</p>';
   } finally {
-    state.loading = false;
+    if (activePreset === controller) panel.removeAttribute('aria-busy');
   }
 }
-if ($('ctrl-run-ab')) action('ctrl-run-ab', () => runPreset('A', 'B'));
-if ($('ctrl-run-aa')) action('ctrl-run-aa', () => runPreset('A', 'A'));
-if ($('ctrl-run-ba')) action('ctrl-run-ba', () => runPreset('B', 'A'));
-if ($('ctrl-run-withhold')) action('ctrl-run-withhold', async () => {
-  await enterWorkspace('engineer');
-  if (state.mode === 'judge') return;
-  state.cookedDemo = 'incomplete';
-  await showCooked();
-  $('cooked-source')?.focus({ preventScroll: true });
-});
+action('ctrl-run-ab', () => runPreset('A', 'B'));
+action('ctrl-run-aa', () => runPreset('A', 'A'));
+action('ctrl-run-ba', () => runPreset('B', 'A'));
+action('ctrl-run-withhold', () => runPreset('A', 'B', true));
 async function showRecordedCookedDemo() {
   const { recorded, label, sourceRevision, examples, workspaceMode } = await request('/demo/cooked-recorded');
   if (!recorded || !Array.isArray(examples)) throw new Error('The recorded Cooked demo is unavailable.');

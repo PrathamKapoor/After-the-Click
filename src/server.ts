@@ -26,6 +26,7 @@ import { evaluateExternalComparison } from './external-comparisons.ts';
 import { judgeAccount, permitsJudgeRoute } from './judge-policy.ts';
 import { createCookedService, isCookedScenario } from './cooked-service.ts';
 import { cookedRecordedDemo } from './cooked-recorded-demo.ts';
+import { compareJudge } from './judge-stateless.ts';
 import type { ReviewedCookedBinding } from './cooked-service.ts';
 import { createCookedWorkspace } from './cooked-workspace.ts';
 
@@ -47,6 +48,7 @@ function reviewMaterial(review: GuidanceReview) {
 const approvesInterpretation = (decision: string) => decision === 'confirm' || decision === 'edit';
 const assets: Record<string, [string, string]> = {
   '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
+  '/styles/66-design-tokens.css': ['styles/66-design-tokens.css', 'text/css'],
   '/alignment.js': ['alignment.js','text/javascript'], '/replay.js': ['replay.js','text/javascript'],
   '/mark.svg': ['mark.svg','image/svg+xml'],
   '/favicon.svg': ['favicon.svg','image/svg+xml'],
@@ -207,6 +209,16 @@ export function createApp(dir: string, clock = Date.now, onRun?: (completed: num
         return send(200,{status:'ready',scope:'local-workspace',storage:'sqlite',externalRunner:'not-checked'});
       }
       maintain();
+      if (method === 'POST' && path === '/demo/workshop-comparison') {
+        if (req.headers.origin && req.headers.origin !== (publicOrigin ?? 'http://' + req.headers.host)) {
+          throw new InputError('origin', 'cross-origin writes are disabled', 403);
+        }
+        const { baseline, candidate, withhold } = await body(req, 1024);
+        const pair = [baseline, candidate].join(':');
+        if (!['A:B', 'A:A', 'B:A'].includes(pair) || typeof withhold !== 'boolean')
+          throw new InputError('comparison', 'choose a Workshop preset');
+        return send(200, compareJudge({ baseline, candidate, withhold, schedule: 'saved', repeats: 1, effects: ['booking', 'job'], workflow: 'workshop' }));
+      }
       if (judge && (!method || !permitsJudgeRoute(method,path))) throw new InputError('route','unavailable',404);
       if (method === 'GET' && path === '/demo/cooked-recorded') return send(200,{...cookedRecordedDemo, workspaceMode: judge ? 'judge' : 'operator'});
       if (method === 'POST' && req.headers.origin && req.headers.origin !== (publicOrigin ?? 'http://' + req.headers.host)) {

@@ -12,17 +12,18 @@
 <script src="/app.js" type="module"></script>
 </head>
 <body>
-<a class="skip-link" href="#main">Skip to demo</a>
+<a class="skip-link" href="#main">Skip to workspace</a>
 <header class="site-bar">
   <a href="/" class="brand"><img src="/mark.svg" alt="" width="29" height="29">After the Click</a>
   <div class="header-actions"><span class="synthetic"><span aria-hidden="true"></span>Synthetic demo</span><span id="online-indicator" class="online-indicator online-ok"><span class="online-dot" aria-hidden="true"></span>Online</span><button id="workspace-link" class="btn quiet small">Open workspace</button></div>
 </header>
 <main id="main" tabindex="-1">
+<div id="opening">
 
   <!-- ===== ABOVE-THE-FOLD PROOF ===== -->
   <section id="hero" class="hero">
     <div class="hero-copy">
-      <p class="eyebrow"><span aria-hidden="true">↳</span> Release comparison · Build 66</p>
+      <p class="eyebrow"><span aria-hidden="true">↳</span> Release comparison</p>
       <h1>Is it safe to <span>try again?</span></h1>
       <p class="lede">Both releases report <strong>"Request processed"</strong> after a timeout and retry — but Candidate B queued <strong>2 confirmation jobs</strong> instead of 1, contradicting the reviewed rule "at most one confirmation job." Unknown delivery is never treated as zero.</p>
 
@@ -47,8 +48,8 @@
       </nav>
     </div>
 
-    <figure class="retry-stage" aria-label="Result: one booking per version, 1 vs 2 queued confirmation jobs">
-      <figcaption><span id="hero-verdict-label">Contradicted</span><span id="hero-verdict-tag">Rule: at most one confirmation job</span></figcaption>
+    <figure class="retry-stage" aria-label="Illustrated Workshop comparison">
+      <figcaption><span id="hero-verdict-label">Worked example</span><span id="hero-verdict-tag">Rule: at most one confirmation job</span></figcaption>
       <div class="key-display">
         <div class="hero-key"><span>↵</span><strong>Try Again</strong></div>
       </div>
@@ -90,6 +91,8 @@
       </div>
     </div>
   </section>
+
+  <section id="preset-result" class="panel" aria-label="Workshop comparison result" hidden></section>
 
   <!-- ===== SHORT EXAMPLE ===== -->
   <section id="example" aria-labelledby="example-heading">
@@ -143,8 +146,8 @@
   <section id="developer-workspace" class="content-section">
     <div class="content-inner">
       <p class="eyebrow">Developer workspace</p>
-      <h2>From project to verification in under five minutes</h2>
-      <p>Choose a project, discover operations, approve expected behavior, compare distinct revisions, inspect the finding, and verify a repair — all with real persisted state, resumable investigations, and stable, access-controlled links.</p>
+      <h2>Inspect a release in the developer workspace</h2>
+      <p>Choose a project, review what should happen on retry, and inspect the observed effects.</p>
       <p class="muted" style="font-size:.86rem;">The Build 66 developer workspace runs locally by default. No arbitrary execution is exposed over public HTTP; connected actions require a functioning authorized implementation.</p>
     </div>
   </section>
@@ -183,17 +186,17 @@
     </div>
   </footer>
 
+</div>
+  <section id="login" class="panel account-panel" hidden>
+    <h1>Release workspace</h1>
+    <p class="muted">Choose a synthetic account to inspect the evidence it can access.</p>
+    <div class="toolbar"><label>Demo account
+      <select id="account"><option value="engineer">Engineer</option><option value="support">Support</option><option value="reviewer">Support reviewer</option><option value="student">Student</option><option value="student-2">Second student</option></select>
+    </label><button id="enter" class="primary">Open workspace</button></div>
+    <p id="account-hint" class="account-hint" aria-live="polite">Engineer · Compare releases, inspect source and run the Cooked pickup experiment.</p>
+  </section>
+  <div id="workspace" hidden></div>
+  <p id="error" role="alert"></p>
 </main>
-<script>
-// Hero verdict / side labels reflect the seeded A→B result (illustrative until server responds)
-document.addEventListener('DOMContentLoaded',()=>{
-  const lbl=document.getElementById('hero-verdict-label');
-  const tag=document.getElementById('hero-verdict-tag');
-  const sideB=document.getElementById('hero-side-b');
-  if(lbl){lbl.textContent='Contradicted';lbl.style.color='var(--c66-failed)';}
-  if(tag){tag.textContent='Rule: at most one confirmation job';tag.style.color='var(--c66-text-weak)';}
-  if(sideB){sideB.innerHTML='B: 1 booking · 2 jobs <span class="tag warn">+1 job</span>';}
-});
-</script>
 </body>
 </html>
